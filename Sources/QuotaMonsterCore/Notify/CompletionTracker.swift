@@ -8,7 +8,7 @@ public struct CompletionInput: Equatable, Sendable {
     /// 與 `.noHumanYet`（讀到了、沒有真人訊息）是兩件事。兩者的 `ranFor` 都是 nil，
     /// 但診斷要分得開（規矩 28）。
     public let openings: [String: TurnOpener.Answer]
-    public init(transcripts: [String: URL], openings: [String: TurnOpener.Answer] = [:]) {
+    public init(transcripts: [String: URL], openings: [String: TurnOpener.Answer]) {
         self.transcripts = transcripts
         self.openings = openings
     }
