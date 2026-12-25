@@ -67,13 +67,13 @@ Milestone 用來表示「版本」，一個 milestone 對應一個要出的 tag�
 
 | 候選 issue | 類型 | 狀態 |
 |---|---|---|
-| 修 `ranFor`：`TranscriptCursor` 往前掃時順手記下最後一則真人訊息 | feature | 可動工；它擋著下一項 |
-| 完成訊號要不要出聲 | measure | `blocked`：要先修 `ranFor` 再重問（第三節第 33 條） |
-| workflow 的 `journal.jsonl` 每拍整份重讀 | feature | 可動工；剩下 62.8 ms 的主要來源 |
+| ~~修 `ranFor`：`TranscriptCursor` 往前掃時順手記下最後一則真人訊息~~ | feature | 已做（#4，PR #22） |
+| 完成訊號要不要出聲 | measure | #7；上游的 `ranFor` 修好了，可以重問（第三節第 33 條） |
+| ~~workflow 的 `journal.jsonl` 每拍整份重讀~~ | feature | 已做（#5，PR #20） |
 | FSEvents 監看取代 3 秒輪詢 | feature | 可動工 |
 | 卡住／閒置 agent 偵測 | feature | 資料層夠了，缺門檻與 UI |
 | 偏好視窗沒有真機開窗的紀錄 | measure | 只驗過離屏渲染 |
-| `heartbeat + bootMarker`（Stage 7 步驟 10） | feature | `blocked`：等使用者點頭 |
+| ~~`heartbeat + bootMarker`（Stage 7 步驟 10）~~ | feature | 已做（#10；0.2.0 起出貨） |
 
 ⚠️ 第二節的「寫下來的拒絕」（Sparkle 自動更新、T2 對一般 Agent 扇出等）
 **不是待辦，不可以開成 issue。** 加回來之前先讀理由。
