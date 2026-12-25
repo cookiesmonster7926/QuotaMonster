@@ -37,12 +37,22 @@ struct SimplePanelBody: View {
                     // 〔code review 2026-09-23〕簡易頁把箭頭搬過來了卻沒搬這個出口，
                     // 於是 `BurnRefusal` 那八種具名拒絕在這一頁全部到不了畫面。
                     // 成本 0pt。
-                    readout("5 小時視窗 · 已用", store.usage?.fiveHour,
-                            store.glyph.fiveHourTier, caption: fiveHourCaption)
-                        .help(OutlookCaption.evidence(fiveHourOutlook))
-                    Rectangle().fill(.quaternary).frame(height: 0.5)
-                    readout("7 天 · 全模型 · 已用", store.usage?.sevenDay,
-                            store.glyph.sevenDayTier)
+                    // ⚠️ 畫哪幾格、哪一格在上面由 `QuotaColumn.totals`（Core）決定。
+                    let columns = QuotaColumn.totals(for: store.usage)
+                    ForEach(columns, id: \.self) { column in
+                        if column != columns.first {
+                            Rectangle().fill(.quaternary).frame(height: 0.5)
+                        }
+                        switch column {
+                        case .fiveHour:
+                            readout("5 小時視窗 · 已用", store.usage?.fiveHour,
+                                    store.glyph.fiveHourTier, caption: fiveHourCaption)
+                                .help(OutlookCaption.evidence(fiveHourOutlook))
+                        case .sevenDay:
+                            readout("7 天 · 全模型 · 已用", store.usage?.sevenDay,
+                                    store.glyph.sevenDayTier)
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
             }

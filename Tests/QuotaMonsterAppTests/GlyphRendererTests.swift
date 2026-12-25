@@ -243,6 +243,46 @@ struct GlyphRendererTests {
         #expect(abs(outer - inner) > 60)
     }
 
+    /// 以 `band` 中線為半徑的那一圈上，有多少不透明的像素（暗軌也算）。
+    func ringInk(_ rep: NSBitmapImageRep, _ band: GlyphGeometry.Band) -> Int {
+        let c = GlyphGeometry.centre.x * CGFloat(Self.scale)
+        let r = band.centreline * CGFloat(Self.scale)
+        let half = band.stroke * CGFloat(Self.scale) / 2 * 0.5
+        var n = 0
+        // 只看上半圈 —— 兩條弧都經過那裡，而生物與 agent 軌到不了內弧的半徑上緣。
+        for px in 0..<rep.pixelsWide {
+            for py in 0..<rep.pixelsHigh / 2 {
+                let d = hypot(CGFloat(px) + 0.5 - c, CGFloat(py) + 0.5 - c)
+                if abs(d - r) < half, (rep.colorAt(x: px, y: py)?.alphaComponent ?? 0) > 0.05 {
+                    n += 1
+                }
+            }
+        }
+        return n
+    }
+
+    @Test("⚠️ 只有 7 天窗口時：它畫在外弧、用自己的顏色，內弧一個像素都不畫")
+    func sevenDayTakesTheOuterArcWhenThereIsNoFiveHourWindow() {
+        let only = GlyphState(fiveHourRemaining: nil, sevenDayRemaining: 0.10,
+                              runningAgents: 0, blockedSessions: 0,
+                              exhausted: false, freshness: .live,
+                              gaugeWindows: [.sevenDay])
+        let rep = bitmap(only)
+        let red = QuotaPalette.nsColor(.critical, onDark: true)
+        let expected = Double(red.usingColorSpace(.sRGB)!.hueComponent) * 360
+        let outer = arcHue(rep, GlyphGeometry.outerArc)
+        #expect(outer != nil, "外弧要上色")
+        if let outer {
+            let d = abs(outer - expected)
+            #expect(min(d, 360 - d) < 10, "外弧要是 7 天那一級的顏色")
+        }
+        #expect(ringInk(rep, GlyphGeometry.innerArc) == 0, "內弧整條不畫，連暗軌都不畫")
+
+        // 對照組：兩條弧的狀態，內弧那一圈有墨水（證明上一行不是恆真）。
+        let two = bitmap(twoArcs(five: nil, seven: 0.10))
+        #expect(ringInk(two, GlyphGeometry.innerArc) > 0)
+    }
+
     @Test("兩條落在同一級時顏色就該一樣 —— 上一則不可以靠「永遠給不同顏色」過關")
     func sameTierMeansSameColour() {
         let rep = bitmap(twoArcs(five: 0.90, seven: 0.85))

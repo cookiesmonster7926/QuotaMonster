@@ -121,6 +121,20 @@ enum RenderPanel {
                 "⚠️ 遠端機器（\(state)）是**合成**的：機器名、專案、標題都是編的\n".utf8))
         }
 
+        // `--demo-quota <狀態>` 塞一筆合成的額度讀數。
+        if let i = CommandLine.arguments.firstIndex(of: "--demo-quota"),
+           CommandLine.arguments.count > i + 1 {
+            let state = CommandLine.arguments[i + 1]
+            guard let s = DemoQuota.snapshot(state, now: store.lastRefresh) else {
+                FileHandle.standardError.write(Data(
+                    "--demo-quota 認得的狀態：\(DemoQuota.states.joined(separator: "|"))\n".utf8))
+                exit(2)
+            }
+            store.seedSyntheticUsage(s)
+            FileHandle.standardError.write(Data(
+                "⚠️ 額度的 5 小時／7 天讀數（\(state)）是**合成**的；分模型那一欄仍是這台機器的\n".utf8))
+        }
+
         // `--demo-finish` 塞一筆合成的完成標記，讓那一列的版面看得到。
         // ⚠️ 合成的，不是真的 —— 下面會把這件事印出來。
         if CommandLine.arguments.contains("--demo-finish"),

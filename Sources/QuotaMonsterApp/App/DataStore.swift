@@ -314,6 +314,18 @@ final class DataStore {
         if case .available(_, let url) = status { updateURL = url } else { updateURL = nil }
     }
 
+    /// 塞一筆**合成**的額度讀數，只給 `--render-panel --demo-quota` 用。
+    /// 歷史取樣一起清掉 —— 這台機器真的取樣點不可以畫在合成的數字底下。
+    /// ⚠️ 合成的，不是真的 —— 診斷端會把這件事印出來（規矩 28）。
+    func seedSyntheticUsage(_ snapshot: UsageSnapshot) {
+        usage = snapshot
+        usageSource = .statusLine
+        statusLinePayloadCount = 1
+        recentSamples = []
+        weekSamples = []
+        watchMarks = []
+    }
+
     /// 合成的 session 與 agent 樹，只給 `--probe-panel-clamp` 用（造出「內容比螢幕高」）。
     ///
     /// ⚠️ 不是只塞一次：popover 展開時 `PanelView.task` 會呼叫 `refresh()`，

@@ -61,6 +61,10 @@ public struct GlyphState: Equatable, Sendable {
     /// 沒有這個欄位，那條路就永遠只拿得到預設值。
     public let quotaThresholds: QuotaThresholds
 
+    /// 要畫的弧，由外到內（`QuotaColumn.totals`）：第一個畫在外弧，第二個畫在內弧。
+    /// 只有一個時內弧整條不畫（連暗軌都不畫 —— 暗軌的意思是「不知道」）。
+    public let gaugeWindows: [QuotaColumn]
+
     /// ⚠️ `finishGlow` **給預設值**，與 `Presence` 那條「不給預設值買到編譯錯誤」
     /// 刻意不同：那一條適用於**漏接會出錯**的欄位，而這一個漏接的後果是「不亮」。
     /// 給預設值讓五個既有建構點與八個 `from` 呼叫點一行都不用改。
@@ -68,7 +72,9 @@ public struct GlyphState: Equatable, Sendable {
                 runningAgents: Int, blockedSessions: Int,
                 exhausted: Bool, freshness: Freshness,
                 finishGlow: FinishGlow = .none,
-                quotaThresholds: QuotaThresholds = .standard) {
+                quotaThresholds: QuotaThresholds = .standard,
+                gaugeWindows: [QuotaColumn] = [.fiveHour, .sevenDay]) {
+        self.gaugeWindows = gaugeWindows
         self.fiveHourRemaining = fiveHourRemaining
         self.sevenDayRemaining = sevenDayRemaining
         self.runningAgents = runningAgents
@@ -84,7 +90,7 @@ public struct GlyphState: Equatable, Sendable {
         GlyphState(fiveHourRemaining: fiveHourRemaining, sevenDayRemaining: sevenDayRemaining,
                    runningAgents: runningAgents, blockedSessions: blockedSessions,
                    exhausted: exhausted, freshness: freshness, finishGlow: finishGlow,
-                   quotaThresholds: quotaThresholds)
+                   quotaThresholds: quotaThresholds, gaugeWindows: gaugeWindows)
     }
 
     /// 有人在等你 —— 唯一有時限的狀態，壓過一切。
@@ -190,7 +196,8 @@ public struct GlyphState: Equatable, Sendable {
             blockedSessions: sessions.count { $0.needsHuman },
             exhausted: (five.map { $0 <= 0 } ?? false) || (seven.map { $0 <= 0 } ?? false),
             freshness: usage?.freshness ?? .expired,
-            quotaThresholds: thresholds
+            quotaThresholds: thresholds,
+            gaugeWindows: QuotaColumn.totals(for: usage)
         )
     }
 }

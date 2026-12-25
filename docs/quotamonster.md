@@ -137,30 +137,60 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 - **付過的代價**：有 —— 這條規則就是為一次已經發生的外洩補的。
 
 
-**31. 「檔案什麼時候寫的」不等於「這組數字什麼時候量的」。statusline payload 裡
-有 7 天窗口卻沒有 5 小時窗口時，那筆讀數的年紀**沒有可計算的上界**，必須降成
-`.expired`；「窗口過期」這件事全 repo 只有 `WindowExpiry` 一份定義，兩個 reader 共用；
-`.expired` 的快照不產生歷史取樣點。**
+**31. 「檔案什麼時候寫的」不等於「這組數字什麼時候量的」。額度讀數的年紀從**證據**算
+（錨點、見證），不知道年紀的降成 `.expired`；「窗口過期」這件事全 repo 只有
+`WindowExpiry` 一份定義，兩個 reader 共用；`.expired` 的快照不產生歷史取樣點。**
 
 - **為什麼**：〔實測 2026-09-21，讀 Claude Code 2.1.277 二進位〕payload 的
   `rate_limits` 不是每次渲染去問來的，是從行程記憶體的 `Eu.rawUtilization` 重發，
   而那個欄位**只有 API 回應才更新**（`function k2(){return xPr(Eu.rawUtilization)}`）。
   渲染由 UI 事件觸發，可以完全不帶新的回應 —— 所以檔案可以很新、數字可以很舊。
-  `u0t` 是逐窗口判斷的（`e.resets_at>r`），五小時窗口最多活五小時，它一旦消失
-  就證明 `rawUtilization` 至少從某個五小時窗口結束前就沒更新過。
+  〔實測 2026-12-26〕檔案時間相差 20 秒內的 12 份快取，7 天百分比是
+  8、23、25、22、26、18……：用檔案時間挑「最新的那一份」等於隨機挑。
+- **現在的規則**（全部在 `UsageSourceSelector`，每一拍從當下的 payload 重推，
+  不存磁碟、不看方案名稱）：
+  1. **錨點**＝payload 自己帶的 `prompt_cache.expires_at − ttl`，認得的 `ttl` 才算。
+     錨點晚於檔案時間不超過 1 秒時夾到檔案時間（`expires_at` 進位到整秒
+     〔審查讀碼 2.1.331〕），超過就當沒有。
+  2. **見證**（`ReadingWitness`，只活在記憶體）：親眼看到某個 session 的百分比變了，
+     年紀下界＝**上一拍**那份檔的寫入時間。主線停著等 subagent 時錨點不動而額度在漲
+     〔審查實測〕，靠的是它。錨點倒退或從有變沒有時不算變化，並清掉原有的見證。
+  3. **有效時間**＝錨點與見證取新的；兩者都沒有、但帶著還活著的 `five_hour` →
+     檔案時間；其餘＝不知道。
+  4. **兩階挑選**：有錨點或見證、而且還沒過期（60 分鐘內）的優先，挑有效時間最新的；
+     一份都沒有時才看全部。新鮮度用有效時間套 300／3600 秒門檻，不知道就是 `.expired`。
+  5. **沒有 5 小時窗口**（`hasNoFiveHourWindow`）：挑中的有錨點或見證、沒過期、
+     剩下的 payload 與 `~/.claude.json` 都沒提過 `five_hour`。畫面**只可以拿它
+     少畫一欄**（`QuotaColumn.totals`：面板、簡易版面、選單列外弧同一份清單），
+     不可以宣稱「這個方案沒有 5 小時」。
+- **已知限制**（證據等級照原樣，不要自己升級）：
+  - 〔推論，未實測〕`hasNoFiveHourWindow` 可能誤報：窗口一重置，之後渲染的 payload
+    連 `five_hour` 這個鍵都沒有（逐窗口過濾〔讀碼 2.1.277、2.1.331〕），有窗口的
+    帳號最長一小時會被判成沒有。`~/.claude.json` 裡剛過期的 `five_hour` 也看不到
+    「提過」的訊號〔讀碼〕。
+  - 〔審查已重現〕沒有任何一份有「沒過期的錨點或見證」時，沒有錨點、一直重寫的閒置
+    分頁會贏，把舊數字顯示成 live；門檻通知可能重複發，換過帳號的話舊帳號的數字
+    可能回來。
+  - 剛開、還沒講話的分頁，最多 60 分鐘會輸給較舊但標了年紀的讀數。
+  - 見證要靠檔案持續重寫，那來自使用者設的 `statusLine.refreshInterval`
+    〔文件說〕；百分比超過 60 分鐘沒跳 1% 仍會過期〔推論，未實測〕；app 重開後沒有
+    任何見證。
 - **代價**：〔實測〕`usage-history.jsonl` 在 09-21 19:30:51 寫下 `{"5h":null,"7d":0}`，
   **三秒後**寫下 `{"5h":20,"7d":13}`。同一個未重置的七天窗口不可能三秒內從 0 變成 13。
 - **第二份定義的代價**：`ClaudeJSONUsageReader.window` 以前不檢查 `resets_at` 過期，
   `StatusLineCacheReader.window` 會檢查。〔實測〕`~/.claude.json` 的 `fetchedAtMs`
   從 09-17 23:43 凍住四天，那個來源一直吐同一組 `30/19` —— 而歷史檔 09-20 15:25
   那**唯一一筆**取樣點逐字等於那個凍住的檔案。四天的歷史裡有一天是假的。
-- ⚠️ 刻意**重用** `.expired` 而不是新增一個 Freshness case：全 Sources 有 22 處在問
-  `== .expired`（不上色、不預測、不發通知、降調），新增 case 會讓那 22 處**靜靜地**
-  把它當成可信 —— 那正是這個 bug 本來的樣子。完整 switch 只有 2 處，保護不了那 22 處。
+- ⚠️ 刻意**重用** `.expired` 而不是新增一個 Freshness case：Sources 裡有很多地方在問
+  `== .expired`（不上色、不預測、不發通知、降調），新增 case 會讓那些地方**靜靜地**
+  把它當成可信 —— 那正是這個 bug 本來的樣子。完整 switch 只有少數幾處，保護不了。
 - ✅ **〔已量到 2026-09-22〕**「閒置後的第一次渲染會帶出舊數字」不再是推論：
   `trace-usage.log` 621 次渲染裡，閒置 1.5 小時後回來的前 **4 次渲染、83 秒**
   都在報 1.5 小時前的舊值，然後 7d 在**一秒內**從 19 跳到 28。詳見第五節 A2。
-- ⚠️〔推論，未實測〕天生沒有五小時窗口的帳號會被這條規則永久降級。沒見過這種帳號。
+- **被推翻的前一版**：「有 7 天窗口卻沒有 5 小時窗口 → 一律 `.expired`」。它當時註明
+  〔推論〕天生沒有 5 小時窗口的帳號會被永久降級、沒見過這種帳號。
+  〔實測 2026-12-26〕見到了（80 份上下的快取裡 `five_hour` 鍵 0 份）：那種帳號永遠
+  過期，歷史不寫、不預測、門檻通知不發。
 
 **33. `~/.claude.json` 的 `cachedUsageUtilization` 不可以再被當成額度來源。
 statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面都必須說得出
@@ -478,6 +508,8 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   〔突變驗證〕把 `tints.seven` 改回 `tints.five`，兩條色相差 0.006° → 紅。
 - ⚠️ 配對的第二則同樣重要：**兩條落在同一級時顏色必須一樣**（差 < 2°）——
   否則「永遠給不同顏色」的假修法會讓第一則過關。
+- ⚠️ 弧不一定是兩條：判定沒有 5 小時窗口時（`QuotaColumn.totals`，見規矩 31），
+  7 天畫在**外弧**，內弧整條不畫（`sevenDayTakesTheOuterArcWhenThereIsNoFiveHourWindow`）。
 - **證據**：GlyphState.swift（`fiveHourTier` 檔頭）、GlyphRenderer.swift:`drawGauges`、
   Tests/QuotaMonsterAppTests/GlyphRendererTests.swift（`eachArcCarriesItsOwnColour`）、
   RenderStates 的 `21-arcs-differ` / `22-arcs-differ-flip`
@@ -1234,6 +1266,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | `--render-panel … --demo-update` / `--demo-outage` | 「有新版」與「一直問不到」兩條的版面（**合成**的，會印出來說明） | 真的檢查會不會成功 |
 | `--probe-panel-switch` | popover 開著時翻版面，`fittingSize` / `contentSize` / `window` 在四個時點各是多少（規矩 50） | 使用者按不按得到那顆鍵 |
 | `--render-panel … --chart daily\|cumulative` | 額度底下那兩種圖各自長什麼樣（**只覆寫記憶體，不碰偏好檔**） | 哪一種比較好用 —— 那是使用者的事 |
+| `--render-panel … --demo-quota 5h\|no5h` | 有／沒有 5 小時窗口兩種額度版面（**合成**的數字，會印出來說明；分模型那一欄仍是這台機器的） | 這台帳號實際被判成哪一種 —— 那是 `--dump` |
 | `--render-panel … --demo-finish` | 完成那一列的版面，**並自己斷言列高 Δ=0pt**（不是 0 就 exit 1） | 那一列在真的有完成時會不會出現 |
 | `--render-panel … --demo-remote live\|offline\|cut\|loading\|never\|empty\|server\|none\|two\|stale` | 「遠端 REMOTE」那一區每一種狀態的版面（**合成**的資料，但經真的 `RemoteTracker` 推進，會印出來說明） | herdr 真的讀不讀得到 —— 那是 `--probe-remote` |
 | `--probe-remote` | 真的問一次 herdr：找到哪個執行檔、每次呼叫的 exit 與秒數、面板那一區會說什麼。⚠️ **會真的執行 herdr**（它再經 SSH 去問遠端；使用者主動下的指令，與偏好無關）。exit 0 ＝每台都讀到、1 ＝有讀不到的、2 ＝沒裝 herdr | 面板畫得對不對、2 秒一拍的排程在 app 裡跑起來對不對 |
@@ -1307,7 +1340,8 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
     閒置後的**前 4 次渲染、83 秒**都在報舊數字。
   - ⚠️ `five_hour` 缺席有**兩個**成因，形狀一樣：閒置（上面那個）與
     **窗口重置**（09-21 22:50:01 正好是 5 小時窗口的邊界）。
-    規矩 31 那個 `.expired` 降級兩個都擋得住。
+    當時規矩 31 的 `.expired` 降級兩個都擋得住。（那條降級後來拿掉了：還有第三個
+    成因是帳號本來就沒有這個窗口。現行做法見規矩 31。）
   - ~~開關檔 `trace-usage.on` 目前**還開著**；要停就把它刪掉。~~
     〔實測 2026-10-19〕開關檔**已經不在了**：`~/Library/Application Support/QuotaMonster/`
     底下只剩 `trace-usage.log`，沒有 `trace-usage.on`；那份 log 的 mtime 是 26 天前。
