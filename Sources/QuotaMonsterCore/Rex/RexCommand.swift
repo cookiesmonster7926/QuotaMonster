@@ -55,6 +55,14 @@ public enum RexCommand {
     /// 整個行程最多等多久（`--timeout` 只管單一請求）。
     public static let timeout: TimeInterval = 5
 
+    /// 給 rex 子行程的環境：拿掉 `REX_*`。
+    ///
+    /// GUI app 本來就沒有；從 Rex 的 pane 裡啟動時 `REX_SERVER` 可能指到別台機器，
+    /// 而這裡只看本機。
+    public static func environment(from all: [String: String]) -> [String: String] {
+        all.filter { !$0.key.hasPrefix("REX_") }
+    }
+
     /// 去哪裡找 rex。第一個存在而且可執行的就是它；一個都沒有 ＝ 沒裝 Rex。
     ///
     /// ⚠️ **不找 `/opt/homebrew/bin`、`/usr/local/bin`**：那裡叫 `rex` 的可能是別的工具

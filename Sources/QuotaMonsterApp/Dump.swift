@@ -179,13 +179,38 @@ enum Dump {
             shown[session.sessionId] ?? rawTitle(session)
         }
 
+        // 來源：與 app 同一條 —— `RexMonitor.scan` → `SessionOriginTracker` → 行程鏈證據。
+        let rex = RexMonitor.executable(home: home).map { RexMonitor.scan($0, home: home) }
+            ?? .missed(.notInstalled)
+        var origins = SessionOriginTracker()
+        origins.scanned(rex, pids: live.map(\.session.pid))
+        let placements = origins.placements(for: live) {
+            SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
+        }
+
         for s in live {
             let mark = s.needsHuman ? "⏸" : (s.isWorking ? "▶" : "·")
             let reason = s.waitingFor.map { "  ← \($0.rawValue)" } ?? ""
             let name = shownName(s.session)
+            let placement = placements[s.session.sessionId]
+            let pane = placement?.rexPane.map { " · \(describe($0.state))" } ?? ""
             print("  \(mark) \(name.padded(14)) \(s.project.padded(22)) "
-                  + "pid \(s.session.pid)\(reason)")
+                  + "pid \(s.session.pid)  [\(describe(placement?.origin ?? .unknown))\(pane)]\(reason)")
         }
+        switch rex {
+        case .missed(let why):
+            print("Rex      這次掃不到：\(describe(why))"
+                  + "（沒有 pane 狀態；標成 Rex 的只靠父行程鏈，**不代表**其他的不在 Rex）")
+        case .scanned(let scan):
+            let matched = placements.values.filter { $0.rexPane != nil }.count
+            let partial = scan.isComplete ? "" : "（掃描不完整，失敗的呼叫 "
+                + "\(scan.failedCalls.map(String.init) ?? "—")、丟掉的 block \(scan.skippedBlocks)）"
+            print("Rex      掃到 \(scan.blocks.count) 個 block，對得上 \(matched) 個活的 session\(partial)")
+        }
+        let kinds: [SessionOrigin] = [.rex, .herdr, .desktopApp, .terminal, .unknown]
+        print("來源     " + kinds.map { kind in
+            "\(describe(kind)) \(placements.values.filter { $0.origin == kind }.count)"
+        }.joined(separator: " · "))
         // ── 每日長條圖 ──────────────────────────────────────────
         // ⚠️ 面板上那七根看起來一樣的「很矮」與「不知道」差很多，
         // 而圖上分不出一根 3% 與一根 0%。這裡印出數字。
@@ -273,6 +298,38 @@ enum Dump {
             }
         }
         print(String(repeating: "─", count: 58))
+    }
+
+    /// 面板的短標不畫終端機與不知道（`SessionOrigin.shortLabel`）；診斷要分得出來。
+    static func describe(_ origin: SessionOrigin) -> String {
+        switch origin {
+        case .terminal: return "終端機"
+        case .unknown:  return "來源不明"
+        default:        return origin.shortLabel
+        }
+    }
+
+    static func describe(_ state: RexState) -> String {
+        switch state {
+        case .working: return "working"
+        case .done:    return "done"
+        case .idle:    return "idle"
+        case .error:   return "error"
+        case .blocked(.permission): return "blocked(permission)"
+        case .blocked(.question):   return "blocked(question)"
+        case .blocked(.unknown):    return "blocked(不知道)"
+        case .unknown: return "unknown"
+        }
+    }
+
+    static func describe(_ miss: RexMiss) -> String {
+        switch miss {
+        case .notInstalled:    return "找不到 rex"
+        case .launchFailed:    return "rex 跑不起來"
+        case .timedOut:        return "超過 \(Int(RexCommand.timeout)) 秒被收掉"
+        case .failed(let code): return "rex 回 exit \(code.map { "\($0)" } ?? "—")（4 ＝ 連不上 server）"
+        case .unreadable:      return "讀不懂 rex 的輸出"
+        }
     }
 
     static func describe(_ r: AgentRunState) -> String {

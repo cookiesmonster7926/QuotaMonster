@@ -41,6 +41,19 @@ public struct OwningApplicationResolver: Sendable {
         self.maxHops = maxHops
     }
 
+    /// 父行程鏈，由近到遠，不含自己。停在 launchd、成環、或 `maxHops`。
+    public func ancestors(of pid: Int32) -> [Int32] {
+        var out: [Int32] = []
+        var seen: Set<Int32> = [pid]
+        var current = pid
+        while out.count < maxHops, let parent = parentOf(current), parent > 1,
+              seen.insert(parent).inserted {
+            out.append(parent)
+            current = parent
+        }
+        return out
+    }
+
     /// - Returns: 擁有這個 pid 的 app 的 pid，找不到回 nil。
     ///
     /// ⚠️ **在按下去的當下才呼叫，不要在建面板時就算好。** 擁有者是從活的行程樹

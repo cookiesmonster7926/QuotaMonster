@@ -61,6 +61,13 @@ struct RexCommandTests {
         #expect(RexCommand.timeout == 5)
     }
 
+    @Test("啟動前把 REX_* 拿掉，其他的原樣留著")
+    func environment() {
+        #expect(RexCommand.environment(from: ["REX_SERVER": "https://elsewhere", "REX_BLOCK": "block:x",
+                                              "HOME": "/Users/someone", "TREX_HOME": "1"])
+                == ["HOME": "/Users/someone", "TREX_HOME": "1"])
+    }
+
     @Test("候選路徑只有 Rex 自己的兩個位置 —— 不找 PATH 上叫 rex 的別的工具")
     func candidates() {
         let paths = RexCommand.candidatePaths(home: URL(fileURLWithPath: "/Users/someone")).map(\.path)
