@@ -62,9 +62,8 @@ enum Dump {
         // ── 最後採用哪一個 ──────────────────────────────────────
         print(String(repeating: "·", count: 58))
         let pickedUsage = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                                  statusLine: payloads, now: now)
-        if let picked = pickedUsage ?? UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                                 statusLine: payloads, now: now) {
+                                                  statusLine: payloads, witnessed: [:], now: now)
+        if let picked = pickedUsage {
             let label = picked.source == .statusLine ? "statusline tee（來源 B）"
                                                      : "~/.claude.json（來源 A）"
             let age = Int(now.timeIntervalSince(picked.snapshot.fetchedAt))
@@ -83,11 +82,24 @@ enum Dump {
                 reason = "它比較新（\(age) 秒前）"
             }
             print("採用    \(label)，因為\(reason)")
-            print("        5 小時  \(describe(picked.snapshot.fiveHour, now: now))")
+            let noFiveHour = picked.snapshot.hasNoFiveHourWindow
+            print("        5 小時  " + (noFiveHour
+                  ? "—（看起來這個帳號沒有 5 小時窗口：有新讀數的 session 都沒有它）"
+                  : describe(picked.snapshot.fiveHour, now: now)))
             print("        7 天    \(describe(picked.snapshot.sevenDay, now: now))")
             print("        新鮮度  \(describe(picked.snapshot.freshness))")
+            // 依據的條件本身在 `UsageSourceSelector`（Core），這裡只是照著講。
+            print("        hasNoFiveHourWindow = \(noFiveHour)  ← "
+                  + (noFiveHour
+                     ? "挑中的讀數有錨點或見證且沒過期，剩下的 payload 與 ~/.claude.json 都沒提過 five_hour"
+                     : picked.snapshot.fiveHour != nil
+                       ? "有 5 小時的讀數"
+                       : "沒有 5 小時讀數，但條件不齊，不能斷定沒有這個窗口"))
+            print("        （這是一次性的讀取，沒有「看到數字在變」的證據，新鮮度可能比 app 裡保守）")
             print()
-            print("        ↑ 這兩個數字必須與你狀態列上的 5h/7d 相同。不同就是有 bug。")
+            print(noFiveHour
+                  ? "        ↑ 7 天這個數字必須與你狀態列上的 7d 相同。不同就是有 bug。"
+                  : "        ↑ 這兩個數字必須與你狀態列上的 5h/7d 相同。不同就是有 bug。")
         } else {
             print("採用    兩個來源都沒有可用讀數 —— 面板會顯示「—」而不是 0%")
         }
@@ -130,16 +142,17 @@ enum Dump {
         // 這一段存在的理由跟拒絕要具名是同一個：面板上「沒有箭頭」
         // 與「沒有投射」看起來都是一片安靜，只有這裡說得出為什麼。
         print(String(repeating: "·", count: 58))
-        if let u = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                            statusLine: payloads, now: now)?.snapshot {
+        if let u = pickedUsage?.snapshot {
             let five = UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
                                              measuredAt: u.fetchedAt, samples: samples)
             let seven = UsageOutlook.sevenDay(u.sevenDay, freshness: u.freshness,
                                               measuredAt: u.fetchedAt)
-            print("展望    5 小時  \(outlookLine(five))")
+            // 面板畫哪幾欄與這裡問同一支（`QuotaColumn.totals`）。
+            let columns = QuotaColumn.totals(for: u)
+            print("展望    5 小時  \(columns.contains(.fiveHour) ? outlookLine(five) : "—（面板不畫這一欄）")")
             print("        7 天    \(outlookLine(seven))")
             if let five {
-                print("        ↑ 面板第一欄的註腳就是這一句的短版。")
+                print("        ↑ 面板 5 小時那一欄的註腳就是這一句的短版。")
                 print("        \(OutlookCaption.evidence(five))")
             }
         } else {

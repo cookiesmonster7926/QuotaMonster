@@ -45,6 +45,12 @@ enum RenderStates {
             Case(name: "21-arcs-differ",     state: s(0.50, 0.66)),
             // 反過來：7 天比 5 小時緊。左右對調可以抓到「把某一條寫死」的改壞。
             Case(name: "22-arcs-differ-flip", state: s(0.90, 0.18)),
+            // 沒有 5 小時窗口：7 天畫在外弧，內弧不畫（`QuotaColumn.totals`）。
+            Case(name: "23-seven-day-only",
+                 state: GlyphState(fiveHourRemaining: nil, sevenDayRemaining: 0.66,
+                                   runningAgents: 2, blockedSessions: 0,
+                                   exhausted: false, freshness: .live,
+                                   gaugeWindows: [.sevenDay])),
         ]
     }()
 

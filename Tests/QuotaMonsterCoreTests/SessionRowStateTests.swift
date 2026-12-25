@@ -123,6 +123,7 @@ struct ContextPressureTests {
 struct ContextGaugeTests {
     func payload(_ used: Int?, window: Int? = 200_000) -> StatusLinePayload {
         StatusLinePayload(sessionId: "s1", capturedAt: Date(timeIntervalSince1970: 0),
+                          numbersAnchoredAt: nil, fiveHourDropped: false,
                           contextUsedPercent: used, contextWindowSize: window)
     }
     let t = ContextThresholds.standard

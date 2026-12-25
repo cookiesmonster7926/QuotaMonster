@@ -136,12 +136,18 @@ struct PanelView: View {
                 Text(freshnessText).font(.system(size: 10)).foregroundStyle(.tertiary)
             }
             HStack(spacing: 0) {
-                cell("5 小時視窗", store.usage?.fiveHour, caption: fiveHourCaption)
-                    .help(OutlookCaption.evidence(fiveHourOutlook))
-                divider
-                cell("7 天 · 全模型", store.usage?.sevenDay, caption: sevenDayCaption)
-                    .help(OutlookCaption.evidence(sevenDayOutlook))
-                divider
+                // ⚠️ 畫哪幾欄、哪一欄在前由 `QuotaColumn.totals`（Core）決定。
+                ForEach(QuotaColumn.totals(for: store.usage), id: \.self) { column in
+                    switch column {
+                    case .fiveHour:
+                        cell("5 小時視窗", store.usage?.fiveHour, caption: fiveHourCaption)
+                            .help(OutlookCaption.evidence(fiveHourOutlook))
+                    case .sevenDay:
+                        cell("7 天 · 全模型", store.usage?.sevenDay, caption: sevenDayCaption)
+                            .help(OutlookCaption.evidence(sevenDayOutlook))
+                    }
+                    divider
+                }
                 perModelCell
             }
             // ⚠️ 新使用者第一眼看到的就是這個。
@@ -350,7 +356,7 @@ struct PanelView: View {
     /// 本身就會觸發重新寫入，所以它的『舊』通常代表『你沒在用』。」
     /// **後半段成立，前半段的推論在 2026-09-21 被實測推翻** ——
     /// 渲染是 UI 事件驅動的，不是 API 回應驅動的，所以一次渲染可以完全不帶新數字
-    /// （理由見 `UsageSourceSelector.snapshot(from:now:)` 與規矩 31）。
+    /// （理由見 `UsageSourceSelector` 的 `snapshot(from:…)` 檔頭與規矩 31）。
     ///
     /// 字串本身全部搬進 `UsageSourceCaption`（Core）—— 這裡的風險全在文案上，
     /// 而 App 層沒有測試守得住它。
