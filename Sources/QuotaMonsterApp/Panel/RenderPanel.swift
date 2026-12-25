@@ -6,67 +6,11 @@ import QuotaMonsterCore
 ///
 /// 存在的理由：這台機器沒給終端機螢幕錄製權限，所以沒辦法截 popover 的圖。
 /// `ImageRenderer` 可以在沒有視窗的情況下把 SwiftUI 畫出來，是唯一能自動檢查版面的辦法。
+///
+/// session 清單畫的是「面板剛打開、捲在最上面」看到的那一框（`ListViewport` 的 `offscreen`），
+/// 螢幕高度上限也照 popover 的那一套夾。整份清單另外寫一張 `panel-rows.png`。
 @MainActor
 enum RenderPanel {
-    /// 找出面板中段那條「整列都是背景色」的空白帶，把 rows 接進去。
-    ///
-    /// 空白帶是靠**量**出來的，不是寫死座標 —— 面板高度會隨 session 數、
-    /// 額度欄位數、完成訊號而變，寫死的 y 會在下一次版面調整時靜靜地切錯地方。
-    /// - Returns: PNG 資料；找不到夠長的空白帶（例如面板本來就滿的）時回 nil。
-    static func splice(panel: NSBitmapImageRep, rows: NSBitmapImageRep) -> Data? {
-        let w = panel.pixelsWide, h = panel.pixelsHigh
-        guard let bg = panel.colorAt(x: w / 2, y: h / 2) else { return nil }
-        func isBlank(_ y: Int) -> Bool {
-            for x in stride(from: 20, to: w - 20, by: 8) {
-                guard let c = panel.colorAt(x: x, y: y) else { return false }
-                if abs(c.redComponent - bg.redComponent) > 0.025
-                    || abs(c.greenComponent - bg.greenComponent) > 0.025
-                    || abs(c.blueComponent - bg.blueComponent) > 0.025 { return false }
-            }
-            return true
-        }
-        var best = (start: 0, length: 0), runStart = -1
-        for y in 0..<h {
-            if isBlank(y) {
-                if runStart < 0 { runStart = y }
-            } else if runStart >= 0 {
-                if y - runStart > best.length { best = (runStart, y - runStart) }
-                runStart = -1
-            }
-        }
-        if runStart >= 0, h - runStart > best.length { best = (runStart, h - runStart) }
-        guard best.length > 100 else { return nil }
-
-        // ⚠️ `colorAt` 用**像素**座標，但 `draw(in:from:)` 的 `from` 吃的是 rep 的
-        // **size**（點）。2x 渲染出來的 rep size 是 380×382、像素是 760×764，
-        // 直接把像素數餵進 from 會差整整兩倍 —— 第一版就是這樣，接出來的圖
-        // 頁首與額度整塊不見。把 size 對齊像素，兩個空間就合一了。
-        panel.size = NSSize(width: w, height: h)
-        rows.size = NSSize(width: rows.pixelsWide, height: rows.pixelsHigh)
-
-        let rh = rows.pixelsHigh
-        let outH = h - best.length + rh
-        guard let out = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: outH,
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
-        // ⚠️ colorAt 的 y 由上往下，繪圖的 y 由下往上。三塊各自換算一次。
-        let topH = best.start, bottomH = h - (best.start + best.length)
-        panel.draw(in: NSRect(x: 0, y: outH - topH, width: w, height: topH),
-                   from: NSRect(x: 0, y: h - topH, width: w, height: topH),
-                   operation: .copy, fraction: 1, respectFlipped: false, hints: nil)
-        rows.draw(in: NSRect(x: 0, y: bottomH, width: w, height: rh),
-                  from: .zero, operation: .copy, fraction: 1,
-                  respectFlipped: false, hints: nil)
-        panel.draw(in: NSRect(x: 0, y: 0, width: w, height: bottomH),
-                   from: NSRect(x: 0, y: 0, width: w, height: bottomH),
-                   operation: .copy, fraction: 1, respectFlipped: false, hints: nil)
-        return out.representation(using: .png, properties: [:])
-    }
-
     static func run(path: String) {
         // 偏好在 `DataStore.init` 就讀進來了 —— popover 會照偏好畫，
         // 所以離線渲染也要照偏好畫，否則這張圖不是「它長什麼樣」，
@@ -122,6 +66,7 @@ enum RenderPanel {
         }
 
         // `--demo-quota <狀態>` 塞一筆合成的額度讀數。
+        var syntheticQuota = false
         if let i = CommandLine.arguments.firstIndex(of: "--demo-quota"),
            CommandLine.arguments.count > i + 1 {
             let state = CommandLine.arguments[i + 1]
@@ -131,8 +76,34 @@ enum RenderPanel {
                 exit(2)
             }
             store.seedSyntheticUsage(s)
+            syntheticQuota = true
             FileHandle.standardError.write(Data(
                 "⚠️ 額度的 5 小時／7 天讀數（\(state)）是**合成**的；分模型那一欄仍是這台機器的\n".utf8))
+        }
+
+        let listState = PanelListState()
+
+        // `--demo-sections <情境>` 塞一份合成的 session 清單（走真的 `PanelSections` 與 view）。
+        if let i = CommandLine.arguments.firstIndex(of: "--demo-sections") {
+            let state = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : ""
+            guard let items = DemoSections.items(state, now: store.lastRefresh) else {
+                FileHandle.standardError.write(Data(
+                    "--demo-sections 認得的情境：\(DemoSections.states.joined(separator: "|"))\n".utf8))
+                exit(2)
+            }
+            if let opened = DemoSections.openedWith(state, now: store.lastRefresh) {
+                listState.open(with: opened)
+            }
+            listState.synthetic = items
+            listState.idleExpanded = state == "expanded"
+            var p = store.preferences
+            p.panelStyle = .full                        // 簡易版面沒有清單
+            store.setPreferences(p, persist: false)
+            // ⚠️ 與 `--demo-quota` 併用時，「額度區是這台機器的」就不成立了。
+            let quotaNote = syntheticQuota ? "額度區見上一行" : "額度區仍是這台機器的"
+            FileHandle.standardError.write(Data(
+                ("⚠️ session 清單（\(state)）是**合成**的：名稱、專案、headline、來源、ctx 都是編的；"
+                 + "\(quotaNote)；版面強制完整版\n").utf8))
         }
 
         // `--demo-finish` 塞一筆合成的完成標記，讓那一列的版面看得到。
@@ -140,42 +111,70 @@ enum RenderPanel {
         if CommandLine.arguments.contains("--demo-finish"),
            let first = store.sessions.first {
             // 「高度成本 0pt」是這個設計的承諾。**量它，不要宣稱它。**
-            let before = NSHostingController(rootView: PanelView(store: store))
-                .view.fittingSize.height
-            store.seedSyntheticFinish(SessionFinish(
+            // 量的是那一列本身：完成標記會讓列換區（執行中 → 閒置），整個面板的高度本來就會變。
+            func rowHeight(_ finish: SessionFinish?) -> CGFloat {
+                NSHostingController(rootView: SessionRow(
+                    session: first, title: store.displayName(for: first.session),
+                    tree: store.trees[first.session.sessionId],
+                    context: store.statusLine[first.session.sessionId],
+                    finish: finish, now: store.lastRefresh,
+                    contextThresholds: store.contextThresholds).frame(width: 356))
+                    .view.fittingSize.height
+            }
+            let finish = SessionFinish(
                 sessionId: first.session.sessionId,
                 finishedAt: store.lastRefresh.addingTimeInterval(-30),
-                ranFor: 724))
-            let after = NSHostingController(rootView: PanelView(store: store))
-                .view.fittingSize.height
+                ranFor: 724)
+            let before = rowHeight(nil)
+            let after = rowHeight(finish)
+            store.seedSyntheticFinish(finish)
             let note = "⚠️ 第一列是**合成**的完成標記（30 秒前完成、跑了 12m 04s），不是真的\n"
                 + "列高 沒有標記=\(before)pt 有標記=\(after)pt Δ=\(after - before)pt\n"
             FileHandle.standardError.write(Data(note.utf8))
             if before != after {
                 FileHandle.standardError.write(Data(
-                    "✘ 完成標記改變了面板高度 —— 那一列的三個欄位必須等高替換\n".utf8))
+                    "✘ 完成標記改變了列高 —— 那一列的三個欄位必須等高替換\n".utf8))
                 exit(1)
             }
         }
 
-        // 預設用「面板自己的自然高度」渲染 —— 那才是 popover 真正會顯示的樣子。
+        // 預設用「popover 真正會給的高度」渲染：自然高度，夾在螢幕可用高度以內（規矩 27）。
         // 傳 --height <n> 可以指定固定高度，用來看被撐開時長什麼樣。
-        let hosting = NSHostingController(rootView: PanelView(store: store))
-        let natural = hosting.view.fittingSize.height
-        var height = natural
+        var visible = NSScreen.main?.visibleFrame.height
+        // `--visible-height <n>` 假裝螢幕可用高度是 n，用來看矮螢幕／高螢幕怎麼分高度。
+        if let i = CommandLine.arguments.firstIndex(of: "--visible-height"),
+           CommandLine.arguments.count > i + 1,
+           let h = Double(CommandLine.arguments[i + 1]) {
+            visible = h
+            FileHandle.standardError.write(Data(
+                "⚠️ 螢幕可用高度是 --visible-height 指定的 \(h)pt，不是這台的\n".utf8))
+        }
+        let cap = PanelFit.cap(visibleHeight: visible)
+        func panel(maxHeight: CGFloat?, offscreen: Bool) -> PanelView {
+            PanelView(store: store, listState: listState, offscreen: offscreen,
+                      maxHeight: maxHeight)
+        }
+        // 自然高度用出貨的那個版本（清單是 `ScrollView`）量。
+        let natural = NSHostingController(rootView: panel(maxHeight: nil, offscreen: false))
+            .view.fittingSize.height
+        // 夾過的高度走展開路徑同一支：清單收到整列，可能比上限矮一些。
+        var height = StatusItemController.fit(
+            NSHostingController(rootView: panel(maxHeight: nil, offscreen: false)),
+            visibleHeight: visible).height
         if let i = CommandLine.arguments.firstIndex(of: "--height"),
            CommandLine.arguments.count > i + 1,
            let h = Double(CommandLine.arguments[i + 1]) {
             height = h
         }
-        FileHandle.standardError.write(
-            "面板自然高度 \(natural)pt，這次用 \(height)pt 渲染\n".data(using: .utf8)!)
+        FileHandle.standardError.write(Data(
+            ("面板自然高度 \(natural)pt，螢幕可用高度 \(visible.map { "\($0)pt" } ?? "不知道")，"
+             + "這次用 \(height)pt 渲染\n").utf8))
 
         // 傳 --dark 就用深色外觀渲染。使用者的面板是深色的，用淺色渲染去判斷配色
         // 會一直判錯 —— 前面已經因為這件事看走眼兩次了。
         let dark = CommandLine.arguments.contains("--dark")
         let renderer = ImageRenderer(content:
-            PanelView(store: store)
+            panel(maxHeight: cap, offscreen: true)
                 .frame(width: 380, height: height)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, dark ? .dark : .light)
@@ -193,35 +192,47 @@ enum RenderPanel {
         try? png.write(to: url)
         print("面板已渲染 → \(url.path)  (\(Int(img.size.width))×\(Int(img.size.height))pt)")
 
-        // ⚠️ **簡易版面沒有 session 清單，所以到此為止。**
-        // 下面那段是為了繞過「ScrollView 在 ImageRenderer 下畫成空的」而另外渲染
-        // session 列再接回去 —— 對簡易版面做的話，會寫出一張**使用者看不到的合成圖**，
-        // 那是規矩 28（診斷不可以說謊）。
+        // ⚠️ **簡易版面沒有 session 清單，所以到此為止**（規矩 28：不寫使用者看不到的圖）。
         guard store.panelStyle == .full else {
             FileHandle.standardError.write(
-                Data("簡易版面沒有 session 清單 —— 不另外渲染 rows、也不 splice。\n".utf8))
+                Data("簡易版面沒有 session 清單 —— 不另外渲染 rows。\n".utf8))
             return
         }
 
-        // ScrollView 在 ImageRenderer 底下會畫成空的（已知限制），
-        // 所以 session 列另外用一個沒有 ScrollView 的版本渲染，才驗得到 row 版面。
-        let rowsOnly = VStack(spacing: 8) {
-            ForEach(store.sessions, id: \.session.sessionId) { s in
-                SessionRow(session: s,
-                                   title: store.displayName(for: s.session),
-                           tree: store.trees[s.session.sessionId],
-                           context: store.statusLine[s.session.sessionId],
-                           finish: store.finishes[s.session.sessionId],
-                           now: store.lastRefresh,
-                           contextThresholds: store.contextThresholds)
+        // 清單整份（含要捲動才看得到的），順便把「估算高度」與「實際畫出來多高」對一次。
+        let model = SessionListModel(store: store, state: listState)
+        let main = MainSectionsContent(model: model, now: store.lastRefresh,
+                                       contextThresholds: store.contextThresholds)
+        let idle = IdleRowsContent(model: model, now: store.lastRefresh)
+        func measured(_ view: some View) -> CGFloat {
+            NSHostingController(rootView: view.frame(width: 380)).view.fittingSize.height
+        }
+        let lists = model.lists
+        let idleBlock = PanelListLayout.idleList(rows: model.sections.idle.count)
+        if lists.mainContent > 0 {
+            FileHandle.standardError.write(Data(
+                ("清單（需要你＋執行中）估算 \(lists.mainContent)pt、實際 \(measured(main))pt、"
+                 + "不捲動露出 \(lists.mainViewport)pt\n").utf8))
+        }
+        if idleBlock.content > 0 {
+            FileHandle.standardError.write(Data(
+                ("閒置精簡列 估算 \(idleBlock.content)pt、實際 \(measured(idle))pt、"
+                 + "不捲動露出 \(idleBlock.natural)pt\n").utf8))
+        }
+
+        let all = VStack(spacing: 0) {
+            if lists.mainContent > 0 { main }
+            if model.sections.idle.count > 0 {
+                IdleSummaryRow(summary: model.sections.idleSummary, expanded: true) {}
+                idle
             }
         }
-        .padding(12)
+        .padding(.top, 12)
         .frame(width: 380)
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
 
-        let r2 = ImageRenderer(content: rowsOnly)
+        let r2 = ImageRenderer(content: all)
         r2.scale = 2
         if let i2 = r2.nsImage, let t2 = i2.tiffRepresentation,
            let b2 = NSBitmapImageRep(data: t2),
@@ -229,26 +240,7 @@ enum RenderPanel {
             let u2 = url.deletingLastPathComponent()
                 .appendingPathComponent("panel-rows.png")
             try? p2.write(to: u2)
-            print("session 列已渲染 → \(u2.path)  (\(Int(i2.size.width))×\(Int(i2.size.height))pt)")
-
-            // 第三張：把 session 列**接**回面板中段那條空白帶。
-            //
-            // ⚠️ 為什麼要有這張：前兩張各自都是誠實的，但**都不是使用者看到的東西** ——
-            // 一張缺了 session 列，一張缺了額度與頁首。README 放任何一張都在誤導。
-            // 這張是唯一可以拿去對外展示的。
-            //
-            // ⚠️ 它是**接**的，不是截圖。空白帶被整段換掉，沒有任何內容被蓋住
-            // （高度會變，不是原本的 382pt）。這件事印在下面那行輸出裡，
-            // 而不是只寫在註解裡 —— 規矩 28：診斷不可以宣稱它沒做到的事。
-            if let composite = splice(panel: rep, rows: b2) {
-                let u3 = url.deletingLastPathComponent()
-                    .appendingPathComponent("panel-full.png")
-                try? composite.write(to: u3)
-                print("合成圖已寫出 → \(u3.path)")
-                print("  ⚠️ 這是**接**出來的（空白帶換成 session 列），不是一張截圖。")
-            } else {
-                print("  ⚠️ 找不到可以接的空白帶，沒有寫出合成圖")
-            }
+            print("整份 session 清單已渲染 → \(u2.path)  (\(Int(i2.size.width))×\(Int(i2.size.height))pt)")
         }
     }
 }

@@ -150,14 +150,12 @@ struct ContextGaugeTests {
         #expect(ContextGauge(payload(95), thresholds: t)?.colouredNumber == true)
     }
 
-    @Test("窗口：≥ 1,000,000 寫 1M，其餘寫 k（無條件捨去）；沒有就不寫")
-    func windowLabel() {
-        #expect(ContextGauge(payload(5, window: 1_000_000), thresholds: t)?.windowLabel == "1M")
-        #expect(ContextGauge(payload(5, window: 200_000), thresholds: t)?.windowLabel == "200k")
-        #expect(ContextGauge(payload(5, window: 999_999), thresholds: t)?.windowLabel == "999k")
-        #expect(ContextGauge(payload(5, window: nil), thresholds: t)?.windowLabel == nil)
-        // `--dump` 用同一支，不是第二份寫法（規矩 48：同一段文字只能有一份實作）
-        #expect(ContextGauge.windowLabel(200_000) == "200k")
+    /// `context_window_size` 不是百分比的分母（見 `ContextWindowTests`），
+    /// 只有它的時候那一格不畫。
+    @Test("只有 context_window_size、沒有 token 數時不寫窗口")
+    func declaredSizeIsNotALabel() {
+        #expect(ContextGauge(payload(50, window: 1_000_000), thresholds: t)?.windowLabel == nil)
+        #expect(ContextGauge(payload(50, window: 200_000), thresholds: t)?.windowLabel == nil)
     }
 
     /// ⚠️ 鎖住的是**搬移前**的行為，包括一個不漂亮的邊角：手改偏好檔只設
