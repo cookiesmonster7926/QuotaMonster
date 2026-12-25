@@ -1,0 +1,125 @@
+import Foundation
+import Observation
+import QuotaMonsterCore
+
+/// 畫一列 session 需要的全部東西。真資料從 `DataStore` 組，`--demo-sections` 用合成的。
+struct SessionListItem {
+    let session: LiveSession
+    let title: String
+    let tree: AgentTree?
+    let context: StatusLinePayload?
+    let finish: SessionFinish?
+    /// 回覆第一行的標記。真資料目前一律 nil（還沒有接 transcript），所以不會有假的 headline。
+    var headline: TurnHeadline? = nil
+    /// 來源。真資料目前一律 `.unknown`（還沒有判定），不畫標。
+    var origin: SessionOrigin = .unknown
+    let idleSeconds: TimeInterval?
+
+    var id: String { session.session.sessionId }
+
+    var summary: PanelRowSummary {
+        PanelRowSummary(session, finish: finish, headline: headline, idleSeconds: idleSeconds)
+    }
+
+    var shape: PanelListLayout.RowShape {
+        PanelListLayout.RowShape(
+            hasNeedLine: PanelCaption.needLine(session: session, finish: finish,
+                                               headline: headline,
+                                               stalledAgents: tree?.runningAgentCount ?? 0) != nil,
+            // 「ctx 那一行畫不畫」與 `SessionRow` 問同一件事（`ContextGauge` 建不建得出來）。
+            // 門檻只影響顏色，不影響建不建得出來。
+            hasContextLine: ContextGauge(context, thresholds: .standard) != nil,
+            // ⚠️ 行數由 Core 的 `detailLineCount` 回答 —— 它就是 `SessionRow` 照著畫的
+            // `detailLines` 的 `count`（只數還在跑的＋一行收合）。
+            detailLines: tree?.detailLineCount ?? 0)
+    }
+}
+
+extension DataStore {
+    var sessionListItems: [SessionListItem] {
+        // ⚠️ `lastRefresh` 而不是 `Date()` —— 整個面板是同一拍的快照。
+        sessions.map { s in
+            let id = s.session.sessionId
+            return SessionListItem(
+                session: s,
+                title: displayName(for: s.session),
+                tree: trees[id],
+                context: statusLine[id],
+                finish: finishes[id],
+                idleSeconds: PanelCaption.idleSeconds(session: s, finish: finishes[id],
+                                                      now: lastRefresh))
+        }
+    }
+}
+
+/// 清單在「面板開著的這一段時間」裡的狀態。只在記憶體，關掉面板就忘掉。
+///
+/// `open()`／`close()` 由 `StatusItemController` 呼叫。沒有人呼叫 `open()` 時（診斷、測試）
+/// 每次都照當下分區。
+@MainActor
+@Observable
+final class PanelListState {
+
+    /// 閒置區是不是展開著。
+    var idleExpanded = false
+
+    /// 只給 `--render-panel --demo-sections`：用這一份**合成**的列，不讀 `DataStore`。
+    var synthetic: [SessionListItem]?
+
+    /// 開關面板時加一，讓 view 重新分區（`freeze` 本身刻意不被觀察）。
+    private var generation = 0
+
+    /// ⚠️ 不被觀察：`sections(for:)` 在 view 的 body 裡呼叫，而它會記下第一次看到的列。
+    @ObservationIgnored private var freeze: PanelSectionsFreeze?
+
+    /// 面板打開：凍住這一刻的分區。
+    func open(with items: [SessionListItem]) {
+        var f = PanelSectionsFreeze()
+        _ = f.sections(for: items.map(\.summary))
+        freeze = f
+        generation += 1
+    }
+
+    /// 面板關掉：解凍，閒置收合回去。
+    func close() {
+        freeze = nil
+        idleExpanded = false
+        generation += 1
+    }
+
+    func sections(for items: [SessionListItem]) -> PanelSections {
+        _ = generation
+        let rows = items.map(\.summary)
+        return freeze?.sections(for: rows) ?? PanelSections(rows)
+    }
+}
+
+/// 一次繪製用的清單內容。整個面板共用同一份，表頭的數字與三區才不會對不上。
+struct SessionListModel {
+    let items: [SessionListItem]
+    let sections: PanelSections
+
+    @MainActor
+    init(store: DataStore, state: PanelListState) {
+        items = state.synthetic ?? store.sessionListItems
+        sections = state.sections(for: items)
+    }
+
+    var runningAgents: Int { items.reduce(0) { $0 + ($1.tree?.runningAgentCount ?? 0) } }
+
+    /// 照分區的順序取出那幾列。
+    func items(in rows: [PanelRowSummary]) -> [SessionListItem] {
+        // `uniquingKeysWith`：sessionId 重複時 `uniqueKeysWithValues` 會 trap。
+        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.compactMap { byId[$0.id] }
+    }
+
+    var mainHeight: PanelListLayout.Height {
+        PanelListLayout.mainList(needsYou: items(in: sections.needsYou).map(\.shape),
+                                 running: items(in: sections.running).map(\.shape))
+    }
+
+    var idleHeight: PanelListLayout.Height {
+        PanelListLayout.idleList(rows: sections.idle.count)
+    }
+}

@@ -15,6 +15,9 @@ struct SessionRow: View {
     let context: StatusLinePayload?
     /// 這個 session 剛剛講完了一輪。nil 代表沒有。
     let finish: SessionFinish?
+    /// 回覆第一行的標記。nil ＝ 不知道。
+    var headline: TurnHeadline? = nil
+    var origin: SessionOrigin = .unknown
     /// ⚠️ 從外面注入，**不在這裡呼叫 `Date()`** —— 同一次繪製裡的所有時間
     /// 要來自同一個時刻，否則鮮度線與「N 分前完成」會各自對著不同的現在。
     let now: Date
@@ -24,14 +27,24 @@ struct SessionRow: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    /// header 那一行的高度。⚠️ **釘死它**，因為 `PanelView.RowMetrics.header`
-    /// 是**同步估算**的（量的要等下一輪 runloop，第一次展開會縮一半）——
+    /// header 那一行的高度。⚠️ **釘死它**，因為面板高度是**同步估算**的
+    /// （`PanelListLayout`；量的要等下一輪 runloop，第一次展開會縮一半）——
     /// 換成勾之後那一行如果長高，整個面板的高度就會算錯。
-    nonisolated static let headerHeight: CGFloat = 16
+    nonisolated static let headerHeight: CGFloat = PanelListLayout.rowHeader
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             header
+            // 寫什麼、畫不畫在 Core；高度估算問的是同一支（`SessionListItem.shape`）。
+            if let line = PanelCaption.needLine(session: session, finish: finish,
+                                                headline: headline,
+                                                stalledAgents: tree?.runningAgentCount ?? 0) {
+                Text(line)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(height: PanelListLayout.needLineHeight)
+            }
             contextRow
             if let tree {
                 // 只顯示還在跑的。已完成的 workflow 收合成一行 ——
@@ -87,6 +100,8 @@ struct SessionRow: View {
                         }
                         Spacer()
                     }
+                    // 沒有種類標籤，自然高度比子列矮 1pt —— 釘成一樣，高度估算才對得上。
+                    .frame(height: PanelListLayout.detailLine - 5)
                 }
             }
         }
@@ -106,8 +121,9 @@ struct SessionRow: View {
                         .foregroundStyle(SignalPalette.color(glow, onDark: scheme == .dark))
                 case .busy, .idle:
                     Circle()
-                        .fill(status == .busy ? Color.accentColor
-                                              : Color.secondary.opacity(0.5))
+                        .fill(session.needsHuman ? Color.orange
+                              : status == .busy ? Color.accentColor
+                                                : Color.secondary.opacity(0.5))
                         .frame(width: 6, height: 6)
                 }
             }
@@ -122,6 +138,7 @@ struct SessionRow: View {
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).layoutPriority(0)
+            OriginBadge(origin: origin)
             Spacer(minLength: 4)
             // 狀態與時間永遠不被擠掉 —— 它們比完整路徑重要。
             HStack(spacing: 6) {
@@ -138,9 +155,12 @@ struct SessionRow: View {
                             .foregroundStyle(.tertiary)
                     }
                 } else if let badge = status.badge {
-                    Text(badge)
+                    // 在等你的列，註冊表那一格會畫成 IDLE —— 那是錯的字。
+                    Text(session.needsHuman ? PanelCaption.waitingBadge : badge)
                         .font(.system(size: 8.5, weight: .semibold)).tracking(0.5)
-                        .foregroundStyle(status == .busy
+                        .foregroundStyle(session.needsHuman
+                                         ? AnyShapeStyle(.orange)
+                                         : status == .busy
                                          ? AnyShapeStyle(Color.accentColor)
                                          : AnyShapeStyle(.tertiary))
                     Text(SessionElapsed.label(startedAt: session.session.startedAt, now: now))
@@ -199,6 +219,12 @@ struct SessionRow: View {
                         Capsule().fill(.quaternary).frame(height: 3)
                         Capsule().fill(colour(gauge.pressure))
                             .frame(width: geo.size.width * CGFloat(used) / 100, height: 3)
+                        // 20 萬 token 那條線。位置不知道就不畫（Core）。
+                        if let fraction = gauge.costLineFraction {
+                            Rectangle().fill(.secondary)
+                                .frame(width: 1, height: 7)
+                                .offset(x: geo.size.width * CGFloat(fraction) - 0.5)
+                        }
                     }
                     .frame(height: 3)
                     .frame(maxHeight: .infinity, alignment: .center)
@@ -211,11 +237,14 @@ struct SessionRow: View {
                     .foregroundStyle(gauge.colouredNumber
                                      ? AnyShapeStyle(colour(gauge.pressure))
                                      : AnyShapeStyle(.secondary))
-                if let window = gauge.windowLabel {
-                    Text(window)
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
+                    .frame(width: 28, alignment: .trailing)
+                // ⚠️ 這一格固定寬（沒有字也佔著）：每一列的長條才會一樣長，
+                // 20 萬那條線的位置才能上下對照。
+                Text(gauge.panelLabel ?? "")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(width: 76, alignment: .trailing)
             }
         }
     }

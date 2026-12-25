@@ -596,7 +596,8 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   失敗紅、不明 secondary、其餘 tertiary）。同一件事兩套語彙，這個 repo 已經為它付過一次代價（規矩 43）。
   語氣在 Core 的 `TallyTone`（兩邊都經過它），`TallyToneTests.sameWordSameTone` 從兩個 tally 的
   `collapsed` 自己的用詞取配對來比 —— 不在測試裡另寫一張對照表，那張表會跟著實作一起錯。
-  ctx 窗口的「1M／200k」同理：面板與 `--dump` 共用 `ContextGauge.windowLabel`。
+  ctx 的有效窗口（「40 萬」，由百分比與 token 數反推，推不出來就不寫）同理：
+  面板與 `--dump` 共用 `ContextGauge.windowLabel`。
 
 **49. 放大的選單列標記一定要包一層 `NSImage` 重畫，不可以 `Image(nsImage:).resizable()`。**
 
@@ -1228,8 +1229,9 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 |---|---|---|
 | `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由） | 任何 UI 的事 |
 | `--render <dir> --dark` | 選單列圖示每個狀態長什麼樣（1x / 2x / 8x） | 它在真的選單列上會不會被別的項目擠掉 |
-| `--render-panel <f> --dark` | 面板畫出來長什麼樣、自然高度幾 pt | session 列（另外輸出 `panel-rows.png`）、`Menu` 之類離屏會壞的元件 |
-| `--render-panel … --panel simple\|full` | 兩種版面各自長什麼樣（**只覆寫記憶體，不碰偏好檔**）。⚠️ 簡易版面沒有 session 清單，所以它**不**另外渲染 `panel-rows.png` 也不 `splice()` | 切換那一下順不順 —— 那要 `--probe-panel-switch` |
+| `--render-panel <f> --dark` | 面板剛打開（清單捲在最上面、照螢幕高度夾過）長什麼樣、自然高度幾 pt；整份清單另外輸出 `panel-rows.png`，並印出清單的估算高度與實際高度 | 捲動與按鈕按不按得到、`Menu` 之類離屏會壞的元件 |
+| `--render-panel … --demo-sections mixed\|expanded\|calm\|crowded` | 「需要你／執行中／閒置」三區在各種情境下的版面（**合成**的 session，但經真的 `PanelSections` 與出貨的 view，會印出來說明） | 真的 session 會分到哪一區 —— 那要不帶 demo 跑；面板開著時的凍結 |
+| `--render-panel … --panel simple\|full` | 兩種版面各自長什麼樣（**只覆寫記憶體，不碰偏好檔**）。⚠️ 簡易版面沒有 session 清單，所以它**不**另外渲染 `panel-rows.png` | 切換那一下順不順 —— 那要 `--probe-panel-switch` |
 | `--probe-update [--as <版本>]` | 更新檢查那條路通不通、現在會說什麼。⚠️ **會真的連網**（使用者主動下的指令，與偏好無關）。`--as 0.0.1` 假裝自己是舊版，用來驗「有新版」那條路 | 面板那一條畫得對不對 —— 那是 `--render-panel --demo-update` |
 | `--render-panel … --demo-update` / `--demo-outage` | 「有新版」與「一直問不到」兩條的版面（**合成**的，會印出來說明） | 真的檢查會不會成功 |
 | `--probe-panel-switch` | popover 開著時翻版面，`fittingSize` / `contentSize` / `window` 在四個時點各是多少（規矩 50） | 使用者按不按得到那顆鍵 |

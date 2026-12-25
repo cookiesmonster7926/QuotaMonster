@@ -10,6 +10,8 @@ final class StatusItemController {
     private let popover = NSPopover()
     private let panel: NSHostingController<PanelView>
     private let store: DataStore
+    /// 清單的展開與凍結 —— 只活在「面板開著」這段時間。
+    private let listState = PanelListState()
     private var lastRendered: GlyphState?
     /// 上次繪製時選單列是不是深色。外觀改變也要重畫，否則墨色會留在錯的那一邊。
     private var lastInkWasDark: Bool?
@@ -26,7 +28,7 @@ final class StatusItemController {
 
     init(store: DataStore) {
         self.store = store
-        panel = NSHostingController(rootView: PanelView(store: store))
+        panel = NSHostingController(rootView: PanelView(store: store, listState: listState))
         // ⚠️ 固定寬度，**絕不使用 .variableLength**。
         // 寬度會變的 status item 會在每次 agent 開始或結束時推動選單列上所有鄰居。
         item = NSStatusBar.system.statusItem(withLength: GlyphGeometry.canvas)
@@ -55,6 +57,14 @@ final class StatusItemController {
                 guard let self, self.popover.isShown else { return }
                 self.popover.contentSize = self.panelSize()
             }
+        }
+
+        // 關掉面板就解凍。⚠️ 掛在通知上而不是 `togglePanel` 的關閉分支：
+        // `.transient` 的 popover 點外面自己關掉時，不會經過那裡。
+        NotificationCenter.default.addObserver(
+            forName: NSPopover.didCloseNotification, object: popover, queue: .main
+        ) { [listState] _ in
+            MainActor.assumeIsolated { listState.close() }
         }
 
         item.button?.target = self
@@ -270,6 +280,8 @@ final class StatusItemController {
             popover.performClose(nil)
         } else {
             store.refresh()
+            // ⚠️ 在量尺寸**之前**凍住：哪一列在哪一區，到面板關掉為止都不動。
+            listState.open(with: store.sessionListItems)
             // 螢幕可能換了（外接螢幕），所以每次展開都重算上限（`panelSize` → `fit`）。
             popover.contentSize = panelSize()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

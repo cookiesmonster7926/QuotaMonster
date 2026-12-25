@@ -33,8 +33,9 @@ public struct PanelRowSummary: Equatable, Sendable {
 /// 面板的三區：需要你／執行中／閒置。
 ///
 /// 區內順序就是輸入順序，這裡不排序、也不看時鐘。
-/// ⚠️ **面板開著時的凍結由呼叫端負責**：操作中不可以把列從手指下移走，而狀態或 headline
+/// ⚠️ **面板開著時要凍結**：操作中不可以把列從手指下移走，而狀態或 headline
 /// 一變，列就會跨區 —— 所以要凍住的是整個分區結果（哪一列在哪一區），不只是輸入順序。
+/// 凍結用 `PanelSectionsFreeze`，什麼時候開始與結束由呼叫端決定。
 public struct PanelSections: Equatable, Sendable {
 
     public struct IdleSummary: Equatable, Sendable {
@@ -54,9 +55,9 @@ public struct PanelSections: Equatable, Sendable {
     public let idle: [PanelRowSummary]
     public let idleSummary: IdleSummary
 
-    private enum Section { case needsYou, running, idle }
+    fileprivate enum Section { case needsYou, running, idle }
 
-    private static func section(of row: PanelRowSummary) -> Section {
+    fileprivate static func section(of row: PanelRowSummary) -> Section {
         if row.needsHuman { return .needsYou }
         // 在跑的那一輪還沒講完，手上的 headline 是上一輪的。
         if row.status == .busy { return .running }
@@ -67,14 +68,45 @@ public struct PanelSections: Equatable, Sendable {
     }
 
     public init(_ rows: [PanelRowSummary]) {
-        needsYou = rows.filter { Self.section(of: $0) == .needsYou }
-        running = rows.filter { Self.section(of: $0) == .running }
-        let rest = rows.filter { Self.section(of: $0) == .idle }
-        idle = rest
+        self.init(needsYou: rows.filter { Self.section(of: $0) == .needsYou },
+                  running: rows.filter { Self.section(of: $0) == .running },
+                  idle: rows.filter { Self.section(of: $0) == .idle })
+    }
+
+    fileprivate init(needsYou: [PanelRowSummary], running: [PanelRowSummary],
+                     idle: [PanelRowSummary]) {
+        self.needsYou = needsYou
+        self.running = running
+        self.idle = idle
         // 非有限值不是一個時間長度。
-        let ages = rest.map { $0.idleSeconds.flatMap { $0.isFinite ? $0 : nil } }
-        idleSummary = IdleSummary(total: rest.count,
+        let ages = idle.map { $0.idleSeconds.flatMap { $0.isFinite ? $0 : nil } }
+        idleSummary = IdleSummary(total: idle.count,
                                   stale: ages.count { $0.map { $0 > Self.staleAfter } ?? false },
                                   unknownAge: ages.count { $0 == nil })
+    }
+}
+
+/// 面板開著的期間，哪一列在哪一區、什麼順序都不動；列的內容照新的。
+///
+/// - 第一次看到的列照當下的狀態歸區，排在那一區的最後面，之後就不再移動。
+/// - 這一拍沒看到的列不畫，但位置留著 —— 下一拍又出現時回到原處。
+public struct PanelSectionsFreeze: Sendable {
+
+    private var placed: [(id: String, section: PanelSections.Section)] = []
+    private var known: Set<String> = []
+
+    public init() {}
+
+    public mutating func sections(for rows: [PanelRowSummary]) -> PanelSections {
+        for row in rows where known.insert(row.id).inserted {
+            placed.append((row.id, PanelSections.section(of: row)))
+        }
+        // `grouping` 而不是 `uniqueKeysWithValues`：id 重複時後者會 trap 掉整個行程。
+        let current = Dictionary(grouping: rows, by: \.id)
+        func rowsIn(_ section: PanelSections.Section) -> [PanelRowSummary] {
+            placed.filter { $0.section == section }.flatMap { current[$0.id] ?? [] }
+        }
+        return PanelSections(needsYou: rowsIn(.needsYou), running: rowsIn(.running),
+                             idle: rowsIn(.idle))
     }
 }

@@ -1,0 +1,84 @@
+import Foundation
+
+/// 分區清單上的字。畫法在 App 層，「寫什麼」在這裡。
+public enum PanelCaption {
+
+    public static let needsYou = "需要你"
+    public static let running = "執行中"
+    public static let idle = "閒置"
+    /// 在等你的列，header 右側取代 IDLE 的那三個字。
+    public static let waitingBadge = "等你回覆"
+
+    /// 名稱底下那一行。nil ＝ 不畫。
+    ///
+    /// - headline 要你決定／要你看：照寫。在跑的那一列不寫 —— 手上那一句是上一輪的
+    ///   （與 `PanelSections` 同一個理由）。
+    /// - 在等你而沒有那樣的 headline：說在等什麼、有幾隻 agent 跟著停住。
+    public static func needLine(session: LiveSession, finish: SessionFinish?,
+                                headline: TurnHeadline?, stalledAgents: Int) -> String? {
+        let asked: String? = switch headline?.kind {
+        case .decide?: "需要你決定：\(headline!.text)"
+        case .look?:   "需要你看：\(headline!.text)"
+        default:       nil
+        }
+        if session.needsHuman {
+            if let asked { return asked }
+            let what = session.waitingFor == .permissionPrompt
+                ? "PERMISSION · 等待你批准一個工具呼叫"
+                : "INPUT · 它在問你問題"
+            // 說出後果，不只說出存在。
+            return stalledAgents > 0 ? "\(what) · \(stalledAgents) 個 agent 跟著停住" : what
+        }
+        return SessionRowStatus(session: session, finish: finish) == .busy ? nil : asked
+    }
+
+    /// 清單區標右側那一行。
+    public static func totals(_ sections: PanelSections) -> String {
+        "\(sections.needsYou.count) 需要你 · \(sections.running.count) 執行 · "
+            + "\(sections.idle.count) 閒置"
+    }
+
+    /// 閒置摘要列的後半句。沒有超過門檻的就整句不寫；不知道閒置多久的不算在內。
+    public static func stale(_ summary: PanelSections.IdleSummary) -> String? {
+        guard summary.stale > 0 else { return nil }
+        let days = Int(PanelSections.staleAfter / 86_400)
+        return "其中 \(summary.stale) 個超過 \(days) 天沒動"
+    }
+
+    /// 精簡列右側的「閒置多久」。不知道 → 「—」，不是 0。
+    public static func idleAge(_ seconds: TimeInterval?) -> String {
+        // ⚠️ `isFinite` 要先問：`max(0, .nan)` 回 0，會把不知道畫成「不到 1 分」。
+        guard let seconds, seconds.isFinite,
+              let s = Int(exactly: max(0, seconds).rounded(.towardZero))
+        else { return "—" }
+        return s < 60 ? "不到 1 分" : s < 3600 ? "\(s / 60) 分"
+            : s < 86_400 ? "\(s / 3600) 小時" : "\(s / 86_400) 天"
+    }
+
+    /// 閒置了幾秒。nil ＝ 不知道。
+    ///
+    /// 有完成標記就從講完那一刻算；沒有的話，只有註冊表說 idle 的那一格才知道
+    /// （`statusUpdatedAt`＝變成 idle 的時刻）。在跑或在等你的不是閒置。
+    public static func idleSeconds(session: LiveSession, finish: SessionFinish?,
+                                   now: Date) -> TimeInterval? {
+        let since: Date?
+        if let finish {
+            since = finish.finishedAt
+        } else if session.needsHuman || session.isWorking {
+            since = nil
+        } else {
+            since = session.session.statusUpdatedAt
+        }
+        return since.map { max(0, now.timeIntervalSince($0)) }
+    }
+}
+
+extension ContextGauge {
+    /// ctx 那一行百分比右邊的字，例如「36 萬 / 40 萬」。
+    ///
+    /// 一邊不知道就只寫知道的那一邊；兩邊都不知道 → nil（只剩百分比）。
+    public var panelLabel: String? {
+        let parts = [tokenLabel, windowLabel].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " / ")
+    }
+}

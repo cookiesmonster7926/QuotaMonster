@@ -113,3 +113,61 @@ struct PanelSectionsTests {
         #expect(ids(PanelSections([done]).needsYou) == ["s1"])
     }
 }
+
+@Suite("PanelSectionsFreeze —— 面板開著時列不搬家")
+struct PanelSectionsFreezeTests {
+
+    func row(_ id: String, _ status: SessionRowStatus, needsHuman: Bool = false,
+             idle: TimeInterval? = 0) -> PanelRowSummary {
+        PanelRowSummary(id: id, status: status, needsHuman: needsHuman,
+                        headline: nil, idleSeconds: idle)
+    }
+
+    func ids(_ rows: [PanelRowSummary]) -> [String] { rows.map(\.id) }
+
+    @Test("第一次跟直接分區一模一樣")
+    func firstCallMatches() {
+        let rows = [row("a", .idle, needsHuman: true), row("b", .busy), row("c", .idle)]
+        var freeze = PanelSectionsFreeze()
+        #expect(freeze.sections(for: rows) == PanelSections(rows))
+    }
+
+    @Test("狀態變了、輸入順序也變了：區與順序不動，內容是新的")
+    func rowsStayPut() {
+        var freeze = PanelSectionsFreeze()
+        _ = freeze.sections(for: [row("a", .busy), row("b", .busy), row("c", .idle)])
+        let later = freeze.sections(for: [row("b", .idle, needsHuman: true),
+                                          row("c", .busy, idle: 4 * 86_400),
+                                          row("a", .idle)])
+        #expect(ids(later.running) == ["a", "b"])
+        #expect(ids(later.idle) == ["c"])
+        #expect(later.needsYou.isEmpty)
+        #expect(later.running.map(\.needsHuman) == [false, true])   // 不用下標：紅的時候不可以 trap
+        #expect(later.idleSummary.stale == 1)
+    }
+
+    @Test("中途出現的列照當下歸區、排在最後，之後不再移動")
+    func newRows() {
+        var freeze = PanelSectionsFreeze()
+        _ = freeze.sections(for: [row("a", .busy)])
+        let second = freeze.sections(for: [row("new", .busy), row("a", .busy)])
+        #expect(ids(second.running) == ["a", "new"])
+        let third = freeze.sections(for: [row("new", .idle), row("a", .busy)])
+        #expect(ids(third.running) == ["a", "new"])
+    }
+
+    @Test("消失的列不畫；回來時回到原位")
+    func goneRows() {
+        var freeze = PanelSectionsFreeze()
+        let all = [row("a", .busy), row("b", .busy), row("c", .busy)]
+        _ = freeze.sections(for: all)
+        #expect(ids(freeze.sections(for: [all[0], all[2]]).running) == ["a", "c"])
+        #expect(ids(freeze.sections(for: all).running) == ["a", "b", "c"])
+    }
+
+    @Test("id 重複不會 trap")
+    func duplicateIds() {
+        var freeze = PanelSectionsFreeze()
+        #expect(ids(freeze.sections(for: [row("a", .busy), row("a", .busy)]).running) == ["a", "a"])
+    }
+}
