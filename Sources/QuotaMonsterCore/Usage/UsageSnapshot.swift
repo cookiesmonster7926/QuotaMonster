@@ -33,14 +33,32 @@ public struct UsageSnapshot: Equatable, Sendable {
     /// 每個模型各自的 7 天窗口，例如 seven_day_opus、seven_day_sonnet。
     public let perModel: [String: UsageWindow]
     public let freshness: Freshness
+    /// 這組數字算是什麼時候的。`freshness` 就是拿它算的；例外是不知道年紀的
+    /// `.expired`（見 `UsageSourceSelector`），那時它只是檔案寫入時間。
     public let fetchedAt: Date
+    /// `fiveHour == nil` 有兩種意思，這個欄位把它們分開：
+    ///   - true：判定這個帳號**沒有 5 小時窗口**。只有 `fiveHour == nil` 且
+    ///     `freshness` 不是 `.expired` 時才可能是 true。
+    ///   - false：**不能斷定沒有**（畫「—」）。它的意思不是「有 5 小時窗口」。
+    ///
+    /// ⚠️ 這是每一拍從當下的 payload 重新推出來的，不存磁碟，也不看方案名稱。
+    ///
+    /// ⚠️〔推論，未實測〕已知限制：true 可能是誤判。5 小時窗口重置後重新渲染的檔
+    /// 連 `five_hour` 這個鍵都沒有，有這個窗口的帳號最長一小時會被判成沒有。
+    /// 所以**下游只可以拿這個欄位「少畫一欄」，不可以拿它在畫面上宣稱
+    /// 「這個方案沒有 5 小時」**。
+    ///
+    /// ⚠️ 刻意不給預設值：漏接線要是編譯錯誤，不是一個靜靜的 false。
+    public let hasNoFiveHourWindow: Bool
 
     public init(fiveHour: UsageWindow?, sevenDay: UsageWindow?,
-                perModel: [String: UsageWindow], freshness: Freshness, fetchedAt: Date) {
+                perModel: [String: UsageWindow], freshness: Freshness, fetchedAt: Date,
+                hasNoFiveHourWindow: Bool) {
         self.fiveHour = fiveHour
         self.sevenDay = sevenDay
         self.perModel = perModel
         self.freshness = freshness
         self.fetchedAt = fetchedAt
+        self.hasNoFiveHourWindow = hasNoFiveHourWindow
     }
 }

@@ -1040,7 +1040,8 @@ struct NotificationT3Tests {
     func usage(fiveHourUsed: Int?, freshness: Freshness = .live) -> UsageSnapshot {
         UsageSnapshot(
             fiveHour: fiveHourUsed.map { UsageWindow(percent: $0, resetsAt: at(3600)) },
-            sevenDay: nil, perModel: [:], freshness: freshness, fetchedAt: t0)
+            sevenDay: nil, perModel: [:], freshness: freshness, fetchedAt: t0,
+            hasNoFiveHourWindow: false)
     }
 
     func input(_ u: UsageSnapshot?, presence: Presence = .atKeyboard) -> NotificationInput {

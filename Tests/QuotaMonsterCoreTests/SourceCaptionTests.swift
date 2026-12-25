@@ -23,7 +23,7 @@ struct SourceCaptionTests {
     func snapshot(_ f: Freshness) -> UsageSnapshot {
         UsageSnapshot(fiveHour: UsageWindow(percent: 30, resetsAt: nil),
                       sevenDay: nil, perModel: [:], freshness: f,
-                      fetchedAt: Fixture.now)
+                      fetchedAt: Fixture.now, hasNoFiveHourWindow: false)
     }
 
     // ── 一個數字都沒有：唯一的線索 ────────────────────────────────

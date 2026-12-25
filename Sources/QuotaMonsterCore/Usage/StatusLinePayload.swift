@@ -17,8 +17,37 @@ public struct StatusLinePayload: Equatable, Sendable {
     /// 額度是帳號層級的資料，本來就與 session 無關。
     public let sessionId: String?
 
-    /// 擷取時間 = **檔案 mtime**。payload 本身沒有任何時間戳。
+    /// 擷取時間 = **檔案 mtime**。payload 本身沒有「什麼時候產生的」時間戳。
+    ///
+    /// ⚠️ 這是「檔案什麼時候寫的」，不是「`rate_limits` 那組數字什麼時候量的」。
+    /// 閒置的 session 也一直重寫快取，數字卻是舊的。數字的年紀看 `numbersAnchoredAt`。
     public let capturedAt: Date
+
+    /// `rate_limits` 那組數字最後一次由 API 回應更新時間的**代理**：
+    /// `prompt_cache.expires_at − prompt_cache.ttl`。比 `capturedAt` 晚超過 1 秒的不收，
+    /// 1 秒以內（整秒進位的誤差）夾到 `capturedAt`。
+    ///
+    /// ⚠️ nil 是「不知道」。沒有 `prompt_cache` 的不只是沒對話過的 session
+    /// 〔實測 2026-12-26：81 份快取 48 份沒有〕：〔審查實測〕18 份持續重寫的快取裡，
+    /// 8 份講過話（`total_api_duration_ms` > 0）卻沒有 `prompt_cache`，成因沒查。
+    /// 什麼情況下可以拿 `capturedAt` 代替只有一個定義點：`UsageSourceSelector`
+    /// 的「有效時間」。
+    ///
+    /// ### 它是代理，不是保證的下界
+    ///   - 〔讀碼 Claude Code 2.1.331〕主線請求在同一個函式裡記提示快取、
+    ///     並從回應標頭更新額度，所以兩者是同一次回應。
+    ///   - subagent 的回應會更新額度但不動錨點：錨點會把年紀估得偏舊，不會偏新。
+    ///   - 另有一條 cache keep-alive 的路只續快取、不更新額度（量測機上的開關是關的，
+    ///     2.1.348 之後的版本找不到相關字串）。開著的話錨點會偏新。
+    public let numbersAnchoredAt: Date?
+
+    /// 原始 JSON 有 `five_hour` 這個窗口，但讀不成一個還活著的讀數，所以 `fiveHour` 是 nil。
+    /// 最常見的原因是 `resets_at` 已經過了；格式壞掉的也算在這裡。
+    ///
+    /// ⚠️ 用來分開兩件事：「這份 payload 提過 5 小時窗口」與「完全沒有」。
+    /// ⚠️ 只看得到檔案裡寫了什麼。〔讀碼 2.1.331〕Claude Code 自己也會把過期的窗口
+    /// 從 payload 拿掉，重置**之後**才渲染的檔案連這個鍵都沒有，這裡是 false。
+    public let fiveHourDropped: Bool
 
     public let modelDisplayName: String?
     public let cwd: String?
@@ -36,7 +65,9 @@ public struct StatusLinePayload: Equatable, Sendable {
     /// 只有走 Claude gateway 的帳號才會有。百分比可以超過 100。
     public let spendLimit: UsageWindow?
 
+    /// `numbersAnchoredAt` 與 `fiveHourDropped` 刻意不給預設值：漏接線要是編譯錯誤。
     public init(sessionId: String?, capturedAt: Date,
+                numbersAnchoredAt: Date?, fiveHourDropped: Bool,
                 modelDisplayName: String? = nil, cwd: String? = nil,
                 contextUsedPercent: Int? = nil, contextWindowSize: Int? = nil,
                 totalInputTokens: Int? = nil,
@@ -44,6 +75,8 @@ public struct StatusLinePayload: Equatable, Sendable {
                 spendLimit: UsageWindow? = nil) {
         self.sessionId = sessionId
         self.capturedAt = capturedAt
+        self.numbersAnchoredAt = numbersAnchoredAt
+        self.fiveHourDropped = fiveHourDropped
         self.modelDisplayName = modelDisplayName
         self.cwd = cwd
         self.contextUsedPercent = contextUsedPercent
@@ -62,5 +95,10 @@ public struct StatusLinePayload: Equatable, Sendable {
     /// 只是還沒有人消費它。
     public var hasAnyWindow: Bool {
         fiveHour != nil || sevenDay != nil
+    }
+
+    /// 原始 JSON 提過 `five_hour`（不管讀不讀得成）。false ＝ 完全沒有這個鍵。
+    public var mentionsFiveHour: Bool {
+        fiveHour != nil || fiveHourDropped
     }
 }

@@ -62,9 +62,9 @@ enum Dump {
         // ── 最後採用哪一個 ──────────────────────────────────────
         print(String(repeating: "·", count: 58))
         let pickedUsage = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                                  statusLine: payloads, now: now)
+                                                  statusLine: payloads, witnessed: [:], now: now)
         if let picked = pickedUsage ?? UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                                 statusLine: payloads, now: now) {
+                                                 statusLine: payloads, witnessed: [:], now: now) {
             let label = picked.source == .statusLine ? "statusline tee（來源 B）"
                                                      : "~/.claude.json（來源 A）"
             let age = Int(now.timeIntervalSince(picked.snapshot.fetchedAt))
@@ -86,6 +86,7 @@ enum Dump {
             print("        5 小時  \(describe(picked.snapshot.fiveHour, now: now))")
             print("        7 天    \(describe(picked.snapshot.sevenDay, now: now))")
             print("        新鮮度  \(describe(picked.snapshot.freshness))")
+            print("        （這是一次性的讀取，沒有「看到數字在變」的證據，新鮮度可能比 app 裡保守）")
             print()
             print("        ↑ 這兩個數字必須與你狀態列上的 5h/7d 相同。不同就是有 bug。")
         } else {
@@ -130,8 +131,8 @@ enum Dump {
         // 這一段存在的理由跟拒絕要具名是同一個：面板上「沒有箭頭」
         // 與「沒有投射」看起來都是一片安靜，只有這裡說得出為什麼。
         print(String(repeating: "·", count: 58))
-        if let u = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                            statusLine: payloads, now: now)?.snapshot {
+        if let u = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON, statusLine: payloads,
+                                            witnessed: [:], now: now)?.snapshot {
             let five = UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
                                              measuredAt: u.fetchedAt, samples: samples)
             let seven = UsageOutlook.sevenDay(u.sevenDay, freshness: u.freshness,

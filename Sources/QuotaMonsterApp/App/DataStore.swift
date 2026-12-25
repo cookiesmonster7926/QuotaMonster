@@ -86,6 +86,8 @@ final class DataStore {
     }
     private let usageReader = ClaudeJSONUsageReader()
     private let statusLineReader = StatusLineCacheReader()
+    /// 跨拍記住每個 session 的讀數。只活在記憶體裡，重開就從頭看起。
+    @ObservationIgnored private var witness = ReadingWitness()
     private let pruner = StatusLineCachePruner()
     private let history = UsageHistory()
 
@@ -535,7 +537,8 @@ final class DataStore {
         let fromClaudeJSON = try? usageReader.read(claudeJSON, now: now, expectedAccount: nil)
         scoped = try? usageReader.readScoped(claudeJSON, now: now)
         let picked = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                              statusLine: payloads, now: now)
+                                              statusLine: payloads,
+                                              witnessed: witness.observe(payloads), now: now)
         usage = picked?.snapshot
         usageSource = picked?.source
 

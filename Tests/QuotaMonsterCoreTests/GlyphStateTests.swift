@@ -9,7 +9,8 @@ struct GlyphStateTests {
         UsageSnapshot(fiveHour: five.map { UsageWindow(percent: $0, resetsAt: nil) },
                       sevenDay: seven.map { UsageWindow(percent: $0, resetsAt: nil) },
                       perModel: [:], freshness: freshness,
-                      fetchedAt: Date(timeIntervalSince1970: 0))
+                      fetchedAt: Date(timeIntervalSince1970: 0),
+                      hasNoFiveHourWindow: false)
     }
 
     func session(_ status: SessionStatus) -> LiveSession {

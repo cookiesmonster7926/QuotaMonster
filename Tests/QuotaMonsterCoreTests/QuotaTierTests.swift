@@ -107,7 +107,8 @@ struct QuotaTierTests {
                               usage: UsageSnapshot(
                                   fiveHour: UsageWindow(percent: usedPercent, resetsAt: nil),
                                   sevenDay: nil, perModel: [:],
-                                  freshness: .live, fetchedAt: t0),
+                                  freshness: .live, fetchedAt: t0,
+                                  hasNoFiveHourWindow: false),
                               presence: .atKeyboard)
         }
         // 剩 40% → comfortable（預設下也是）。
