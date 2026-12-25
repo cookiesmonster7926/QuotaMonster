@@ -40,8 +40,86 @@ struct PanelSectionsTests {
         #expect(ids(s.needsYou) == ["d", "l"])
     }
 
-    /// 在跑的那一輪還沒講完，headline 是上一輪的。
-    @Test("在跑的就是執行中，headline 要你也一樣")
+    // ── 回合已經停了、註冊表卻還報在跑 ─────────────────────────
+
+    static func replied(stop: String) -> TurnHeadline? {
+        var reply = ReplyHeadline()
+        reply.ingest(["type": "user", "message": ["role": "user", "content": "示範問題"]])
+        reply.ingest(["type": "assistant",
+                      "message": ["id": "m1", "role": "assistant", "stop_reason": stop,
+                                  "content": [["type": "text", "text": "需要你決定：甲或乙"]]]])
+        return reply.headline
+    }
+
+    /// 註冊表是黏著的：講完好一陣子仍報 busy／shell。完成標記只活 10 分鐘。
+    @Test("end_turn 的「需要你決定」：完成標記過期前後都在「需要你」、那一行都在",
+          arguments: [SessionStatus.busy, .shell], [300.0, 660.0])
+    func markerExpiryKeepsSection(status: SessionStatus, age: TimeInterval) throws {
+        let ended = Date(timeIntervalSince1970: 1_000_000)
+        let now = ended.addingTimeInterval(age)
+        let finishes = FinishCaption.prune(
+            ["s1": SessionFinish(sessionId: "s1", finishedAt: ended, ranFor: 60)],
+            wrote: [], now: now)
+        #expect((finishes["s1"] != nil) == (age < FinishCaption.lifetime))
+        let live = LiveSession(session: ClaudeSession(
+            pid: 100, sessionId: "s1", cwd: "/tmp/synthetic/proj",
+            startedAt: ended.addingTimeInterval(-500), status: status))
+        let headline = Self.replied(stop: "end_turn")
+        let s = PanelSections([PanelRowSummary(live, finish: finishes["s1"],
+                                               headline: headline, idleSeconds: nil)])
+        #expect(ids(s.needsYou) == ["s1"])
+        #expect(s.running.isEmpty && s.idle.isEmpty)
+        #expect(PanelCaption.needLine(session: live, finish: finishes["s1"],
+                                      headline: headline, stalledAgents: 0)
+                == "需要你決定：甲或乙")
+    }
+
+    @Test("之後又動了：閒置也不因那句舊話進「需要你」，在跑就是執行中")
+    func movedOnIsNotAsking() {
+        let old = TurnHeadline(kind: .decide, text: "甲", turn: .movedOn)
+        let s = PanelSections([row("i", .idle, headline: old), row("b", .busy, headline: old)])
+        #expect(s.needsYou.isEmpty)
+        #expect(ids(s.idle) == ["i"])
+        #expect(ids(s.running) == ["b"])
+    }
+
+    // ── 「不需要你」的列剛完成 ─────────────────────────────────
+
+    func live(_ id: String, _ status: SessionStatus) -> LiveSession {
+        LiveSession(session: ClaudeSession(
+            pid: 100, sessionId: id, cwd: "/tmp/synthetic/proj",
+            startedAt: Date(timeIntervalSince1970: 999_000), status: status))
+    }
+
+    @Test("剛完成而第一行是「不需要你」：照註冊表歸執行中或閒置，不計入「需要你」")
+    func finishedNoNeedIsNotYours() {
+        let finish = SessionFinish(sessionId: "s", finishedAt: Date(timeIntervalSince1970: 1_000_000),
+                                   ranFor: 60)
+        let s = PanelSections([("b", SessionStatus.busy), ("h", .shell), ("i", .idle)].map {
+            PanelRowSummary(live($0.0, $0.1), finish: finish,
+                            headline: Self.notMe, idleSeconds: 5)
+        })
+        #expect(s.needsYou.isEmpty)
+        #expect(ids(s.running) == ["b", "h"])
+        #expect(ids(s.idle) == ["i"])
+    }
+
+    @Test("「不需要你」的完成列在原區裡不被排到最後")
+    func finishedNoNeedKeepsItsPlace() {
+        let s = PanelSections([row("done", .finished(Self.finish), headline: Self.notMe),
+                               row("plain", .idle)])
+        #expect(ids(s.idle) == ["done", "plain"])
+    }
+
+    @Test("「不需要你」之後又動過、又講完：那句作廢，照一般剛完成的列")
+    func staleNoNeedDoesNotExempt() {
+        let old = TurnHeadline(kind: .noNeed, text: "丙", turn: .movedOn)
+        let s = PanelSections([row("done", .finished(Self.finish), headline: old)])
+        #expect(ids(s.needsYou) == ["done"])
+    }
+
+    /// 回合還沒確定停下來、而且在跑：手上那句是上一輪的。
+    @Test("在跑的就是執行中，headline 要你也一樣（沒有回合已停的證據）")
     func busyStaysRunning() {
         let s = PanelSections([row("d", .busy, headline: Self.decide),
                                row("l", .busy, headline: Self.look),
@@ -70,10 +148,11 @@ struct PanelSectionsTests {
             row("doneAsk", .finished(Self.finish), headline: Self.look),
             row("idle", .idle),
         ])
-        #expect(ids(s.needsYou) == ["wait", "ask", "doneAsk", "done1", "done2"])
+        // `done2` 第一行寫明「不需要你」：不進這一區。
+        #expect(ids(s.needsYou) == ["wait", "ask", "doneAsk", "done1"])
         #expect(ids(s.running) == ["run1", "run2"])
-        #expect(ids(s.idle) == ["idle"])
-        #expect(s.idleSummary.total == 1)
+        #expect(ids(s.idle) == ["done2", "idle"])
+        #expect(s.idleSummary.total == 2)
     }
 
     @Test("區內順序沿用輸入順序，不重排")

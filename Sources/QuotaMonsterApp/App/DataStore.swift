@@ -41,10 +41,10 @@ final class DataStore {
     private(set) var sessions: [LiveSession] = []
     private(set) var trees: [String: AgentTree] = [:]      // sessionId → tree
     /// sessionId → 從哪裡開的，以及（在 Rex 裡的話）pane 的狀態與 id。
-    /// ⚠️ 只帶著資料：BUSY／IDLE／等待仍然只看註冊表。
+    /// ⚠️ BUSY／IDLE／等待仍然只看註冊表；pane 狀態只用在回覆標記（`headline(of:)`）。
     private(set) var placements: [String: SessionPlacement] = [:]
-    /// sessionId → 最後一則回覆的標記（`ReplyHeadline`）。
-    /// ⚠️ 忙碌中的也在裡面 —— 畫不畫由 `TurnHeadline.shown` 決定。
+    /// sessionId → 最後一則回覆的標記（`ReplyHeadline`），只看 transcript 的那一份。
+    /// ⚠️ 忙碌中的也在裡面 —— 畫不畫由 `TurnHeadline.shown` 決定。面板讀 `headline(of:)`。
     private(set) var headlines: [String: TurnHeadline] = [:]
     /// sessionId → 它剛剛講完的那一輪。見 `SessionFinish`。
     private(set) var finishes: [String: SessionFinish] = [:]
@@ -436,6 +436,11 @@ final class DataStore {
     @ObservationIgnored var makeRexMonitor: @MainActor (URL) -> any RexPolling = { RexMonitor(home: $0) }
 
     func origin(of sessionId: String) -> SessionOrigin { placements[sessionId]?.origin ?? .unknown }
+
+    /// 面板用的回覆標記：transcript 的那一份，再過 Rex pane 這第二個證據。
+    func headline(of sessionId: String) -> TurnHeadline? {
+        TurnHeadline.unlessPaneWorking(headlines[sessionId], placement: placements[sessionId])
+    }
 
     /// 要不要問 Rex。預設開，見 `Preferences.readsRexStatus`。
     var readsRexStatus: Bool { preferences.rexStatusOn }

@@ -17,19 +17,53 @@ public struct TurnHeadline: Equatable, Sendable {
         case noNeed
     }
 
+    /// transcript 對「這句之後那一輪怎麼了」說了什麼（`ReplyHeadline` 填）。
+    public enum Turn: Equatable, Sendable {
+        /// 這句所在的訊息是最後一則 assistant 訊息、`stop_reason` 是 `end_turn`：
+        /// 回合確實停在這句話上。**正面證據**。
+        case ended
+        /// 這句之後又有 assistant 活動（文字、`tool_use`、`thinking`）：已經往下做了。
+        case movedOn
+        /// 兩邊都沒有證據（例如這則訊息接著就要呼叫工具）。
+        case unsettled
+    }
+
     public let kind: Kind
     /// 冒號後面的內容，去頭尾空白，不會是空的。
     public let text: String
+    public var turn: Turn
 
-    public init(kind: Kind, text: String) {
+    public init(kind: Kind, text: String, turn: Turn = .unsettled) {
         self.kind = kind
         self.text = text
+        self.turn = turn
     }
 
-    /// 這一列現在該不該帶著這個標記。在跑的那一輪還沒講完，手上那一句是上一輪的。
+    /// 這一列現在該不該帶著這個標記。
     /// 歸區（`PanelSections`）、畫那一行（`PanelCaption.needLine`）與 `--dump` 都問這一支。
+    ///
+    /// ⚠️ **transcript 的正面證據壓過註冊表的 status。** 註冊表是黏著的（規矩 21）：
+    /// 講完好一陣子仍報 busy／shell，而完成標記只活 10 分鐘 —— 只看 status 的話，
+    /// 還沒回答的「需要你決定」會在標記過期後從面板上消失。
     public static func shown(_ headline: TurnHeadline?, status: SessionRowStatus) -> TurnHeadline? {
-        status == .busy ? nil : headline
+        switch headline?.turn {
+        case nil, .movedOn?: return nil
+        case .ended?:        return headline
+        // 兩邊都沒有證據：退回看 status，在跑的那一輪還沒講完。
+        case .unsettled?:    return status == .busy ? nil : headline
+        }
+    }
+
+    /// Rex pane 狀態是第二個證據：pane 是 working → 「要你決定／要你看」不算數。
+    /// done／idle／blocked 不改變 transcript 的判斷；不知道（沒有 pane、`rexStale`）也一樣。
+    ///
+    /// ⚠️ 「不需要你」不拿掉：它不畫字，作用是讓剛完成的列**不**進「需要你」。
+    public static func unlessPaneWorking(_ headline: TurnHeadline?,
+                                         placement: SessionPlacement?) -> TurnHeadline? {
+        guard headline?.kind != .noNeed, let placement, !placement.rexStale,
+              placement.rexPane?.state == .working
+        else { return headline }
+        return nil
     }
 
     private static let labels: [(String, Kind)] = [

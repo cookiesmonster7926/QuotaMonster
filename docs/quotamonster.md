@@ -164,8 +164,11 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
      一份都沒有時才看全部。新鮮度用有效時間套 300／3600 秒門檻，不知道就是 `.expired`。
   5. **沒有 5 小時窗口**（`hasNoFiveHourWindow`）：挑中的有錨點或見證、沒過期、
      剩下的 payload 與 `~/.claude.json` 都沒提過 `five_hour`。畫面**只可以拿它
-     少畫一欄**（`QuotaColumn.totals`：面板、簡易版面、選單列外弧同一份清單），
-     不可以宣稱「這個方案沒有 5 小時」。
+     少畫一欄**（`QuotaColumn.totals`：面板、簡易版面、選單列外弧同一份清單；面板兩個版面讀
+     `QuotaBoard`，接線由 `PanelQuotaWiringTests` 守著），不可以宣稱「這個方案沒有 5 小時」。
+  6. **讀數的時間不是現在。** 有效時間（`fetchedAt`）會停在最後一次回應：投射用它（那個百分比
+     量到時的均速）；燒量的「最近」要對著現在算（面板是 `lastRefresh`），否則閒置時最後一個
+     取樣點跟「現在」一起停住，`UsageBurn.maximumGap` 永遠判不出太舊。
 - **已知限制**（證據等級照原樣，不要自己升級）：
   - 〔推論，未實測〕`hasNoFiveHourWindow` 可能誤報：窗口一重置，之後渲染的 payload
     連 `five_hour` 這個鍵都沒有（逐窗口過濾〔讀碼 2.1.277、2.1.331〕），有窗口的
@@ -383,6 +386,28 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 - **為什麼**：註冊表的 status 是黏著的 ——〔實測〕回合結束後七分鐘一直回報 shell、另一個 session 講完 29 分鐘仍報 busy，而 `isWorking` 在 `.busy`/`.shell` 就是 true。拿它當證據，標記會在產生後的第一拍就被清掉：丁香紫一次都不會亮，而且**所有單元測試都會綠**（測試餵的是手捏的 LiveSession）。
 - **證據**：SessionFinish.swift:56-71；DataStore.swift:250-256；docs/build-log.md:1283-1291、1249
 - **付過的代價**：無 —— 顯示規格原本就是這樣寫的，被計畫書自己標成「差點犯的那個致命錯」，沒有出貨。
+- ⚠️ **面板「需要你」的歸區同一個道理：回合停了沒有，看 transcript，不只看 status。**
+  回覆第一行的「需要你決定／需要你看」（`ReplyHeadline` → `TurnHeadline.shown`）：
+  - 那一則是最後一則 assistant 訊息、`stop_reason` 是 `end_turn`、之後沒有新活動
+    → 不管註冊表報什麼都畫，歸「需要你」；完成標記過期不改變歸區。
+  - 之後有別的 assistant 訊息（文字、`tool_use`、`thinking`）→ 不畫。
+  - 兩邊都沒有證據（例如那一則接著要呼叫工具）→ 忙碌時不畫，其餘照畫。
+  - Rex pane 是 `working` → 不畫（`TurnHeadline.unlessPaneWorking`）；`done`／`idle`／`blocked`、
+    沒對到 pane、掃描過期都不改變上面的判斷。
+  - 第一行是「不需要你」的列不因為剛完成而進「需要你」，照註冊表歸執行中或閒置，勾照畫。
+
+  曾經只看 status：講完超過 10 分鐘、註冊表還黏在 busy 的那一列會掉回「執行中」，
+  沒回答的問題跟著消失。
+  ⚠️ 已知的邊界（〔讀碼〕，沒有量過多常發生）：背景通知叫醒、第一行還沒寫進 transcript 之前，
+  舊的那句仍然畫著；被叫醒後只呼叫工具、沒有再寫字就收尾時，那句會消失；
+  Rex 在背景工作跑著時若回報 `working`，沒回答的那句也會被藏起來。
+- ⚠️ **「需要你」有兩個數字，定義不同，不要拿一個去對另一個：**
+  - **圖示的警示**（`GlyphState.blockedSessions`，tooltip 的「N 個 session 在等你」）＝只算
+    註冊表的等待（等權限、被問問題）。
+  - **面板的 NEEDS YOU**（`PanelSections.needsYou`）＝上面那些，加上回覆第一行要你決定／要你看的，
+    加上剛完成的（第一行寫「不需要你」的除外）。
+  - tooltip 另有一段「N 個回覆在等你看」（`GlyphTooltip`）＝要你決定／要你看、而註冊表不在等待的
+    列；剛完成但沒有那兩種第一行的列不算。它不點亮圖示。
 
 **22. 沉澱窗不是偵測。安靜只決定「何時去看」，決定「完成沒」的是 transcript 尾端那一則的 `stop_reason`；沉澱窗 90 秒不可往下砍；宣告完成前必須確認那一則 end_turn 之後沒有任何真人訊息。**
 
@@ -1282,7 +1307,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 
 | 指令 | 它能證明什麼 | 它**不能**證明什麼 |
 |---|---|---|
-| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），忙碌中的註明「不畫」，再加一行各種類個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
+| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），`TurnHeadline.shown` 藏掉的註明「忙碌中，不畫」（字樣是舊的：之後又動過的也算在裡面；而且這裡不套 Rex pane 那一層），再加一行各種類個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
 | `--render <dir> --dark` | 選單列圖示每個狀態長什麼樣（1x / 2x / 8x） | 它在真的選單列上會不會被別的項目擠掉 |
 | `--render-panel <f> --dark` | 面板剛打開（清單捲在最上面、照螢幕高度夾過）長什麼樣、自然高度幾 pt；整份清單另外輸出 `panel-rows.png`，並印出清單的估算高度與實際高度 | 捲動與按鈕按不按得到、`Menu` 之類離屏會壞的元件 |
 | `--render-panel … --demo-sections mixed\|expanded\|calm\|crowded\|finished\|arrived\|arrived-empty` | 「需要你／執行中／閒置」三區在各種情境下的版面（**合成**的 session，但經真的 `PanelSections` 與出貨的 view，會印出來說明）。`finished` 是剛完成的列；`arrived`／`arrived-empty` 模擬面板開著時有人開始等你（「＋N 個剛出現」）。加 `--visible-height <n>` 假裝螢幕可用高度是 n，看矮螢幕怎麼分高度 | 真的 session 會分到哪一區 —— 那要不帶 demo 跑；捲動時「還有 N 個在下面」的 N 會不會跟著變 |

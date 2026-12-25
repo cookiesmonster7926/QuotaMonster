@@ -10,14 +10,18 @@ public struct PanelRowSummary: Equatable, Sendable {
     public let headline: TurnHeadline?
     /// 閒置了幾秒。nil ＝ 不知道，不是 0。
     public let idleSeconds: TimeInterval?
+    /// 註冊表說在跑（busy／shell）。`status` 是剛完成時看不出這件事，而「不需要你」的
+    /// 完成列要照註冊表歸區。
+    public let isWorking: Bool
 
     public init(id: String, status: SessionRowStatus, needsHuman: Bool,
-                headline: TurnHeadline?, idleSeconds: TimeInterval?) {
+                headline: TurnHeadline?, idleSeconds: TimeInterval?, isWorking: Bool? = nil) {
         self.id = id
         self.status = status
         self.needsHuman = needsHuman
         self.headline = headline
         self.idleSeconds = idleSeconds
+        self.isWorking = isWorking ?? (status == .busy)
     }
 
     public init(_ session: LiveSession, finish: SessionFinish?,
@@ -26,7 +30,8 @@ public struct PanelRowSummary: Equatable, Sendable {
                   status: SessionRowStatus(session: session, finish: finish),
                   needsHuman: session.needsHuman,
                   headline: headline,
-                  idleSeconds: idleSeconds)
+                  idleSeconds: idleSeconds,
+                  isWorking: session.isWorking)
     }
 }
 
@@ -34,6 +39,7 @@ public struct PanelRowSummary: Equatable, Sendable {
 ///
 /// 「需要你」＝在等你、回覆第一行要你決定或要你看、或帶著**完成標記**（剛講完、之後沒再動；
 /// 標記多久消失由 `FinishCaption.prune` 決定，這裡不另外記「看過了沒」）。
+/// 例外：第一行寫「不需要你」的列不因為剛完成而進這一區，照註冊表歸執行中或閒置。
 /// 區內順序就是輸入順序，只有一個例外：只因為剛完成而進「需要你」的列排在其他列後面。
 /// 這裡不看時鐘。
 /// ⚠️ **面板開著時要凍結**：操作中不可以把列從手指下移走，而狀態或 headline
@@ -74,14 +80,19 @@ public struct PanelSections: Equatable, Sendable {
         return false
     }
 
+    /// 只因為剛講完而算「需要你」。回覆自己說「不需要你」的不算。
+    private static func onlyFinished(_ row: PanelRowSummary) -> Bool {
+        isFinished(row) && !isAsking(row)
+            && TurnHeadline.shown(row.headline, status: row.status)?.kind != .noNeed
+    }
+
     fileprivate static func section(of row: PanelRowSummary) -> Section {
-        if isAsking(row) || isFinished(row) { return .needsYou }
-        return row.status == .busy ? .running : .idle
+        if isAsking(row) || onlyFinished(row) { return .needsYou }
+        return row.isWorking ? .running : .idle
     }
 
     /// 把「只因為剛完成」的列排到後面，其餘相對順序不動。
     fileprivate static func ordered(_ rows: [PanelRowSummary]) -> [PanelRowSummary] {
-        func onlyFinished(_ row: PanelRowSummary) -> Bool { isFinished(row) && !isAsking(row) }
         return rows.filter { !onlyFinished($0) } + rows.filter(onlyFinished)
     }
 

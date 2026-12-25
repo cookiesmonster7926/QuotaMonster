@@ -22,20 +22,35 @@ final class RexMonitor: RexPolling {
     /// 每一拍有結果時叫一次（沒裝 Rex 時也叫，內容是 `.missed(.notInstalled)`）。
     var onOutcome: ((RexScanOutcome) -> Void)?
 
+    /// 找執行檔與掃一次。測試換成替身 —— 才不會真的執行 `rex`。
+    typealias Find = @Sendable (URL) -> URL?
+    typealias Scan = @Sendable (URL, URL, RunningProcesses) -> RexScanOutcome
+
     private let home: URL
+    private let interval: TimeInterval
+    private let find: Find
+    private let scanOnce: Scan
     private var timer: Timer?
     private var schedule = RexSchedule()
     private var generation = 0
     /// 在途的 rex 行程，`stop()` 時收掉。
     private let running = RunningProcesses()
 
-    init(home: URL) { self.home = home }
+    init(home: URL,
+         interval: TimeInterval = RexSchedule.interval,
+         find: @escaping Find = { RexMonitor.executable(home: $0) },
+         scan: @escaping Scan = { RexMonitor.scan($0, home: $1, running: $2) }) {
+        self.home = home
+        self.interval = interval
+        self.find = find
+        self.scanOnce = scan
+    }
 
     func start() {
         guard timer == nil else { return }
         Self.sweepScratch(home: home, olderThan: 60)
         poll()
-        let t = Timer(timeInterval: RexSchedule.interval, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
         // .common：選單追蹤（面板開著）時也要走。
@@ -53,7 +68,7 @@ final class RexMonitor: RexPolling {
 
     private func poll() {
         let home = home
-        switch schedule.next(now: Date(), find: { Self.executable(home: home) }) {
+        switch schedule.next(now: Date(), find: { find(home) }) {
         case .busy:
             return
         case .disabled:
@@ -61,8 +76,9 @@ final class RexMonitor: RexPolling {
         case .scan(let exe):
             let gen = generation
             let running = running
+            let scanOnce = scanOnce
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                let outcome = Self.scan(exe, home: home, running: running)
+                let outcome = scanOnce(exe, home, running)
                 Task { @MainActor in
                     guard let self, gen == self.generation else { return }
                     self.schedule.finished()

@@ -11,8 +11,8 @@ public enum PanelCaption {
 
     /// 名稱底下那一行。nil ＝ 不畫。
     ///
-    /// - headline 要你決定／要你看：照寫。在跑的那一列不寫 —— 手上那一句是上一輪的
-    ///   （與 `PanelSections` 同一個理由）。
+    /// - headline 要你決定／要你看：照寫。寫不寫問 `TurnHeadline.shown`
+    ///   （與 `PanelSections` 同一支）。
     /// - 在等你而沒有那樣的 headline：說在等什麼、有幾隻 agent 跟著停住。
     public static func needLine(session: LiveSession, finish: SessionFinish?,
                                 headline: TurnHeadline?, stalledAgents: Int) -> String? {
@@ -47,10 +47,20 @@ public enum PanelCaption {
 
     /// 「需要你」區標旁的小字。nil ＝ 不畫。
     ///
-    /// 表頭與總計行的數字（`waiting`）不凍結，跟選單列圖示一起變；區裡有哪幾列（`shown`）
-    /// 在面板開著時不動。兩邊對不上時，用這幾個字說明差在哪。
-    public static func newlyAppeared(waiting: Int, shown: Int) -> String? {
-        waiting > shown ? "＋\(waiting - shown) 個剛出現" : nil
+    /// 表頭與總計行的數字（`current`）不凍結；區裡有哪幾列（`shown`）在面板開著時不動。
+    /// 現在要你、但區裡沒有的那幾列用這幾個字說明。
+    /// ⚠️ 比的是 id，不是兩邊的數量 —— 一進一出的時候數量相同。
+    public static func newlyAppeared(current: PanelSections, shown: PanelSections) -> String? {
+        let listed = Set(shown.needsYou.map(\.id))
+        let missing = current.needsYou.count { !listed.contains($0.id) }
+        return missing > 0 ? "＋\(missing) 個剛出現" : nil
+    }
+
+    /// header 右側的徽章字。nil ＝ 沒有徽章（剛完成的那一格畫勾）。
+    ///
+    /// 在等你的列，註冊表那一格是 IDLE（`SessionRowStatus`）—— 那是錯的字。
+    public static func badge(_ status: SessionRowStatus, needsHuman: Bool) -> String? {
+        status.badge.map { needsHuman ? waitingBadge : $0 }
     }
 
     /// 閒置摘要列的後半句。沒有超過門檻的就整句不寫；不知道閒置多久的不算在內。

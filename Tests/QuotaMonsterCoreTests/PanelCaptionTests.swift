@@ -127,12 +127,54 @@ struct PanelCaptionTests {
         #expect(PanelCaption.moreBelow(-1) == nil)
     }
 
-    @Test("＋N 個剛出現：計數減區裡的列數；0 或負的不畫")
+    func asking(_ ids: [String]) -> PanelSections {
+        PanelSections(ids.map {
+            PanelRowSummary(id: $0, status: .idle, needsHuman: true,
+                            headline: nil, idleSeconds: 0)
+        })
+    }
+
+    func appeared(_ current: [String], _ shown: [String]) -> String? {
+        PanelCaption.newlyAppeared(current: asking(current), shown: asking(shown))
+    }
+
+    @Test("＋N 個剛出現：現在要你、但區裡沒列出來的個數")
     func newlyAppeared() {
-        #expect(PanelCaption.newlyAppeared(waiting: 3, shown: 2) == "＋1 個剛出現")
-        #expect(PanelCaption.newlyAppeared(waiting: 2, shown: 0) == "＋2 個剛出現")
-        #expect(PanelCaption.newlyAppeared(waiting: 2, shown: 2) == nil)
-        #expect(PanelCaption.newlyAppeared(waiting: 0, shown: 0) == nil)
-        #expect(PanelCaption.newlyAppeared(waiting: 1, shown: 2) == nil)
+        #expect(appeared(["a", "b", "c"], ["a", "b"]) == "＋1 個剛出現")
+        #expect(appeared(["a", "b"], []) == "＋2 個剛出現")
+        #expect(appeared(["a", "b"], ["b", "a"]) == nil)
+        #expect(appeared([], []) == nil)
+        #expect(appeared(["a"], ["a", "b"]) == nil)
+    }
+
+    /// 只比兩邊的數量的話，一進一出會抵銷。
+    @Test("一進一出：數量相同也要寫")
+    func oneInOneOut() {
+        #expect(appeared(["b"], ["a"]) == "＋1 個剛出現")
+        #expect(appeared(["c", "d"], ["a", "b", "c"]) == "＋1 個剛出現")
+    }
+
+    // ── 徽章 ───────────────────────────────────────────────────
+
+    @Test("在等你的列寫「等你回覆」，不是註冊表那一格的 IDLE")
+    func badge() {
+        #expect(PanelCaption.badge(.idle, needsHuman: true) == "等你回覆")
+        #expect(PanelCaption.badge(.busy, needsHuman: true) == "等你回覆")
+        #expect(PanelCaption.badge(.idle, needsHuman: false) == "IDLE")
+        #expect(PanelCaption.badge(.busy, needsHuman: false) == "BUSY")
+        // 剛完成的那一格畫勾，沒有徽章。
+        #expect(PanelCaption.badge(.finished(Self.done), needsHuman: false) == nil)
+        #expect(PanelCaption.badge(.finished(Self.done), needsHuman: true) == nil)
+    }
+
+    @Test("回合已停在那句話上：註冊表還報在跑也寫；之後又動了就不寫")
+    func needLineFollowsTurn() {
+        let ended = TurnHeadline(kind: .decide, text: "甲", turn: .ended)
+        let old = TurnHeadline(kind: .decide, text: "甲", turn: .movedOn)
+        #expect(line(.busy, headline: ended) == "需要你決定：甲")
+        #expect(line(.shell, headline: ended) == "需要你決定：甲")
+        #expect(line(.idle, headline: old) == nil)
+        #expect(line(.waiting(.permissionPrompt), headline: old)
+                == "PERMISSION · 等待你批准一個工具呼叫")
     }
 }

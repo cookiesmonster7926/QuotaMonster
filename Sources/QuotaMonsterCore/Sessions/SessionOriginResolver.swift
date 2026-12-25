@@ -67,4 +67,11 @@ public enum ActivationPlan: Equatable, Sendable {
         if let bundleId = origin.activationBundleId { return .bundle(bundleId) }
         return evidence.hasOwningApp ? .ancestorApp : .nothing
     }
+
+    /// 只拿行程鏈證據判（「跳過去」按下去的當下用）。沒有 Rex 掃描結果，所以
+    /// `hasRexPane` 一律 false：Rex 的 session 靠 `hosting` 認。
+    public static func decide(evidence: HostEvidence) -> ActivationPlan {
+        decide(origin: SessionOrigin.resolve(hasRexPane: false, evidence: evidence),
+               evidence: evidence)
+    }
 }

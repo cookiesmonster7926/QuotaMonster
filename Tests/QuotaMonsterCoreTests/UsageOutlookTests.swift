@@ -24,16 +24,16 @@ struct UsageOutlookTests {
         // 與 GlyphState.quotaTier 同一條規則：過期時回 nil 而不是一個
         // 讓人放心的顏色。對一個你自己都知道不可信的數字做預測更糟。
         #expect(UsageOutlook.fiveHour(window(32, elapsedFraction: 0.65),
-                                      freshness: .expired, measuredAt: t0,
+                                      freshness: .expired, measuredAt: t0, now: t0,
                                       samples: []) == nil)
     }
 
     @Test("沒有窗口、或窗口沒有重置時間，都回 nil")
     func missingInputsProduceNothing() {
-        #expect(UsageOutlook.fiveHour(nil, freshness: .live, measuredAt: t0,
+        #expect(UsageOutlook.fiveHour(nil, freshness: .live, measuredAt: t0, now: t0,
                                       samples: []) == nil)
         #expect(UsageOutlook.fiveHour(UsageWindow(percent: 32, resetsAt: nil),
-                                      freshness: .live, measuredAt: t0,
+                                      freshness: .live, measuredAt: t0, now: t0,
                                       samples: []) == nil)
     }
 
@@ -41,7 +41,7 @@ struct UsageOutlookTests {
     func noProjectionMeansNoOutlook() {
         // 箭頭是形容詞。形容詞不能單獨出現。
         #expect(UsageOutlook.fiveHour(window(6, elapsedFraction: 0.05),
-                                      freshness: .live, measuredAt: t0,
+                                      freshness: .live, measuredAt: t0, now: t0,
                                       samples: []) == nil)
     }
 
@@ -49,10 +49,10 @@ struct UsageOutlookTests {
     func anAgingReadingStillSpeaks() throws {
         let fresh = try #require(UsageOutlook.fiveHour(window(32, elapsedFraction: 0.65),
                                                        freshness: .live, measuredAt: t0,
-                                                       samples: []))
+                                                       now: t0, samples: []))
         let aging = try #require(UsageOutlook.fiveHour(window(32, elapsedFraction: 0.65),
                                                        freshness: .aging(minutes: 30),
-                                                       measuredAt: t0, samples: []))
+                                                       measuredAt: t0, now: t0, samples: []))
         #expect(fresh.projection.burnPerHour == aging.projection.burnPerHour)
     }
 
@@ -61,7 +61,7 @@ struct UsageOutlookTests {
     @Test("歷史不夠就沒有箭頭 —— 但投射照常")
     func noHistoryMeansNoArrowButStillANumber() throws {
         let o = try #require(UsageOutlook.fiveHour(window(32, elapsedFraction: 0.65),
-                                                   freshness: .live, measuredAt: t0,
+                                                   freshness: .live, measuredAt: t0, now: t0,
                                                    samples: []))
         #expect(o.trend == nil)
         #expect(o.burn == .refused(.noSamples))
@@ -103,7 +103,7 @@ struct UsageOutlookTests {
     @Test("只有均速說會觸頂 → 顯示數字，不顯示那三個字")
     func theAverageAloneMayNotRaiseTheAlarm() throws {
         let o = try #require(UsageOutlook.fiveHour(window(40, elapsedFraction: 0.25),
-                                                   freshness: .live, measuredAt: t0,
+                                                   freshness: .live, measuredAt: t0, now: t0,
                                                    samples: []))
         #expect(o.projection.outcome == .exceedsWindow)
         #expect(o.exceedsConfirmed == false)
@@ -118,7 +118,7 @@ struct UsageOutlookTests {
                         fiveHour: 10 + i * 4, sevenDay: nil)
         }
         let o = try #require(UsageOutlook.fiveHour(window(46, elapsedFraction: 0.25),
-                                                   freshness: .live, measuredAt: t0,
+                                                   freshness: .live, measuredAt: t0, now: t0,
                                                    samples: fast))
         #expect(o.projection.outcome == .exceedsWindow)
         #expect(o.exceedsConfirmed == true)
@@ -153,6 +153,73 @@ struct UsageOutlookTests {
         let start = Date(timeIntervalSince1970: TimeInterval(base + windowStart))
         return UsageOutlook.fiveHour(
             UsageWindow(percent: percent, resetsAt: start.addingTimeInterval(UsagePace.fiveHour)),
-            freshness: .live, measuredAt: at, samples: samples)
+            freshness: .live, measuredAt: at, now: at, samples: samples)
+    }
+
+    // ── 兩個時間：量到的時間與現在 ──────────────────────────────
+
+    /// 合成的一段：每 3 分鐘一次回應、每次多 2 個百分點，最後一次在 `t0`，之後閒置。
+    /// 快取檔一直被重寫，但數字的年紀（提示快取的錨點）停在最後一次回應。
+    /// 走的是 app 的那一串：見證 → 選來源 → 取樣點 → 展望。
+    func idle(for seconds: TimeInterval) throws -> (usage: UsageSnapshot, outlook: UsageOutlook) {
+        let now = t0.addingTimeInterval(seconds)
+        let reset = t0.addingTimeInterval(2 * 3600)
+        func payload(written: Date, percent: Int, anchor: Date) -> StatusLinePayload {
+            StatusLinePayload(
+                sessionId: "fake", capturedAt: written, numbersAnchoredAt: anchor,
+                fiveHourDropped: false,
+                fiveHour: UsageWindow(percent: percent, resetsAt: reset),
+                sevenDay: UsageWindow(percent: 11, resetsAt: t0.addingTimeInterval(3 * 86400)))
+        }
+        var witness = ReadingWitness()
+        var samples: [UsageSample] = []
+        var last: UsageSnapshot?
+        // 回應那十四拍，加上「現在」這一次重寫。
+        var beats: [(written: Date, percent: Int, anchor: Date)] = []
+        for i in 0..<14 {
+            let offset: TimeInterval = Double(i - 13) * 180
+            beats.append((t0.addingTimeInterval(offset + 2), 20 + i * 2,
+                          t0.addingTimeInterval(offset)))
+        }
+        beats.append((now, 46, t0))
+        for beat in beats {
+            let p = payload(written: beat.written, percent: beat.percent, anchor: beat.anchor)
+            let picked = try #require(UsageSourceSelector.pick(
+                claudeJSON: nil, statusLine: [p], witnessed: witness.observe([p]),
+                now: beat.written))
+            if let sample = UsageSample(picked.snapshot, at: beat.written),
+               UsageHistory.shouldRecord(sample, previous: samples.last) {
+                samples.append(sample)
+            }
+            last = picked.snapshot
+        }
+        let u = try #require(last)
+        let outlook = try #require(UsageOutlook.fiveHour(
+            u.fiveHour, freshness: u.freshness, measuredAt: u.fetchedAt, now: now,
+            samples: samples))
+        return (u, outlook)
+    }
+
+    @Test("閒置超過 20 分鐘、快取檔還在重寫 → 燒量是 staleTail，沒有箭頭",
+          arguments: [25 * 60, 50 * 60] as [TimeInterval])
+    func anIdleSessionHasNoRecentRate(seconds: TimeInterval) throws {
+        let r = try idle(for: seconds)
+        // 前提：讀數的時間停在最後一次回應，而且還沒過期。
+        #expect(r.usage.fetchedAt == t0)
+        #expect(r.usage.freshness != .expired)
+        // 最後一個取樣點在它那一拍（回應後 2 秒）。
+        #expect(r.outlook.burn == .refused(.staleTail(seconds - 2)))
+        #expect(r.outlook.trend == nil)
+        #expect(r.outlook.exceedsConfirmed == false)
+    }
+
+    @Test("閒置還不到 20 分鐘 → 燒量照說，而且最新的那個取樣點有算進去")
+    func theLatestSampleCounts() throws {
+        let r = try idle(for: 5 * 60)
+        #expect(r.outlook.burn.value?.latestAt == t0.addingTimeInterval(2))
+        #expect(r.outlook.burn.value?.sampleCount == 14)
+        #expect(r.outlook.trend != nil)
+        // 投射仍然用讀數的時間，不是現在：重置在 t0+2h，五小時窗口走了三小時。
+        #expect(r.outlook.projection.elapsed == 3 * 3600)
     }
 }

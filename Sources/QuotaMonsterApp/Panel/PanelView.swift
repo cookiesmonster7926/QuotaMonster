@@ -138,7 +138,10 @@ struct PanelView: View {
 
     // ── 額度 ───────────────────────────────────────────────────
 
-    private var quota: some View {
+    /// 不是 `private`：`PanelQuotaWiringTests` 單獨畫這一區。整張面板畫不了 ——
+    /// 〔實測〕在測試裡用 `ImageRenderer` 取圖時外層的 `.task` 就跑了 `refresh()`，
+    /// 合成讀數被蓋掉（`--render-panel --demo-quota` 那條路〔實測〕沒有這個現象）。
+    var quota: some View {
         VStack(spacing: 9) {
             HStack {
                 Text("額度 QUOTA").sectionLabel()
@@ -146,12 +149,12 @@ struct PanelView: View {
                 Text(freshnessText).font(.system(size: 10)).foregroundStyle(.tertiary)
             }
             HStack(spacing: 0) {
-                // ⚠️ 畫哪幾欄、哪一欄在前由 `QuotaColumn.totals`（Core）決定。
-                ForEach(QuotaColumn.totals(for: store.usage), id: \.self) { column in
+                // ⚠️ 畫哪幾欄、哪一欄在前由 `QuotaBoard`（Core）決定。
+                ForEach(store.quotaBoard.columns, id: \.self) { column in
                     switch column {
                     case .fiveHour:
                         cell("5 小時視窗", store.usage?.fiveHour, caption: fiveHourCaption)
-                            .help(OutlookCaption.evidence(fiveHourOutlook))
+                            .help(OutlookCaption.evidence(store.fiveHourOutlook))
                     case .sevenDay:
                         cell("7 天 · 全模型", store.usage?.sevenDay, caption: sevenDayCaption)
                             .help(OutlookCaption.evidence(sevenDayOutlook))
@@ -208,27 +211,19 @@ struct PanelView: View {
         Rectangle().fill(.quaternary).frame(width: 0.5).padding(.vertical, 2)
     }
 
-    /// 5 小時那一欄的註腳：倒數 + 照均速的重置時投射。
-    ///
-    /// 這一欄在此之前從來沒有 caption，一直是走 `resetText(w)` 的預設。
-    /// 投射說不出話時（例如窗口才剛重置 45 分鐘內），字串會**一個位元組不差地**
-    /// 回到那個預設 —— 有測試釘住。
-    private var fiveHourOutlook: UsageOutlook? {
-        guard let u = store.usage else { return nil }
-        // measuredAt 是讀數被抓下來的那一刻，不是現在。見 UsageProjection。
-        return UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
-                                     measuredAt: u.fetchedAt, samples: store.recentSamples)
-    }
-
     private var sevenDayOutlook: UsageOutlook? {
         guard let u = store.usage else { return nil }
         return UsageOutlook.sevenDay(u.sevenDay, freshness: u.freshness,
                                      measuredAt: u.fetchedAt)
     }
 
+    /// 5 小時那一欄的註腳：倒數 + 照均速的重置時投射。
+    ///
+    /// 投射說不出話時（例如窗口才剛重置 45 分鐘內），字串會**一個位元組不差地**
+    /// 回到只有倒數的那一句 —— 有測試釘住。
     private var fiveHourCaption: String {
         OutlookCaption.fiveHour(resetText: resetText(store.usage?.fiveHour),
-                                outlook: fiveHourOutlook)
+                                outlook: store.fiveHourOutlook)
     }
 
     /// 7 天那一欄的註腳：絕對重置時間 + 每日均量。
@@ -404,11 +399,15 @@ struct PanelView: View {
                     .frame(height: PanelListLayout.emptyState)
             }
             SessionLists(model: model, now: store.lastRefresh,
-                         contextThresholds: store.contextThresholds, offscreen: offscreen) {
-                listState.idleExpanded.toggle()
-                onPanelStyleChange?()
-            }
+                         contextThresholds: store.contextThresholds, offscreen: offscreen,
+                         toggleIdle: toggleIdle)
         }
+    }
+
+    /// 展開／收合閒置區。面板高度跟著變，所以要叫注入端重算。
+    func toggleIdle() {
+        listState.idleExpanded.toggle()
+        onPanelStyleChange?()
     }
 
     // ── 底部 ───────────────────────────────────────────────────
@@ -615,6 +614,19 @@ struct CappedHeight: Layout {
         }
         content.place(at: bounds.origin, anchor: .topLeading,
                       proposal: ProposedViewSize(width: bounds.width, height: height))
+    }
+}
+
+/// 額度區兩個版面（完整、簡易）共用的值。
+extension DataStore {
+    var quotaBoard: QuotaBoard { QuotaBoard(usage) }
+
+    /// 5 小時窗口的展望。投射用讀數的時間，燒量對著現在（`lastRefresh`）。
+    var fiveHourOutlook: UsageOutlook? {
+        guard let u = usage else { return nil }
+        return UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
+                                     measuredAt: u.fetchedAt, now: lastRefresh,
+                                     samples: recentSamples)
     }
 }
 

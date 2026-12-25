@@ -144,7 +144,8 @@ enum Dump {
         print(String(repeating: "·", count: 58))
         if let u = pickedUsage?.snapshot {
             let five = UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
-                                             measuredAt: u.fetchedAt, samples: samples)
+                                             measuredAt: u.fetchedAt, now: now,
+                                             samples: samples)
             let seven = UsageOutlook.sevenDay(u.sevenDay, freshness: u.freshness,
                                               measuredAt: u.fetchedAt)
             // 面板畫哪幾欄與這裡問同一支（`QuotaColumn.totals`）。

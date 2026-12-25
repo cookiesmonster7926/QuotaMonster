@@ -154,9 +154,9 @@ struct SessionRow: View {
                             .font(.system(size: 10, design: .monospaced)).monospacedDigit()
                             .foregroundStyle(.tertiary)
                     }
-                } else if let badge = status.badge {
-                    // 在等你的列，註冊表那一格會畫成 IDLE —— 那是錯的字。
-                    Text(session.needsHuman ? PanelCaption.waitingBadge : badge)
+                } else if let badge = PanelCaption.badge(status,
+                                                         needsHuman: session.needsHuman) {
+                    Text(badge)
                         .font(.system(size: 8.5, weight: .semibold)).tracking(0.5)
                         .foregroundStyle(session.needsHuman
                                          ? AnyShapeStyle(.orange)

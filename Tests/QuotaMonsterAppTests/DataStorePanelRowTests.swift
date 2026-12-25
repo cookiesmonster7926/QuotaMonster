@@ -68,4 +68,46 @@ struct DataStorePanelRowTests {
         #expect(Set(sections.needsYou.map(\.id)) == [Self.idle, Self.waiting])
         #expect(sections.running.map(\.id) == [Self.busy])
     }
+
+    @Test("完成標記與 ctx 帶得到面板列：剛完成的進「需要你」，ctx 那一行畫得出來")
+    func rowsCarryFinishAndContext() throws {
+        let h = try home()
+        defer { try? FileManager.default.removeItem(at: h) }
+        // 用沒有回覆標記的一份：它進不進「需要你」只看完成標記。
+        let transcript = h.appendingPathComponent(".claude/projects/-tmp-fake/\(Self.idle).jsonl")
+        try Data("""
+        {"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"示範內容"}]}}
+
+        """.utf8).write(to: transcript)
+        let cache = StatusLineCacheReader.defaultDirectory(home: h)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data("""
+        {"session_id":"\(Self.idle)","context_window":{"used_percentage":42,\
+        "context_window_size":200000,"total_input_tokens":84000}}
+        """.utf8).write(to: cache.appendingPathComponent("\(Self.idle).json"))
+
+        let store = DataStore(home: h)
+        store.refresh()
+        func row() throws -> SessionListItem {
+            try #require(store.sessionListItems.first { $0.id == Self.idle })
+        }
+        func section() -> [String] {
+            PanelSections(store.sessionListItems.map(\.summary)).idle.map(\.id)
+        }
+        // 對照組：還沒有完成標記時它在閒置區。
+        #expect(try row().finish == nil)
+        #expect(section() == [Self.idle])
+
+        let finish = SessionFinish(sessionId: Self.idle,
+                                   finishedAt: store.lastRefresh.addingTimeInterval(-90),
+                                   ranFor: 60)
+        store.seedSyntheticFinish(finish)
+        let item = try row()
+        #expect(item.finish == finish)
+        #expect(item.context?.contextUsedPercent == 42)
+        #expect(item.shape.hasContextLine)
+        #expect(section().isEmpty)
+        let needsYou = PanelSections(store.sessionListItems.map(\.summary)).needsYou
+        #expect(needsYou.map(\.id).contains(Self.idle))
+    }
 }

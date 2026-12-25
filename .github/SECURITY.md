@@ -49,7 +49,8 @@
 
   兩者的細節在第 4 節。
 - **讀：** `~/.claude.json`、`~/.claude/sessions/`、`~/.claude/projects/` 的一部分
-  （transcript 只讀檔尾），加上它自己的 Application Support 目錄。
+  （活著的 session 的 transcript 會整份讀過一次，之後只讀新增的部分，細節在第 1 節），
+  加上它自己的 Application Support 目錄。
 - **寫：** 只寫 `~/Library/Application Support/QuotaMonster/` 底下。
 - **唯一會動到 `~/.claude/` 的東西**是 statusline tee 的安裝腳本，它只改
   `settings.json` 裡的 `statusLine.command` 一個字串，動手前留時間戳備份，
@@ -64,8 +65,8 @@
 |---|---|---|
 | `~/.claude.json` | `cachedUsageUtilization`：5 小時／7 天額度百分比、重置時間、分模型窗口 | 只讀，從不寫 |
 | `~/.claude/sessions/<pid>.json` | session 註冊表：pid、sessionId、`cwd`、啟動時間、狀態，以及（有的話）session 名稱與 Claude Code 版本 | 只讀 |
-| `~/.claude/projects/<slug>/<sessionId>.jsonl` | transcript。判斷「這一輪講完了沒有」與「它在等你批准哪個工具」 | **只讀檔尾 64KB**，極少數情況擴到 256KB；從不整檔讀 |
-| `~/.claude/projects/<slug>/<sessionId>/subagents/*.json`、`workflows/*.json`、`journal.jsonl` | subagent 樹與 workflow 狀態 | 只讀 |
+| `~/.claude/projects/<slug>/<sessionId>.jsonl` | transcript。subagent 的下場、這一輪講完了沒有、回覆第一行的標記、它在等你批准什麼、自動標題 | 只讀。活著的 session 那一份**整份讀一次**，之後約每 3 秒讀新增的部分；另有幾個時刻只讀檔尾。見下一小節 |
+| `~/.claude/projects/<slug>/<sessionId>/` 底下的 `agent-*.meta.json`、`workflows/*.json`、`journal.jsonl` | subagent 樹（含每個 agent 的任務描述）與 workflow 狀態 | 只讀。`agent-*.jsonl` 只看修改時間，不開檔 |
 | `~/Library/Application Support/QuotaMonster/**` | 它自己的快取、偏好、額度歷史 | 讀寫，見第 2 節 |
 | `~/Library/Sounds`、`/System/Library/Sounds` | **只列檔名**，給偏好設定的音效下拉選單用 | 只列目錄，不開檔 |
 | 行程表（`kill(pid, 0)`、`sysctl KERN_PROC`、`proc_pidpath`） | 註冊表裡那個 pid 還活著嗎；擁有這個 session 的終端機是哪個 app；父行程鏈上的執行檔路徑（分辨 session 是從 Rex、herdr、桌面 App 還是終端機開的） | 不送訊號、不讀別人的記憶體 |
@@ -83,16 +84,41 @@
 
 ### 關於 transcript：它到底看了你多少內容
 
-這是這個 app 唯一會碰到「對話內容」的地方，所以講細一點〔讀碼〕：
+transcript 裡是你的整段對話，所以講細一點〔讀碼〕。
 
-1. **只從檔尾往回讀固定 byte 數**（64KB；視窗裡一則 assistant 都沒有時才擴到 256KB），
-   不是 `Data(contentsOf:)`。
-2. **只在兩個時刻讀**：要開等待浮窗的那一刻、以及完成偵測的沉澱窗到期時。
-   不是每三秒。
-3. 讀出來之後只取三種東西：最後一則的 `stop_reason`、最後一則真人訊息的時間、
-   以及待批准工具的名稱與一行說明。
-4. 這一行說明有兩個去處：**畫在你自己螢幕上的浮窗**，以及（**只在你看不到浮窗時**）
-   本機通知的內文，截斷到 200 字。**除此之外不落地、不寫進任何檔案。**
+**讀多少、多久讀一次**
+
+1. 只讀**還活著的 session** 的 transcript。app 啟動後第一次更新（或新 session 出現時）
+   把那一份**從頭整份讀一次**，之後每次更新（約每 3 秒）只讀新增的部分。檔案被換掉、
+   變短或開頭變了，就再從頭讀一次。
+2. 另外有幾個時刻只讀檔尾（64KB）：要開等待浮窗時；transcript 安靜 90 秒、判斷這一輪
+   講完沒有時（64KB 裡一則 assistant 都沒有才擴到 256KB）；session 沒有自己取名字時，
+   讀 Claude Code 寫下的自動標題（每個 session 最多每 60 秒一次）。
+
+**從裡面留下什麼**（每一行解析完，只留下面這些；session 結束就放掉）
+
+- 出現過的工具呼叫 id，以及每個 subagent 的下場（完成／失敗／被停掉）與時間。
+- 回合資訊：最後一則真人訊息的**時間**、判斷回合用的訊息 id。
+- 最後一則回覆文字的第一行，**只有在它以「需要你決定」「需要你看」「不需要你」開頭時**，
+  留下冒號後面那段字，以及那一輪停了沒有。
+- 接著讀下去要用的：檔案開頭 256 byte（發現整份被重寫），以及還沒換行的半行。
+- 在等你的時候：工具名稱、Claude 問你的那一題，或工具輸入裡的一行說明與指令／路徑
+  （分別截斷到 120 與 200 字）。
+- 自動標題。
+
+**這些字會出現在哪裡**
+
+- 回覆第一行的「需要你決定／需要你看」那段字：只畫在面板上。不寫進任何檔案、
+  不放進通知、不傳出去。
+- 等待的說明：畫在你自己螢幕上的浮窗；**只在你看不到浮窗時**，那一行標題會成為本機通知
+  的內文（交給系統的通知中心，之後的保存由系統決定）。
+- 自動標題與 agent 的任務描述：畫在面板上。
+- app 自己**不把對話內容寫進任何檔案，也不送出這台機器**。
+
+你自己在終端機跑的診斷指令用同一套讀法。`--dump` 不印回覆的文字（只印分類），但會印
+session 名稱與自動標題；`--render-panel` 產生的圖就是面板的樣子，面板上看得到的字圖裡
+也有；`--measure-ranfor` 會把 `~/.claude/projects/` 底下**所有** transcript 整份讀一次，
+只印統計數字。
 
 ---
 

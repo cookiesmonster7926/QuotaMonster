@@ -9,7 +9,7 @@ struct SessionListItem {
     let tree: AgentTree?
     let context: StatusLinePayload?
     let finish: SessionFinish?
-    /// 回覆第一行的標記（`DataStore.headlines`）。忙碌時不畫，判斷在 `TurnHeadline.shown`。
+    /// 回覆第一行的標記（`DataStore.headline(of:)`）。畫不畫由 `TurnHeadline.shown` 決定。
     var headline: TurnHeadline? = nil
     /// 來源（`DataStore.origin(of:)`）。`.unknown` 不畫標。
     var origin: SessionOrigin = .unknown
@@ -46,7 +46,7 @@ extension DataStore {
                 tree: trees[id],
                 context: statusLine[id],
                 finish: finishes[id],
-                headline: headlines[id],
+                headline: headline(of: id),
                 origin: origin(of: id),
                 idleSeconds: PanelCaption.idleSeconds(session: s, finish: finishes[id],
                                                       now: lastRefresh))
@@ -102,7 +102,9 @@ struct SessionListModel {
     /// 哪一列在哪一區、排第幾。面板開著時凍結。
     let sections: PanelSections
     /// 現在照實分的結果，**不凍結** —— 只拿來數：表頭、總計行、簡易版面的數字
-    /// 有人開始等你就立刻變，跟選單列圖示一起。
+    /// 有人開始等你就立刻變。
+    /// ⚠️ 這個數字**不等於**選單列圖示的警示：圖示只算註冊表的等待，這裡還算回覆第一行
+    /// 要你決定／要你看的、以及剛完成的。
     let current: PanelSections
     /// 閒置區是不是展開著。
     let idleExpanded: Bool
@@ -115,10 +117,9 @@ struct SessionListModel {
         idleExpanded = state.idleExpanded
     }
 
-    /// 「需要你」數字比區裡的列多時，說明差在哪。寫不寫在 Core。
+    /// 現在要你、但凍結的區裡沒有的列，說明差在哪。寫不寫在 Core。
     var newlyAppeared: String? {
-        PanelCaption.newlyAppeared(waiting: current.needsYou.count,
-                                   shown: sections.needsYou.count)
+        PanelCaption.newlyAppeared(current: current, shown: sections)
     }
 
     var runningAgents: Int { items.reduce(0) { $0 + ($1.tree?.runningAgentCount ?? 0) } }

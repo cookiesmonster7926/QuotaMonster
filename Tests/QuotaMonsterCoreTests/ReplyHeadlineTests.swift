@@ -9,17 +9,26 @@ struct ReplyHeadlineTests {
     // ── 合成的 transcript 行 ───────────────────────────────────
 
     /// 一行一個區塊，同一則訊息的幾行共用 `id`（真實 transcript 的形狀）。
-    func assistant(_ block: [String: Any], id: String, sidechain: Bool = false) -> [String: Any] {
-        ["type": "assistant", "isSidechain": sidechain,
-         "message": ["id": id, "role": "assistant", "content": [block]]]
+    /// `stop` ＝ `message.stop_reason`，同一則訊息的每一行都帶同一個值。
+    func assistant(_ block: [String: Any], id: String, sidechain: Bool = false,
+                   stop: String? = nil) -> [String: Any] {
+        var message: [String: Any] = ["id": id, "role": "assistant", "content": [block]]
+        if let stop { message["stop_reason"] = stop }
+        return ["type": "assistant", "isSidechain": sidechain, "message": message]
     }
 
-    func text(_ s: String, id: String, sidechain: Bool = false) -> [String: Any] {
-        assistant(["type": "text", "text": s], id: id, sidechain: sidechain)
+    func text(_ s: String, id: String, sidechain: Bool = false,
+              stop: String? = nil) -> [String: Any] {
+        assistant(["type": "text", "text": s], id: id, sidechain: sidechain, stop: stop)
     }
 
-    func toolUse(id: String) -> [String: Any] {
-        assistant(["type": "tool_use", "id": "toolu_fake", "name": "Fake", "input": [:]], id: id)
+    func toolUse(id: String, stop: String? = nil) -> [String: Any] {
+        assistant(["type": "tool_use", "id": "toolu_fake", "name": "Fake", "input": [:]],
+                  id: id, stop: stop)
+    }
+
+    func thinking(id: String, stop: String? = nil) -> [String: Any] {
+        assistant(["type": "thinking", "thinking": "需要你看：假的"], id: id, stop: stop)
     }
 
     func user(_ content: Any, extra: [String: Any] = [:]) -> [String: Any] {
@@ -59,14 +68,117 @@ struct ReplyHeadlineTests {
         #expect(headline([text("前言\n需要你決定：示範甲", id: "m1")]) == nil)
     }
 
+    /// 內容留著（不拿 tool_use／thinking 當標題），但記下「之後又動了」——
+    /// 畫不畫由 `TurnHeadline.shown` 決定。
+    var decideMovedOn: TurnHeadline {
+        TurnHeadline(kind: .decide, text: "示範甲", turn: .movedOn)
+    }
+
+    var decideEnded: TurnHeadline {
+        TurnHeadline(kind: .decide, text: "示範甲", turn: .ended)
+    }
+
     @Test("只有 tool_use 或 thinking 的訊息：標題不清掉、也不拿它當標題")
     func toolUseOnlyIsSkipped() {
         #expect(headline([text("需要你決定：示範甲", id: "m1"), toolUse(id: "m2"),
-                          assistant(["type": "thinking", "thinking": "需要你看：假的"], id: "m3")])
-                == decide)
+                          thinking(id: "m3")])
+                == decideMovedOn)
         #expect(headline([toolUse(id: "m1")]) == nil)
         // 空白的 text 區塊也不算「有文字」。
-        #expect(headline([text("需要你決定：示範甲", id: "m1"), text("  \n ", id: "m2")]) == decide)
+        #expect(headline([text("需要你決定：示範甲", id: "m1"), text("  \n ", id: "m2")])
+                == decideMovedOn)
+    }
+
+    // ── 那一輪停在哪裡 ─────────────────────────────────────────
+
+    @Test("end_turn 而且之後沒有新活動 → ended")
+    func endTurnIsEnded() {
+        #expect(headline([text("需要你決定：示範甲", id: "m1", stop: "end_turn")]) == decideEnded)
+        // thinking 與 text 是同一則訊息的兩行，不算「之後的活動」。
+        #expect(headline([thinking(id: "m1", stop: "end_turn"),
+                          text("需要你決定：示範甲", id: "m1", stop: "end_turn")]) == decideEnded)
+        #expect(headline([text("需要你決定：示範甲", id: "m1", stop: "end_turn"),
+                          text("第二個區塊", id: "m1", stop: "end_turn")]) == decideEnded)
+    }
+
+    @Test("end_turn 之後別的訊息有 text、tool_use 或 thinking → 不再是 ended")
+    func laterActivityMovesOn() {
+        let asked = text("需要你決定：示範甲", id: "m1", stop: "end_turn")
+        #expect(headline([asked, toolUse(id: "m2", stop: "tool_use")]) == decideMovedOn)
+        #expect(headline([asked, thinking(id: "m2")]) == decideMovedOn)
+        // 有文字的新訊息照舊換掉標題。
+        #expect(headline([asked, text("好的", id: "m2", stop: "end_turn")]) == nil)
+    }
+
+    @Test("stop_reason 不是 end_turn（或沒有）→ unsettled，不是 ended")
+    func otherStopReasonsAreUnsettled() {
+        #expect(headline([text("需要你決定：示範甲", id: "m1", stop: "tool_use"),
+                          toolUse(id: "m1", stop: "tool_use")])?.turn == .unsettled)
+        #expect(headline([text("需要你決定：示範甲", id: "m1")])?.turn == .unsettled)
+        #expect(headline([text("需要你決定：示範甲", id: "m1", stop: "max_tokens")])?.turn
+                == .unsettled)
+    }
+
+    @Test("sidechain 與 harness 注入的行不算新活動")
+    func harnessLinesStayEnded() {
+        let asked = text("需要你決定：示範甲", id: "m1", stop: "end_turn")
+        #expect(headline([asked, assistant(["type": "tool_use", "id": "t", "name": "F",
+                                            "input": [:]], id: "s1", sidechain: true)])
+                == decideEnded)
+        #expect(headline([asked, user("<task-notification>假的</task-notification>")])
+                == decideEnded)
+    }
+
+    // ── 畫不畫 ─────────────────────────────────────────────────
+
+    @Test("ended 不管註冊表報什麼都顯示；movedOn 一律不顯示")
+    func shownFollowsTranscript() {
+        let finish = SessionFinish(sessionId: "s", finishedAt: Date(timeIntervalSince1970: 0),
+                                   ranFor: nil)
+        for status in [SessionRowStatus.busy, .idle, .finished(finish)] {
+            #expect(TurnHeadline.shown(decideEnded, status: status) == decideEnded)
+            #expect(TurnHeadline.shown(decideMovedOn, status: status) == nil)
+        }
+    }
+
+    // ── Rex pane 是第二個證據 ──────────────────────────────────
+
+    func placement(_ state: RexState?, stale: Bool = false) -> SessionPlacement {
+        SessionPlacement(origin: .rex,
+                         rexPane: state.map {
+                             RexPane(blockId: "block:1", sessionId: "session:1",
+                                     windowId: nil, state: $0)
+                         },
+                         rexStale: stale)
+    }
+
+    @Test("pane 是 working → 要你的那兩種拿掉")
+    func workingPaneHides() {
+        let look = TurnHeadline(kind: .look, text: "示範乙", turn: .ended)
+        #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: placement(.working)) == nil)
+        #expect(TurnHeadline.unlessPaneWorking(look, placement: placement(.working)) == nil)
+    }
+
+    @Test("pane done／idle／blocked／unknown、過期或不知道 → 只看 transcript")
+    func otherPaneStatesKeep() {
+        for state in [RexState.done, .idle, .blocked(.question), .error, .unknown] {
+            #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: placement(state))
+                    == decideEnded)
+        }
+        #expect(TurnHeadline.unlessPaneWorking(decideEnded,
+                                               placement: placement(.working, stale: true))
+                == decideEnded)
+        #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: placement(nil))
+                == decideEnded)
+        #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: nil) == decideEnded)
+    }
+
+    /// 「不需要你」本來就不畫字，它的用途是讓剛完成的列不進「需要你」——
+    /// 拿掉它的話那一列反而會回到「需要你」。
+    @Test("pane working 不拿掉「不需要你」")
+    func workingPaneKeepsNoNeed() {
+        let noNeed = TurnHeadline(kind: .noNeed, text: "示範丙", turn: .ended)
+        #expect(TurnHeadline.unlessPaneWorking(noNeed, placement: placement(.working)) == noNeed)
     }
 
     @Test("同一則訊息的第二個文字區塊不蓋掉第一行")

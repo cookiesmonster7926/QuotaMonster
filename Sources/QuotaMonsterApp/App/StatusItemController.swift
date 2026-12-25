@@ -59,13 +59,7 @@ final class StatusItemController {
             }
         }
 
-        // 關掉面板就解凍。⚠️ 掛在通知上而不是 `togglePanel` 的關閉分支：
-        // `.transient` 的 popover 點外面自己關掉時，不會經過那裡。
-        NotificationCenter.default.addObserver(
-            forName: NSPopover.didCloseNotification, object: popover, queue: .main
-        ) { [listState] _ in
-            MainActor.assumeIsolated { listState.close() }
-        }
+        Self.unfreezeOnClose(of: popover, listState: listState)
 
         item.button?.target = self
         item.button?.action = #selector(togglePanel)
@@ -107,11 +101,15 @@ final class StatusItemController {
             animator?.stop()          // 離開不做轉場
         }
 
+        // ⚠️ tooltip 要在下面的 guard **之前**：「N 個回覆在等你看」不在 `GlyphState` 裡，
+        // 回覆標記變了而圖示沒變的那一拍也要換字。
+        let tip = Self.tooltip(state, store: store)
+        if item.button?.toolTip != tip { item.button?.toolTip = tip }
+
         // 狀態沒變、外觀也沒變才可以跳過重畫。
         guard state != lastRendered || dark != lastInkWasDark else { return }
         lastRendered = state
         lastInkWasDark = dark
-        item.button?.toolTip = tooltip(state)
 
         // ⚠️ 要重畫了，就先把 pulse 停掉。
         //
@@ -254,14 +252,15 @@ final class StatusItemController {
               + "請關掉一些選單列 app，或使用 Ice/Bartender 之類的工具整理。")
     }
 
-    private func tooltip(_ s: GlyphState) -> String {
-        var parts: [String] = []
-        if let f = s.fiveHourRemaining { parts.append("5 小時剩 \(Int(f * 100))%") }
-        if let d = s.sevenDayRemaining { parts.append("7 天剩 \(Int(d * 100))%") }
-        parts.append("\(s.runningAgents) 隻 agent 在跑")
-        if s.blockedSessions > 0 { parts.append("⚠︎ \(s.blockedSessions) 個 session 在等你") }
-        if s.freshness == .expired { parts.append("（讀數已過期）") }
-        return parts.joined(separator: " · ")
+    /// 字在 Core（`GlyphTooltip`）。這裡只把 store 的列交過去。
+    /// `static`：測試不建狀態列項目就能問它。不走 `sessionListItems`，那一支會讀標題。
+    static func tooltip(_ state: GlyphState, store: DataStore) -> String {
+        let rows = store.sessions.map { s in
+            let id = s.session.sessionId
+            return PanelRowSummary(s, finish: store.finishes[id],
+                                   headline: store.headline(of: id), idleSeconds: nil)
+        }
+        return GlyphTooltip.text(state, repliesToRead: GlyphTooltip.repliesToRead(rows))
     }
 
     // ── 只給 `--probe-panel-clamp` ──────────────────────────────
@@ -279,13 +278,35 @@ final class StatusItemController {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            store.refresh()
-            // ⚠️ 在量尺寸**之前**凍住：哪一列在哪一區，到面板關掉為止都不動。
-            listState.open(with: store.sessionListItems)
-            // 螢幕可能換了（外接螢幕），所以每次展開都重算上限（`panelSize` → `fit`）。
-            popover.contentSize = panelSize()
+            // 螢幕可能換了（外接螢幕），所以每次展開都重算上限（`fit`）。
+            popover.contentSize = Self.prepareToShow(store: store, listState: listState,
+                                                     panel: panel,
+                                                     visibleHeight: currentScreen?.visibleFrame.height)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    /// 展開前的那一段：重讀 → 凍住分區 → 量尺寸。不需要 `NSStatusItem`，所以測得到。
+    ///
+    /// ⚠️ 在量尺寸**之前**凍住：哪一列在哪一區，到面板關掉為止都不動。
+    static func prepareToShow(store: DataStore, listState: PanelListState,
+                              panel: NSHostingController<PanelView>,
+                              visibleHeight: CGFloat?) -> NSSize {
+        store.refresh()
+        listState.open(with: store.sessionListItems)
+        return fit(panel, visibleHeight: visibleHeight)
+    }
+
+    /// 關掉面板就解凍。⚠️ 掛在通知上而不是 `togglePanel` 的關閉分支：
+    /// `.transient` 的 popover 點外面自己關掉時，不會經過那裡。
+    @discardableResult
+    static func unfreezeOnClose(of popover: NSPopover,
+                                listState: PanelListState) -> any NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: NSPopover.didCloseNotification, object: popover, queue: .main
+        ) { [listState] _ in
+            MainActor.assumeIsolated { listState.close() }
         }
     }
 

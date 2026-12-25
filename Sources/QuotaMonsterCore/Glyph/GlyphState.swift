@@ -193,6 +193,9 @@ public struct GlyphState: Equatable, Sendable {
             fiveHourRemaining: five,
             sevenDayRemaining: seven,
             runningAgents: runningAgents,
+            // ⚠️ 只算註冊表的等待（等權限、被問問題）。回覆第一行寫「需要你決定／需要你看」
+            // 的列與剛完成的列只進面板的「需要你」（`PanelSections`），不點亮圖示，
+            // 所以兩邊的數字可以不同；回覆那一種另外寫在 tooltip（`GlyphTooltip`）。
             blockedSessions: sessions.count { $0.needsHuman },
             exhausted: (five.map { $0 <= 0 } ?? false) || (seven.map { $0 <= 0 } ?? false),
             freshness: usage?.freshness ?? .expired,

@@ -34,6 +34,19 @@ struct QuotaColumnTests {
         #expect(QuotaColumn.totals(for: nil) == [.fiveHour, .sevenDay])
     }
 
+    // ── 面板兩個版面讀的那一份 ────────────────────────────────
+
+    @Test("面板讀的那一份：欄位清單與主欄一起給")
+    func theBoardCarriesColumnsAndPrimary() {
+        let both = QuotaBoard(usage(noFiveHour: false, five: 12))
+        #expect(both.columns == [.fiveHour, .sevenDay])
+        #expect(both.primary == .fiveHour)
+        let one = QuotaBoard(usage(noFiveHour: true))
+        #expect(one.columns == [.sevenDay])
+        #expect(one.primary == .sevenDay)
+        #expect(QuotaBoard(nil) == QuotaBoard(usage(noFiveHour: false)))
+    }
+
     // ── 選單列的弧照同一份清單 ────────────────────────────────
 
     @Test("沒有 5 小時窗口 → 圖示只畫 7 天那一條（在外弧）；換完成訊號不可以弄丟")

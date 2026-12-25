@@ -17,12 +17,29 @@ struct RexMonitorRunTests {
     @Test("超過時限就收掉，暫存資料夾刪掉；放在 rex/ 不放 herdr/")
     func timeoutKills() throws {
         let home = try home()
-        defer { try? FileManager.default.removeItem(at: home) }
+        // 替身把自己的 pid 寫下來再換成 sleep，才查得到它是不是真的不在了。
+        let pidFile = home.appendingPathComponent("pid")
+        func childPid() -> Int32? {
+            (try? String(contentsOf: pidFile, encoding: .utf8))
+                .flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        defer {
+            // 這一則紅的時候也不留孤兒：只收自己記下的那一個，而且它得還是 sleep。
+            if let pid = childPid(), SessionActivator.executablePath(pid) == "/bin/sleep" {
+                kill(pid, SIGKILL)
+            }
+            try? FileManager.default.removeItem(at: home)
+        }
         let started = Date()
-        let run = RexMonitor.runBlocking(URL(fileURLWithPath: "/bin/sleep"), ["600"], home: home,
-                                         timeout: 0.5)
+        let run = RexMonitor.runBlocking(URL(fileURLWithPath: "/bin/sh"),
+                                         ["-c", "echo $$ > \"$0\"; exec /bin/sleep 600",
+                                          pidFile.path],
+                                         home: home, timeout: 2)
         #expect(run.timedOut)
-        #expect(Date().timeIntervalSince(started) < 300)
+        #expect(run.exitCode != nil)
+        #expect(Date().timeIntervalSince(started) < 10)
+        let pid = try #require(childPid())
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
         let root = RexMonitor.scratchRoot(home: home)
         #expect(root.lastPathComponent == "rex")
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [])
