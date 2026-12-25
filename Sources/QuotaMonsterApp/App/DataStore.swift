@@ -233,6 +233,23 @@ final class DataStore {
     /// 讀一輪 transcript 尾端，而那正是這個設計最想避免的成本。
     private var detectsCompletions = false
 
+    /// 完成偵測那一段在最近一拍看了什麼。nil ＝ 這個 `DataStore` 沒跑過那一段。
+    struct CompletionScan {
+        /// 找得到 transcript、交給沉澱窗的 session 數。
+        let transcripts: Int
+        /// 其中要在那一段自己補讀的 transcript（建樹那一段沒讀到的）。
+        let backfilled: [URL]
+    }
+    @ObservationIgnored private(set) var completionScan: CompletionScan?
+
+    /// 只給 `--bench-refresh --with-completions` 用：**只**打開完成偵測。
+    ///
+    /// ⚠️ 不可以改成呼叫 `start()`：那會連通知、時間序列、更新檢查、遠端一起打開。
+    /// 打開完成偵測本身碰不到它們 —— 通知在 `deliversNotifications` 後面、
+    /// `presenter` 只有 `AppController` 會接、`notify-state.json` 只有 `setMute` 會寫；
+    /// 完成偵測的結果只放進記憶體裡的 `finishes`。
+    func enableCompletionDetectionForBench() { detectsCompletions = true }
+
     /// tee 寫出來的快取目錄。路徑常數在 Core，與 shell wrapper 有測試對帳。
     private var statusLineCache: URL { StatusLineCacheReader.defaultDirectory(home: home) }
     private var historyFile: URL { UsageHistory.defaultURL(home: home) }
@@ -643,19 +660,26 @@ final class DataStore {
             // 現在 app 啟動後的**第一拍**要把它們也整份解析一次（游標從 0 開始），
             // 而且它們的事實（含 toolUseIds）從此跟著常駐，直到 session 死掉
             // （下面的 `keep(only:)`）。與上面 `transcripts` 註解裡那個「第一拍補課」是
-            // 同一種成本，只是多涵蓋了沒有兄弟目錄的 session。〔推論，拿 `TranscriptCursor`
-            // 檔頭那兩份最大 transcript 的分項（讀檔＋Data 切行＋JSON）相加〕每份約 150 毫秒，
-            // 小的遠低於此，只付一次；這個改動之後還沒有用 `--bench-refresh` 重量第一拍〔未驗證〕。
+            // 同一種成本，只是多涵蓋了沒有兄弟目錄的 session。只付一次。
+            // 〔代理量測，`--bench-refresh 2` 有與沒有 `--with-completions` 的整個行程 CPU 秒數
+            // 相減，各 6 次，load average 310–970〕20 個 session、補讀 2 份共 2.8 MB：
+            // 中位多 0.1 秒（逐輪配對 0.01–0.36）。同樣條件下第一拍牆鐘的離散（5–35 秒）
+            // 遠大於這個差，看不出來。數字在 docs/quotamonster.md 第五節；
+            // 要重量用 `--bench-refresh --with-completions`（不加旗標不會走到這裡）。
             // 不改成「只跑 TurnOpener 的輕量讀取」：成本大頭是切行與 JSON 解析，
             // 少收 toolUseIds 省不到延遲。
             var openings: [String: TurnOpener.Answer] = [:]
+            var backfilled: [URL] = []
             for (id, url) in completionPaths {
                 if !watched.contains(url) {
                     _ = transcripts.update(url)
                     watched.insert(url)
+                    backfilled.append(url)
                 }
                 openings[id] = transcripts.opening(of: url)
             }
+            completionScan = CompletionScan(transcripts: completionPaths.count,
+                                            backfilled: backfilled)
 
             let out = completionTracker.update(
                 CompletionInput(transcripts: completionPaths, openings: openings), now: now)
