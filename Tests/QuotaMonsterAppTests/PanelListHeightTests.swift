@@ -47,30 +47,76 @@ struct PanelListHeightTests {
         let m = model(scenario)
         let view = MainSectionsContent(model: m, now: Date(timeIntervalSince1970: 2_000_000),
                                        contextThresholds: .standard)
-        #expect(measured(view) == m.mainHeight.content)
+        #expect(measured(view) == m.lists.mainContent)
     }
 
     @Test("閒置精簡列與摘要列", arguments: ["mixed", "crowded"])
     func idle(scenario: String) {
         let m = model(scenario)
         let rows = IdleRowsContent(model: m, now: Date(timeIntervalSince1970: 2_000_000))
-        #expect(measured(rows) == m.idleHeight.content)
+        #expect(measured(rows) == PanelListLayout.idleList(rows: m.sections.idle.count).content)
         let summary = IdleSummaryRow(summary: m.sections.idleSummary, expanded: false) {}
         #expect(measured(summary) == PanelListLayout.idleSummary)
     }
 
-    /// 出貨的那一塊（`ScrollView`）被版面壓矮時，實際佔的高度就是 Core 算的整列高度。
-    @Test("壓矮的清單收到整列＋那一行", arguments: [CGFloat(700), 500, 300])
-    func squeezedViewport(available: CGFloat) {
-        let m = model("crowded")
-        let fit = m.mainHeight.fitted(into: available)
-        #expect(fit.hasMoreLine && fit.total < available)        // 前提：真的有東西被收掉
-        let view = ListViewport(height: m.mainHeight, offscreen: false) {
-            MainSectionsContent(model: m, now: Date(timeIntervalSince1970: 2_000_000),
-                                contextThresholds: .standard)
-        }
-        let hosting = NSHostingController(rootView: view.frame(width: 380))
-        #expect(hosting.sizeThatFits(in: CGSize(width: 380, height: available)).height == fit.total)
+    func shipped(_ m: SessionListModel) -> NSHostingController<some View> {
+        NSHostingController(rootView: SessionLists(
+            model: m, now: Date(timeIntervalSince1970: 2_000_000),
+            contextThresholds: .standard).frame(width: 380))
+    }
+
+    /// 出貨的那一塊（三個 `ScrollView`）被版面壓矮時，實際佔的高度就是 Core 分出來的高度。
+    @Test("壓矮的清單照 Core 的分配", arguments: ["crowded", "expanded"],
+          [CGFloat(900), 700, 500, 300, 150])
+    func squeezedLists(scenario: String, available: CGFloat) {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-list-\(UUID().uuidString)")
+        let state = PanelListState()
+        state.synthetic = DemoSections.items(scenario, now: Date(timeIntervalSince1970: 2_000_000))
+        state.idleExpanded = scenario == "expanded"
+        let m = SessionListModel(store: DataStore(home: home), state: state)
+        let plan = m.lists.fitted(into: available)
+        #expect(shipped(m).sizeThatFits(in: CGSize(width: 380, height: available)).height
+                == plan.total)
+    }
+
+    @Test("高度不受限時，出貨的清單是自然高度", arguments: ["crowded", "calm", "finished"])
+    func naturalLists(scenario: String) {
+        let m = model(scenario)
+        #expect(shipped(m).view.fittingSize.height == m.lists.natural)
+    }
+
+    /// `expanded` 曾經把「執行中」整區收掉、閒置卻露六列（優先順序反了）。
+    @Test("展開閒置：上半 5 列全在，閒置至少 2 列")
+    func expandedKeepsTheUpperHalf() {
+        let state = PanelListState()
+        state.synthetic = DemoSections.items("expanded", now: Date(timeIntervalSince1970: 2_000_000))
+        state.idleExpanded = true
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-list-\(UUID().uuidString)")
+        let m = SessionListModel(store: DataStore(home: home), state: state)
+        let lists = m.lists
+        #expect(lists.needsYou.rowBottoms.count == 2 && lists.running.rowBottoms.count == 3)
+        // 剛好夠：上半的自然高度＋摘要列＋閒置兩列與那一行。
+        let available = lists.mainViewport + PanelListLayout.idleSummary + 42
+            + PanelListLayout.moreLine
+        let plan = lists.fitted(into: available)
+        #expect(!plan.needsYou.hasMoreLine && !plan.running.hasMoreLine)
+        #expect(lists.idle.rowBottoms.filter { $0 <= plan.idle.scroll }.count == 2)
+    }
+
+    /// `crowded` 曾經讓「需要你」露四張、「執行中 12」一列都捲不到。
+    @Test("crowded：「需要你」擠滿時，執行中仍至少露一列")
+    func crowdedKeepsARunningRow() {
+        let lists = model("crowded").lists
+        #expect(lists.needsYou.rowBottoms.count == 6 && lists.running.rowBottoms.count == 12)
+        // 剛好放得下「需要你四張＋執行中的區標與那一行＋摘要列」的高度。
+        let available = lists.needsYou.header + lists.needsYou.rowBottoms[3]
+            + PanelListLayout.moreLine + lists.gap + lists.running.minimum + lists.summary
+        let plan = lists.fitted(into: available)
+        #expect(plan.running.scroll >= lists.running.rowBottoms[0])
+        #expect(plan.needsYou.scroll >= lists.needsYou.rowBottoms[0])
+        #expect(plan.total <= available)
     }
 
     @Test("面板開著時有人開始等你：數字立刻變，區裡的列不動，差額寫成「＋N 個剛出現」")

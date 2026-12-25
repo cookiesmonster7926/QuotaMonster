@@ -122,7 +122,15 @@ enum RenderPanel {
 
         // 預設用「popover 真正會給的高度」渲染：自然高度，夾在螢幕可用高度以內（規矩 27）。
         // 傳 --height <n> 可以指定固定高度，用來看被撐開時長什麼樣。
-        let visible = NSScreen.main?.visibleFrame.height
+        var visible = NSScreen.main?.visibleFrame.height
+        // `--visible-height <n>` 假裝螢幕可用高度是 n，用來看矮螢幕／高螢幕怎麼分高度。
+        if let i = CommandLine.arguments.firstIndex(of: "--visible-height"),
+           CommandLine.arguments.count > i + 1,
+           let h = Double(CommandLine.arguments[i + 1]) {
+            visible = h
+            FileHandle.standardError.write(Data(
+                "⚠️ 螢幕可用高度是 --visible-height 指定的 \(h)pt，不是這台的\n".utf8))
+        }
         let cap = PanelFit.cap(visibleHeight: visible)
         func panel(maxHeight: CGFloat?, offscreen: Bool) -> PanelView {
             PanelView(store: store, listState: listState, offscreen: offscreen,
@@ -181,19 +189,21 @@ enum RenderPanel {
         func measured(_ view: some View) -> CGFloat {
             NSHostingController(rootView: view.frame(width: 380)).view.fittingSize.height
         }
-        if model.mainHeight.content > 0 {
+        let lists = model.lists
+        let idleBlock = PanelListLayout.idleList(rows: model.sections.idle.count)
+        if lists.mainContent > 0 {
             FileHandle.standardError.write(Data(
-                ("清單（需要你＋執行中）估算 \(model.mainHeight.content)pt、實際 \(measured(main))pt、"
-                 + "不捲動露出 \(model.mainHeight.viewport)pt\n").utf8))
+                ("清單（需要你＋執行中）估算 \(lists.mainContent)pt、實際 \(measured(main))pt、"
+                 + "不捲動露出 \(lists.mainViewport)pt\n").utf8))
         }
-        if model.idleHeight.content > 0 {
+        if idleBlock.content > 0 {
             FileHandle.standardError.write(Data(
-                ("閒置精簡列 估算 \(model.idleHeight.content)pt、實際 \(measured(idle))pt、"
-                 + "不捲動露出 \(model.idleHeight.viewport)pt\n").utf8))
+                ("閒置精簡列 估算 \(idleBlock.content)pt、實際 \(measured(idle))pt、"
+                 + "不捲動露出 \(idleBlock.natural)pt\n").utf8))
         }
 
         let all = VStack(spacing: 0) {
-            if model.mainHeight.content > 0 { main }
+            if lists.mainContent > 0 { main }
             if model.sections.idle.count > 0 {
                 IdleSummaryRow(summary: model.sections.idleSummary, expanded: true) {}
                 idle

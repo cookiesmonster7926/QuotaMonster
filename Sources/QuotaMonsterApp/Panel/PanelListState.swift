@@ -102,12 +102,15 @@ struct SessionListModel {
     /// 現在照實分的結果，**不凍結** —— 只拿來數：表頭、總計行、簡易版面的數字
     /// 有人開始等你就立刻變，跟選單列圖示一起。
     let current: PanelSections
+    /// 閒置區是不是展開著。
+    let idleExpanded: Bool
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
         items = state.synthetic ?? store.sessionListItems
         sections = state.sections(for: items)
         current = PanelSections(items.map(\.summary))
+        idleExpanded = state.idleExpanded
     }
 
     /// 「需要你」數字比區裡的列多時，說明差在哪。寫不寫在 Core。
@@ -125,12 +128,11 @@ struct SessionListModel {
         return rows.compactMap { byId[$0.id] }
     }
 
-    var mainHeight: PanelListLayout.Height {
-        PanelListLayout.mainList(needsYou: items(in: sections.needsYou).map(\.shape),
-                                 running: items(in: sections.running).map(\.shape))
-    }
-
-    var idleHeight: PanelListLayout.Height {
-        PanelListLayout.idleList(rows: sections.idle.count)
+    /// 清單每一區的高度。
+    var lists: PanelListLayout.Lists {
+        PanelListLayout.lists(needsYou: items(in: sections.needsYou).map(\.shape),
+                              running: items(in: sections.running).map(\.shape),
+                              idleCount: sections.idle.count,
+                              idleExpanded: idleExpanded)
     }
 }

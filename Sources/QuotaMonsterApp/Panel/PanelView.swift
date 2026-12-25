@@ -4,8 +4,8 @@ import QuotaMonsterCore
 /// 下拉面板。
 ///
 /// 結構是「釘住 + 捲動」：表頭、額度、清單的區標與閒置摘要列**永遠可見**，
-/// 只有 session 列捲動。清單分三區（需要你／執行中／閒置），歸屬在 `PanelSections`。
-/// 「需要你」排在捲動區最上面、不捲動就全部露出（`PanelListLayout.mainList`）。
+/// 只有 session 列捲動。清單分三區（需要你／執行中／閒置），歸屬在 `PanelSections`，
+/// 三區各自捲動、高度怎麼分在 `PanelListLayout`。「需要你」排最上面、高度夠就全部露出。
 struct PanelView: View {
     @Bindable var store: DataStore
 
@@ -378,10 +378,7 @@ struct PanelView: View {
     //    數字在 Core 的 `PanelListLayout`，`PanelListHeightTests` 拿真的 view 量來對。
 
     private func sessionList(_ model: SessionListModel) -> some View {
-        let main = model.mainHeight
-        let idle = model.idleHeight
-        let summary = model.sections.idleSummary
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             HStack {
                 Text("工作階段 SESSIONS").sectionLabel()
                 // 「需要你」區是空的就沒有區標可以掛。寫在這裡：不加一行，下面的列不位移。
@@ -400,23 +397,10 @@ struct PanelView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: PanelListLayout.emptyState)
             }
-            if main.content > 0 {
-                ListViewport(height: main, offscreen: offscreen) {
-                    MainSectionsContent(model: model, now: store.lastRefresh,
-                                        contextThresholds: store.contextThresholds)
-                }
-            }
-            // 摘要列在捲動區**外面**：執行中再多，它都看得到、按得到。
-            if summary.total > 0 {
-                IdleSummaryRow(summary: summary, expanded: listState.idleExpanded) {
-                    listState.idleExpanded.toggle()
-                    onPanelStyleChange?()
-                }
-                if listState.idleExpanded {
-                    ListViewport(height: idle, offscreen: offscreen) {
-                        IdleRowsContent(model: model, now: store.lastRefresh)
-                    }
-                }
+            SessionLists(model: model, now: store.lastRefresh,
+                         contextThresholds: store.contextThresholds, offscreen: offscreen) {
+                listState.idleExpanded.toggle()
+                onPanelStyleChange?()
             }
         }
     }
