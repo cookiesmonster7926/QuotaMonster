@@ -18,7 +18,8 @@ import Foundation
 /// ### ⚠️ 只有路徑不夠
 /// transcript 會在 compact / fork / `--resume` 時被**整個重寫**。
 /// 檔案可能變短，也可能**大小一樣而內容整個換掉**。後者 mtime 與 size 都測不出來，
-/// 只有 inode 測得到。認錯了就是從一個錯的位移往下讀，交出半行垃圾。
+/// 靠 inode 或開頭指紋；開頭 `headLength` 個 byte 也沒變的話就只剩 inode。
+/// 認錯了就是從一個錯的位移往下讀，交出半行垃圾。
 @Suite("TranscriptCursor — 增量讀取")
 struct TranscriptCursorTests {
 
@@ -147,7 +148,10 @@ struct TranscriptCursorTests {
         try expectBackToIncremental(&c, url)
     }
 
-    @Test("⚠️ 檔案被換掉、大小剛好一樣 —— 只有 inode 測得出來")
+    /// ⚠️ 這一則**不是**只靠 inode：新舊內容的開頭不同，開頭指紋也抓得到。
+    /// 〔實測，突變〕只拿掉 inode 判斷、或只拿掉開頭比對，它都照樣綠；兩個都拿掉才紅。
+    /// 它守的是「大小一樣的替換檔要整份重讀」。只有 inode 分得出來的是下一則。
+    @Test("⚠️ 檔案被換掉、大小剛好一樣 —— 只看 size 看不出來，照樣要整份重讀")
     func aReplacedFileOfTheSameSizeIsStillDetected() throws {
         let url = try file("aaaa\nbbbb\n")
         var c = TranscriptCursor()
@@ -163,6 +167,35 @@ struct TranscriptCursorTests {
         }
         // 只看 size 的實作會回 0 行（沒長大），只看 mtime 的實作也可能回 0 行。
         #expect(lines == ["cccc", "dddd"])
+        #expect(fromStart)
+        try expectBackToIncremental(&c, url)
+    }
+
+    /// 上一則的新舊內容開頭不同，開頭指紋也抓得到。這一則把指紋與大小的線索都拿掉，只剩 inode。
+    @Test("⚠️ 檔案被換掉、開頭 256 byte 與大小都一樣 —— 只有 inode 測得出來")
+    func aReplacedFileWithTheSameHeadAndSizeNeedsTheInode() throws {
+        let shared = String(repeating: "x", count: TranscriptCursor.headLength) + "\n"
+        let url = try file(shared + "aaaa\n")
+        var c = TranscriptCursor()
+        _ = c.read(url)
+
+        let replacement = try file(shared + "cccc\n")
+        let old = try Data(contentsOf: url)
+        let new = try Data(contentsOf: replacement)
+        #expect(old.count == new.count, "前提：大小一樣")
+        #expect(old.prefix(TranscriptCursor.headLength) == new.prefix(TranscriptCursor.headLength),
+                "前提：指紋那一段一樣")
+        #expect(old != new, "前提：內容真的換了")
+
+        let oldInode = try inode(url)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: replacement, to: url)
+        #expect(try inode(url) != oldInode, "前提：inode 換了")
+
+        guard case .advanced(let lines, let fromStart) = c.read(url) else {
+            Issue.record("讀不到"); return
+        }
+        #expect(lines == [String(repeating: "x", count: TranscriptCursor.headLength), "cccc"])
         #expect(fromStart)
         try expectBackToIncremental(&c, url)
     }

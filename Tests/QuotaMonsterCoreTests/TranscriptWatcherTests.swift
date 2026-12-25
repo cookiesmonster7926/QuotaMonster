@@ -201,11 +201,35 @@ struct TranscriptWatcherTests {
         let url = try file(human("2026-09-19T02:00:00.000Z"))
         var w = TranscriptWatcher()
         _ = w.update(url)
-        // 寫新檔再 rename 上去：inode 換了。新檔裡沒有真人訊息。
+        // 寫新檔再 rename 上去。新檔裡沒有真人訊息。
+        // ⚠️ 這裡 inode 與開頭都換了，任一個都抓得到 ——〔實測，突變〕只拿掉其中一個判斷，
+        // 這一則照樣綠。只有 inode 分得出來的是下面那一則。
         let tmp = url.appendingPathExtension("new")
         try Data(notify("a1", "completed").utf8).write(to: tmp)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
         _ = w.update(url)
         #expect(w.opening(of: url) == .noHumanYet)
+    }
+
+    @Test("⚠️ 換上開頭 256 byte 與大小都一樣的新檔 —— 起點要換成新檔的（只有 inode 分得出來）")
+    func aReplacementWithTheSameHeadAndSizeMovesTheOpening() throws {
+        let filler = #"{"type":"filler","pad":""# + String(repeating: "x", count: TranscriptCursor.headLength)
+            + #""}"# + "\n"
+        let before = filler + human("2026-09-19T02:00:00.000Z")
+        let after = filler + human("2026-09-19T03:00:00.000Z")
+        #expect(before.utf8.count == after.utf8.count, "前提：大小一樣")
+        #expect(filler.utf8.count >= TranscriptCursor.headLength, "前提：差異落在指紋之外")
+
+        let url = try file(before)
+        var w = TranscriptWatcher()
+        _ = w.update(url)
+        #expect(w.opening(of: url) == .human(Date(timeIntervalSince1970: 1_789_783_200)))
+
+        // 舊檔還在的時候就寫好新檔，兩者的 inode 一定不同。
+        let replacement = try file(after)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: replacement, to: url)
+        _ = w.update(url)
+        #expect(w.opening(of: url) == .human(Date(timeIntervalSince1970: 1_789_786_800)))
     }
 }
