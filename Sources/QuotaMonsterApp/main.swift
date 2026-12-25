@@ -251,6 +251,13 @@ if CommandLine.arguments.contains("--probe-remote") {
     app.run()
 }
 
+if CommandLine.arguments.contains("--probe-rex") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    Task { @MainActor in exit(await ProbeRex.run()) }
+    app.run()
+}
+
 if CommandLine.arguments.contains("--dump") {
     Dump.run()
     exit(0)
