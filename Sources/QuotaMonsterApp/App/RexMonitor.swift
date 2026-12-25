@@ -1,15 +1,23 @@
 import Foundation
 import QuotaMonsterCore
 
+/// `DataStore` 要的那一面。測試用替身換掉它，才不會真的執行 `rex`。
+@MainActor
+protocol RexPolling: AnyObject {
+    var onOutcome: ((RexScanOutcome) -> Void)? { get set }
+    func start()
+    func stop()
+}
+
 /// 定時掃一次本機的 Rex。排程在 `RexSchedule`、解讀在 `RexScanOutcome`／`SessionOriginTracker`
-/// （Core），這裡只有「怎麼執行」。`--dump` 走同一支 `runBlocking`。
+/// （Core），這裡只有「怎麼執行」。`--dump` 與 `--probe-rex` 走同一支 `scan`。
 ///
 /// ⚠️ 與 `RemoteMonitor` 同一個理由不放在 `refresh()` 裡：子行程的時間不可以算在那一拍上。
-/// 只有 `DataStore.start()` 會建它 —— 診斷指令與離屏渲染不會啟動計時器。
+/// 只有真的 `start()` 過、而且偏好沒關掉的 `DataStore` 會建它 —— 診斷指令與離屏渲染不會啟動計時器。
 ///
 /// ⚠️ 只讀：腳本是 `RexCommand.scanScript`，argv 帶 `--autostart=false`（不替使用者啟動 server）。
 @MainActor
-final class RexMonitor {
+final class RexMonitor: RexPolling {
 
     /// 每一拍有結果時叫一次（沒裝 Rex 時也叫，內容是 `.missed(.notInstalled)`）。
     var onOutcome: ((RexScanOutcome) -> Void)?
@@ -64,11 +72,20 @@ final class RexMonitor {
         }
     }
 
-    /// 掃一次（會卡住呼叫的執行緒，最多約 `RexCommand.timeout` 秒）。app 與 `--dump` 同一支。
+    /// 掃一次（會卡住呼叫的執行緒，最多約 `RexCommand.timeout` 秒）。
+    /// app、`--dump`、`--probe-rex` 同一支。
+    ///
+    /// - Parameters:
+    ///   - keepStderr: 只有 `--probe-rex` 打開（它印 stderr 的長度，不印內容）。
+    ///   - observe: 解讀之前看一眼原始的執行結果（exit code、bytes 數）。
     nonisolated static func scan(_ exe: URL, home: URL,
-                                 running: RunningProcesses? = nil) -> RexScanOutcome {
-        RexScanOutcome(runBlocking(exe, RexCommand.scanArguments, home: home, running: running,
-                                   timeout: RexCommand.timeout))
+                                 running: RunningProcesses? = nil,
+                                 keepStderr: Bool = false,
+                                 observe: (HerdrRun) -> Void = { _ in }) -> RexScanOutcome {
+        let run = runBlocking(exe, RexCommand.scanArguments, home: home, running: running,
+                              keepStderr: keepStderr, timeout: RexCommand.timeout)
+        observe(run)
+        return RexScanOutcome(run)
     }
 
     /// 第一個存在而且可執行的候選路徑。nil ＝ 沒裝 Rex。
@@ -100,10 +117,12 @@ final class RexMonitor {
     /// 執行一次，最多等 `timeout`，超過就收掉。會卡住呼叫的執行緒。
     ///
     /// ⚠️ stdout 寫暫存檔不用 pipe（理由見 `RemoteMonitor.run`）；目錄 0700、檔案 0600，
-    /// 裡面是分頁與行程的識別碼。stderr 丟掉：沒有人讀它，而且可能帶使用者取的名稱。
+    /// 裡面是分頁與行程的識別碼。stderr 預設丟掉：可能帶使用者取的名稱；
+    /// `keepStderr` 時寫進同一個暫存資料夾（一起刪）。
     nonisolated static func runBlocking(_ exe: URL, _ args: [String], home: URL,
                                         environment: [String: String] = ProcessInfo.processInfo.environment,
                                         running: RunningProcesses? = nil,
+                                        keepStderr: Bool = false,
                                         timeout: TimeInterval) -> HerdrRun {
         let launchFailed = HerdrRun(exitCode: nil, stdout: Data(), stderr: Data(),
                                     timedOut: false, launchFailed: true)
@@ -117,6 +136,14 @@ final class RexMonitor {
                             attributes: [.posixPermissions: 0o600]),
               let out = try? FileHandle(forWritingTo: outURL) else { return launchFailed }
         defer { try? out.close() }
+        let errURL = dir.appendingPathComponent("err")
+        var err = FileHandle.nullDevice
+        if keepStderr, fm.createFile(atPath: errURL.path, contents: nil,
+                                     attributes: [.posixPermissions: 0o600]),
+           let handle = try? FileHandle(forWritingTo: errURL) {
+            err = handle
+        }
+        defer { if keepStderr { try? err.close() } }
 
         let p = Process()
         p.executableURL = exe
@@ -124,7 +151,7 @@ final class RexMonitor {
         p.environment = RexCommand.environment(from: environment)
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
+        p.standardError = err
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
         do { try p.run() } catch { return launchFailed }
@@ -138,7 +165,8 @@ final class RexMonitor {
             _ = done.wait(timeout: .now() + 2)
         }
         return HerdrRun(exitCode: p.isRunning ? nil : p.terminationStatus,
-                        stdout: (try? Data(contentsOf: outURL)) ?? Data(), stderr: Data(),
+                        stdout: (try? Data(contentsOf: outURL)) ?? Data(),
+                        stderr: keepStderr ? (try? Data(contentsOf: errURL)) ?? Data() : Data(),
                         timedOut: timedOut, launchFailed: false)
     }
 }

@@ -21,17 +21,22 @@ enum SessionActivator {
     static func activate(pid: Int32) -> Bool {
         // 來源也在按下去的當下判。這裡只看行程鏈就夠：要啟用別的 app 的只有 Rex，
         // 而 Rex 的 pane 底下的行程鏈一定走得到它的 server。
-        let origin = SessionOrigin.resolve(hasRexPane: false,
-                                           evidence: hostEvidence(pid: pid, entrypoint: nil))
-        if let bundleId = origin.activationBundleId {
+        let evidence = hostEvidence(pid: pid, entrypoint: nil)
+        let origin = SessionOrigin.resolve(hasRexPane: false, evidence: evidence)
+
+        // 做哪一件事由 Core 決定（`ActivationPlan`，有測試）；這裡只照做。
+        switch ActivationPlan.decide(origin: origin, evidence: evidence) {
+        case .bundle(let bundleId):
             guard let app = NSRunningApplication
                 .runningApplications(withBundleIdentifier: bundleId).first else { return false }
             return bringForward(app)
+        case .ancestorApp:
+            guard let owner = resolver.owningPid(of: pid),
+                  let app = NSRunningApplication(processIdentifier: owner) else { return false }
+            return bringForward(app)
+        case .nothing:
+            return false
         }
-
-        guard let owner = resolver.owningPid(of: pid),
-              let app = NSRunningApplication(processIdentifier: owner) else { return false }
-        return bringForward(app)
     }
 
     private static func bringForward(_ app: NSRunningApplication) -> Bool {

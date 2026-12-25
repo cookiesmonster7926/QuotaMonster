@@ -67,6 +67,14 @@ public struct SessionOriginTracker: Sendable {
 
     public init() {}
 
+    /// 使用者把掃描關掉了：不會再有下一次掃描，pane 的證據當場作廢。
+    ///
+    /// 結果與寬限用完相同：行程鏈自己說是 Rex 的仍是 Rex（沒有 pane 狀態），其他「曾經對上 pane」的
+    /// 是「不知道」；從沒對上過的不受影響。
+    public mutating func scanningStopped() {
+        for pid in held.keys { held[pid]?.pane = nil }
+    }
+
     /// 一次掃描回來了。
     /// - Parameter pids: 現在活著的 session（要先過 `ProcessLiveness`）。
     public mutating func scanned(_ outcome: RexScanOutcome, pids: [Int32]) {

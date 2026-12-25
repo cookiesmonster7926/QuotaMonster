@@ -53,3 +53,18 @@ extension SessionOrigin {
         self == .rex ? "com.superlogical.rex" : nil
     }
 }
+
+/// 「跳過去」按下去要做哪一件事。決定在這裡，App 只照著做。
+public enum ActivationPlan: Equatable, Sendable {
+    /// 直接啟用這個 bundle id 的 app。
+    case bundle(String)
+    /// 沿父行程鏈找擁有它的 app（`OwningApplicationResolver`）。
+    case ancestorApp
+    /// 沒有東西可以叫到前面。
+    case nothing
+
+    public static func decide(origin: SessionOrigin, evidence: HostEvidence) -> ActivationPlan {
+        if let bundleId = origin.activationBundleId { return .bundle(bundleId) }
+        return evidence.hasOwningApp ? .ancestorApp : .nothing
+    }
+}

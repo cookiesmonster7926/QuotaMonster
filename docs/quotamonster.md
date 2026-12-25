@@ -22,9 +22,12 @@
 
 macOS 選單列 app（Swift 6 / AppKit / SwiftPM），看 Claude Code 的額度與 session。
 **零 token** —— 額度與本機 session 全部是讀既有的檔案。
-外部程式只有兩個：通知用的 `/usr/bin/osascript`，以及**偏好打開時（預設關）**才執行的 herdr ——
+外部程式只有三個：通知用的 `/usr/bin/osascript`；**偏好打開時（預設關）**才執行的 herdr ——
 它回答「herdr 連著的其他機器上有哪些 Claude session」（`RemoteMonitor`，判斷在 Core 的 `RemoteTracker`），
-不在 3 秒一拍的 `refresh()` 裡（遠端一次 2–5 秒〔實測〕）。完整說明見 `.github/SECURITY.md` 第 4 節。
+不在 3 秒一拍的 `refresh()` 裡（遠端一次 2–5 秒〔實測〕）；以及**裝了 Rex 且偏好沒關掉時（預設開）**
+的 `rex` —— 用唯讀腳本問本機的 Rex 每個 pane 裡的 Claude 在做什麼（`RexMonitor`，判斷在 Core 的
+`SessionOriginTracker`，同樣自己的 3 秒計時器、不在 `refresh()` 裡，不連網）。
+完整說明見 `.github/SECURITY.md` 第 4 節。
 ⚠️ 0.4.0 起**不再是零網路**：`ReleaseChecker.swift` 會對 GitHub 發一個 GET 查新版，
 偏好設定可關。〔讀碼〕全 `Sources/` 只有這個檔案碰 `URLSession`；
 完整說明見 `.github/SECURITY.md` 第 4 節。
@@ -1227,7 +1230,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 
 | 指令 | 它能證明什麼 | 它**不能**證明什麼 |
 |---|---|---|
-| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
+| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
 | `--render <dir> --dark` | 選單列圖示每個狀態長什麼樣（1x / 2x / 8x） | 它在真的選單列上會不會被別的項目擠掉 |
 | `--render-panel <f> --dark` | 面板畫出來長什麼樣、自然高度幾 pt | session 列（另外輸出 `panel-rows.png`）、`Menu` 之類離屏會壞的元件 |
 | `--render-panel … --panel simple\|full` | 兩種版面各自長什麼樣（**只覆寫記憶體，不碰偏好檔**）。⚠️ 簡易版面沒有 session 清單，所以它**不**另外渲染 `panel-rows.png` 也不 `splice()` | 切換那一下順不順 —— 那要 `--probe-panel-switch` |
@@ -1238,7 +1241,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | `--render-panel … --demo-finish` | 完成那一列的版面，**並自己斷言列高 Δ=0pt**（不是 0 就 exit 1） | 那一列在真的有完成時會不會出現 |
 | `--render-panel … --demo-remote live\|offline\|cut\|loading\|never\|empty\|server\|none\|two\|stale` | 「遠端 REMOTE」那一區每一種狀態的版面（**合成**的資料，但經真的 `RemoteTracker` 推進，會印出來說明） | herdr 真的讀不讀得到 —— 那是 `--probe-remote` |
 | `--probe-remote` | 真的問一次 herdr：找到哪個執行檔、每次呼叫的 exit 與秒數、面板那一區會說什麼。⚠️ **會真的執行 herdr**（它再經 SSH 去問遠端；使用者主動下的指令，與偏好無關）。exit 0 ＝每台都讀到、1 ＝有讀不到的、2 ＝沒裝 herdr | 面板畫得對不對、2 秒一拍的排程在 app 裡跑起來對不對 |
-| `--probe-rex` | 真的掃一次本機的 Rex：`rex do` 的 exit 與秒數、pane 各狀態幾個、活的 session 幾個對得上 pane、對不上的原因（**只印計數**）。⚠️ 會真的執行 `rex`（腳本只有讀取、`--autostart=false` 不啟動 server）；`REX_*` 環境變數會先拿掉。exit 0 ＝讀到了、1 ＝跑不起來／逾時／回錯／讀不懂、2 ＝找不到 rex | 面板的任何事、app 裡的輪詢（`RexMonitor`，由 `DataStore.start()` 啟動）、遠端主機、`blocked`／`error` 在真的 Rex 上長什麼樣 |
+| `--probe-rex` | 真的掃一次本機的 Rex：`rex do` 的 exit 與秒數、pane 各狀態幾個、活的 session 幾個對得上 pane、對不上的原因（**只印計數**）。⚠️ 會真的執行 `rex`（腳本只有讀取、`--autostart=false` 不啟動 server；使用者主動下的指令，與偏好無關）；`REX_*` 環境變數不會傳給它。掃描走 `RexMonitor.scan`、父行程鏈走 `SessionActivator.hostEvidence`（與 app 同一支）。exit 0 ＝讀到了、1 ＝跑不起來／逾時／回錯／讀不懂、2 ＝找不到 rex | 面板的任何事、app 裡的輪詢（`RexMonitor`，由 `DataStore.start()` 啟動）、遠端主機、`blocked`／`error` 在真的 Rex 上長什麼樣 |
 | `--render-alert <f> --dark` | T1 浮窗五種情況的版面 | 它會不會真的出現在螢幕上 |
 | `--demo-alert` | 浮窗**真的**開得出來（印 isVisible / level / frame / NSApp.isActive / keyWindow） | 有沒有事件走到它 |
 | `--trace-alerts <秒>` | 通知引擎對著實時資料每一拍看到什麼、發了什麼、在場狀態 | 浮窗畫得對不對 |

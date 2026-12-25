@@ -28,6 +28,20 @@ struct RexMonitorRunTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [])
     }
 
+    @Test("stderr 預設丟掉；keepStderr 才收得到，暫存資料夾一樣刪掉")
+    func stderrOnlyWhenAsked() throws {
+        let home = try home()
+        defer { try? FileManager.default.removeItem(at: home) }
+        for keep in [false, true] {
+            let run = RexMonitor.runBlocking(URL(fileURLWithPath: "/bin/sh"), ["-c", "echo oops >&2"],
+                                             home: home, keepStderr: keep, timeout: 60)
+            #expect(run.exitCode == 0)
+            #expect(run.stderr.count == (keep ? 5 : 0))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(
+            atPath: RexMonitor.scratchRoot(home: home).path) == [])
+    }
+
     @Test("子行程拿不到任何 REX_*")
     func stripsRexEnvironment() throws {
         let home = try home()

@@ -244,3 +244,38 @@ struct RemoteSessionsPreferenceTests {
         #expect(!(try String(contentsOf: url, encoding: .utf8)).contains("showsRemoteSessions"))
     }
 }
+
+/// 「讀取 Rex 的 session 狀態」。它決定 app 會不會定時執行 `rex`；**預設開**，可以關。
+@Suite("Rex 狀態的開關")
+struct RexStatusPreferenceTests {
+
+    private func temp() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-rexpref-\(UUID().uuidString).json")
+    }
+
+    @Test("沒調過＝開")
+    func onByDefault() {
+        #expect(Preferences.empty.rexStatusOn == true)
+    }
+
+    @Test("關掉存得下、讀得回來；再打開也是")
+    func roundTrips() {
+        for on in [false, true] {
+            var p = Preferences.empty
+            p.readsRexStatus = on
+            let url = temp()
+            #expect(Preferences.save(p, to: url))
+            #expect(Preferences.load(url)?.rexStatusOn == on)
+        }
+    }
+
+    @Test("⚠️ 沒調過的人磁碟上沒有這個 key —— 改了別格也不會帶出它")
+    func absentOnDisk() throws {
+        for p in [Preferences.empty, Preferences(morningHour: 9)] {
+            let url = temp()
+            #expect(Preferences.save(p, to: url))
+            #expect(!(try String(contentsOf: url, encoding: .utf8)).contains("readsRexStatus"))
+        }
+    }
+}

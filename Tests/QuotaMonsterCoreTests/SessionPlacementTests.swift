@@ -64,6 +64,22 @@ struct SessionOriginResolveTests {
         }
     }
 
+    @Test("「跳過去」：Rex 直接啟用它的 bundle id，不管父行程鏈走不走得到 app")
+    func rexActivatesItsBundle() {
+        for app in [false, true] {
+            #expect(ActivationPlan.decide(origin: .rex, evidence: evidence("cli", .rex, app: app))
+                    == .bundle("com.superlogical.rex"))
+        }
+    }
+
+    @Test("「跳過去」：其他來源走得到 app 才沿父行程鏈找，走不到就什麼都不做")
+    func othersWalkTheChain() {
+        for origin in [SessionOrigin.herdr, .desktopApp, .terminal, .unknown] {
+            #expect(ActivationPlan.decide(origin: origin, evidence: evidence(app: true)) == .ancestorApp)
+            #expect(ActivationPlan.decide(origin: origin, evidence: evidence(app: false)) == .nothing)
+        }
+    }
+
     @Test("從行程樹收證據：鏈由近到遠、不含自己，遇到成環與 launchd 就停")
     func gather() {
         let parents: [Int32: Int32] = [90001: 90002, 90002: 90003, 90003: 1]
@@ -206,6 +222,30 @@ struct SessionOriginTrackerTests {
                                   gather: count)
         #expect(calls == 2)
         #expect(reused["s90001"]?.rexPane == nil)
+    }
+
+    @Test("掃描被關掉：pane 的證據當場作廢，跟寬限用完一樣")
+    func stoppedScanningExpiresPanes() {
+        var t = SessionOriginTracker()
+        t.scanned(scan([90001]), pids: [90001])
+        t.scanningStopped()
+        #expect(placement(&t) == SessionPlacement(origin: .unknown, rexPane: nil, rexStale: false))
+        // 行程鏈自己說是 Rex 的還是 Rex。
+        let p = t.placements(for: [live(90001)]) { _ in
+            HostEvidence(entrypoint: "cli", hosting: .rex, hasOwningApp: false)
+        }["s90001"]
+        #expect(p?.rexPane == nil)
+    }
+
+    @Test("掃描被關掉：沒對過 pane 的照行程鏈判；再打開掃到了就回來")
+    func stoppedScanningLeavesOthersAlone() {
+        var t = SessionOriginTracker()
+        t.scanningStopped()
+        #expect(placement(&t)?.origin == .terminal)
+        t.scanned(scan([90001]), pids: [90001])
+        t.scanningStopped()
+        t.scanned(scan([90001], state: .done), pids: [90001])
+        #expect(placement(&t)?.rexPane?.state == .done)
     }
 
     @Test("session 不在了就忘掉它")

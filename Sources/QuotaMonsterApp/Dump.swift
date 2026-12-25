@@ -180,10 +180,14 @@ enum Dump {
         }
 
         // 來源：與 app 同一條 —— `RexMonitor.scan` → `SessionOriginTracker` → 行程鏈證據。
-        let rex = RexMonitor.executable(home: home).map { RexMonitor.scan($0, home: home) }
-            ?? .missed(.notInstalled)
+        // 畫的是使用者的偏好：關掉的話跟 app 一樣一次都不執行 rex。
+        let preferences = Preferences.load(Preferences.defaultURL(home: home)) ?? .empty
+        let rex = rexOutcome(preferences: preferences) {
+            RexMonitor.executable(home: home).map { RexMonitor.scan($0, home: home) }
+                ?? .missed(.notInstalled)
+        }
         var origins = SessionOriginTracker()
-        origins.scanned(rex, pids: live.map(\.session.pid))
+        if let rex { origins.scanned(rex, pids: live.map(\.session.pid)) }
         let placements = origins.placements(for: live) {
             SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
         }
@@ -198,6 +202,8 @@ enum Dump {
                   + "pid \(s.session.pid)  [\(describe(placement?.origin ?? .unknown))\(pane)]\(reason)")
         }
         switch rex {
+        case nil:
+            print("Rex      Rex 掃描已在偏好設定關閉（沒有 pane 狀態；標成 Rex 的只靠父行程鏈）")
         case .missed(let why):
             print("Rex      這次掃不到：\(describe(why))"
                   + "（沒有 pane 狀態；標成 Rex 的只靠父行程鏈，**不代表**其他的不在 Rex）")
@@ -298,6 +304,12 @@ enum Dump {
             }
         }
         print(String(repeating: "─", count: 58))
+    }
+
+    /// 這次要不要掃 Rex。nil ＝ 使用者在偏好設定關掉了（**不是**掃不到）。
+    static func rexOutcome(preferences: Preferences,
+                           scan: () -> RexScanOutcome) -> RexScanOutcome? {
+        preferences.rexStatusOn ? scan() : nil
     }
 
     /// 面板的短標不畫終端機與不知道（`SessionOrigin.shortLabel`）；診斷要分得出來。
