@@ -79,6 +79,15 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 - **為什麼**：一個新功能最容易造成的傷害不是算錯，是**安靜地改掉使用者已經每天在看的那一行** —— 放在 Core，「拒絕時與今天一模一樣」就是一個 `#expect`，不是一句承諾。`Package.swift` 今天只有一個 testTarget（`QuotaMonsterCoreTests`），所以這條是結構事實不是偏好。
 - **證據**：Package.swift:13-17；NotificationPresenter.swift:5-8；WorkflowTally.swift:9-10；OutlookCaption.swift:5-9；docs/build-log.md:1097、1211-1213
 - **付過的代價**：有 —— presenter 裡曾經有一個 `if batch.outcome == .completed`，它和在場判斷、預算一起被搬進 Core 才釘得住。
+- **後來搬進來的**：面板一列 session 的三個判斷原本留在 `SessionRow`（App 層）——
+  勾／BUSY／IDLE（`SessionRowStatus`，完成標記壓過註冊表的 status）、ctx 門檻與數字上不上色
+  （`ContextThresholds` / `ContextPressure` / `ContextGauge`，`?? 預設` 原本在三個 App 檔各寫一次）、
+  收合那一行的語氣（`TallyTone`，原本是兩支各自 switch 的函式）。搬的時候**行為不變**：
+  先寫鎖住搬移前行為的測試，`--render-panel --dark` 前後逐像素相同（合成家目錄，四種情境）。
+  〔突變驗證〕9 條全紅；其中「elapsed 改回搬移前的 `Int(...)`」讓測試行程以 signal 5 中止 ——
+  搬移前那一行在 Core 裡就是規矩 10 的違反，只是存活判定在實際路徑上替它擋住了。
+  那 9 條沒有涵蓋 elapsed 的捨入方向：非負值上 `.towardZero` 與 `.down` 一樣，
+  改成 `.rounded(.down)` 原本全部照綠；補了負的時間差（`-0.4s` → 「0s」）之後才紅。
 
 **5. 註解與文件裡「實測」「代理量測」「推論」「文件說」是四件不同的事，不可以混用；把品味寫成機制論也是一種說謊。**
 
@@ -240,7 +249,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 **14. `latestPhase` 來自 journal.jsonl 的行序（最後一個 `started` 行的 phase），不是從 `metas` 挑一隻；而且它是「最新的那個邊緣」，不是「現在正在跑哪一階段」，nil ＝ journal 沒說。journal 的 `spawns` 是有序陣列，不可以換成 Set 或 Dictionary。**
 
 - **為什麼**：〔實測〕`started` 行**沒有任何時間戳**（key 組合固定是 type/key/agentId/label/phase），而檔案是 append-only —— 行序是那個檔案裡唯一的時間資訊。`metas` 是按 agentId 排序的，而 agentId 是隨機 hex，取 `metas.first` 等於擲骰子：〔實測 2026-09-19〕這台機器 36 個 workflow 有 15 個因此報錯階段，而那個字串就畫在面板上。叫「最新的邊緣」是因為 workflow 的 `pipeline()` 沒有 barrier，多個階段真的會同時在跑，一個單數字串必然丟掉其中一個。階段要**領先**存活閘：`isFresh` 看的 `agent-<id>.jsonl` 比 `.meta.json` 晚落地〔實測 n=343，全部晚，中位 0.092s、最大 0.431s〕。
-- **證據**：WorkflowJournalReader.swift:23-33、35-45；AgentTreeBuilder.swift:106-112；AgentTree.swift:41-47；WorkflowPhaseTests.swift:105-132；消費者 SessionRow.swift:205、Dump.swift:189
+- **證據**：WorkflowJournalReader.swift:23-33、35-45；AgentTreeBuilder.swift:106-112；AgentTree.swift:41-47；WorkflowPhaseTests.swift:105-132；消費者 SessionRow.swift（`wf.latestPhase ?? "workflow"` 那一行）、Dump.swift（`wf.latestPhase.map` 那一行）
 - **付過的代價**：有 —— 錯的階段已經畫在使用者眼前一段時間（「三項裡唯一使用者今天就看得到的」）。`FinishSignal.swift:46` 現在直接寫著「不是字典序、不是第一個。`latestPhase` 那一課的學費已經付過了」。
 
 **15. `runDuration` 是 run 自己量的時間（磁碟上的 `durationMs` ÷1000），不是「這個 group 被觀察了多久」。分界線釘死：`status` 讀不到 → 完全不發（它是排空的正面證據）；`duration` 讀不到 → 照發，那一格 nil（它只是附屬資訊）。**
@@ -360,7 +369,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 **24. 黃／琥珀在這個 app 裡只代表「要你輸入」。額度色階（`QuotaPalette`）不得使用任何黃色，只有藍 → 綠 → 紅；沒有可信讀數就不上色（`quotaTier` 回 nil，圖示走單色）。唯一被授權的例外是面板的 ctx 壓力細條（70% 黃／90% 紅），因為它抄的是使用者自己狀態列腳本的色階。**
 
 - **為什麼**：整個 app 裡唯一有時限的訊號就是警示；把它的顏色拿去表示額度多寡會把那個訊號稀釋掉（使用者 2026-09-18 明確指定）。不上色那半條：綠色代表「還很寬裕」，對一個你自己都知道不可信的數字塗綠色是說謊 —— 這同時保留了第三種視覺狀態「單色＝這個數字不可信」。收合那一行的失敗用紅（借「壞消息」的既有語彙）、狀態不明用 secondary，一律不可以用琥珀／黃。
-- **證據**：GlyphState.swift:3-8、87-92；QuotaPalette.swift:12-27；GlyphRenderer.swift:22-26；SessionRow.swift:180-199；docs/build-log.md:1612-1617
+- **證據**：GlyphState.swift:3-8、87-92；QuotaPalette.swift:12-27；GlyphRenderer.swift:22-26；ContextPressure.swift（`ContextThresholds` 檔頭，門檻的唯一定義處）、SessionRow.swift（`colour(_: ContextPressure)`，只把級別翻成顏色）；docs/build-log.md:1612-1617
 - **付過的代價**：無（使用者指定，不是事後補的）。⚠️ 但 `GlyphRenderer.swift:28-33` 至今留著一段說 `tight` 是黃色的過時註解，見 overturned。
 
 **25. 「琥珀（有人在等你）」與「丁香紫（剛完成）」同時出現，要在型別上不可表示 —— 做成 `GlyphState.creatureGlow` 這個 computed property，不在管線某處降級。丟掉不是排隊：警示結束後不補眨眼。染了丁香紫就不可以走 template rendering；退色版是混向墨色，不是降不透明度。**
@@ -528,6 +537,10 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   也可能**大小一樣而內容整個換掉**（寫新檔再 rename 上去）—— 後者 size 與 mtime **都測不出來**，
   只有 inode 測得到。認錯了就是從一個錯的位移往下讀，交出半行垃圾。
   這是 `~/CLAUDE.md`「mtime 是什麼時候寫的，不是內容什麼時候量的」在增量讀取上的落點。
+- ⚠️ **inode 也不夠：同一個 inode、而且變長了的就地重寫。**〔2026-10-19 補〕workflow 的
+  `journal.jsonl` 接上同一個游標時，〔讀碼 Claude Code 2.1.302〕找到一條整份重寫的路
+  （run 被還原時的 `writeRestored`），而它是不是 rename **沒有量到**。游標因此多記檔案開頭
+  256 byte 當指紋，開頭變了就是重寫。完整的來龍去脈見第五節 B。
 - ⚠️ **半行要留著，不可以丟也不可以重讀。** 既有的 `WaitingContextReader.tail` 從尾端抓 64KB 並
   **丟掉第一個換行之前的東西**（它切在半行上）—— 從記住的 offset 往前讀時第一個 byte **就是**行首，
   照抄那個行為會每讀一次就靜靜吃掉一筆記錄。反過來，讓 offset 停在行首、半行留在檔案裡下次重讀，
@@ -580,6 +593,9 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   少搬那一行，`BurnRefusal` 的八種具名拒絕在那一頁全部到不了畫面。成本 0pt。
 - ⚠️ **收合那一行的用詞與顏色必須與 `WorkflowTally` 完全一樣**（已完成 / 失敗 / 已停止 / 狀態不明，
   失敗紅、不明 secondary、其餘 tertiary）。同一件事兩套語彙，這個 repo 已經為它付過一次代價（規矩 43）。
+  語氣在 Core 的 `TallyTone`（兩邊都經過它），`TallyToneTests.sameWordSameTone` 從兩個 tally 的
+  `collapsed` 自己的用詞取配對來比 —— 不在測試裡另寫一張對照表，那張表會跟著實作一起錯。
+  ctx 窗口的「1M／200k」同理：面板與 `--dump` 共用 `ContextGauge.windowLabel`。
 
 **49. 放大的選單列標記一定要包一層 `NSImage` 重畫，不可以 `Image(nsImage:).resizable()`。**
 
@@ -709,7 +725,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   4. **它幾乎不會觸發。** 全機器**有史以來只有 6 個真正的扇出批次**，其中 3 個還藏在 subagent 自己的 transcript 裡（從頂層 session 看不到）。三週的重度使用會響幾次。
 
 - **所以**：讀到的下場**只拿來顯示**（面板收合那一行、`--dump`），不拿來發聲。顯示錯了看得見，發聲錯了是一聲謊報。
-- **證據**：AgentTally.swift、AgentOutcome.swift、TranscriptWatcher.swift；NotificationEngine.swift:487-490；WorkflowTally.swift:16-18；本節第三段的四項量測
+- **證據**：AgentTally.swift、AgentOutcome.swift、LineWatcher.swift（`TranscriptWatcher` 是其中的 typealias）；NotificationEngine.swift:487-490；WorkflowTally.swift:16-18；本節第三段的四項量測
 
 **2. 「狀態不明」的 workflow 不併進「已完成」。**
 
@@ -1210,7 +1226,7 @@ TERM 是在 trap 安裝**之前**那個阻塞的 `read` 期間送到的，收工
 | 項目 | 卡在哪 |
 |---|---|
 | ~~**每日長條圖**~~ —— **已做（2026-09-22）** | 答案是「**跟著額度窗口切**」：一根長條是 14:00 到 14:00，不是午夜到午夜；而且每一根帶著信心（日界兩端有沒有被**看得見的**心跳蓋到）。另外也做了累計曲線，兩者可在偏好設定切換。下面這段是當時卡住的紀錄，留著當背景。⚠️ **卡的不是資料量，是語意。**〔實測 2026-09-22〕`usage-history.jsonl` 有 **134 點、跨 3.9 天**，早就超過當初說的「兩天」。但 (一) 取樣是**事件驅動**的（`shouldRecord` 只在數字變了才寫，而數字來自 statusline tee），逐日覆蓋 6.6h / 14.4h / **0h** / 2.2h / 3.5h，**沒有一天超過 14.4 小時**；(二) `7d` 是滾動窗口**會下降**（實測 09-19 03:15 `58` → 03:47 `56`），`5h` 每五小時歸零 —— **兩條線都不能直接差分成「今天用了多少」**。「那根長條代表什麼」這個問題還沒有答案，再等幾天不會自己解決。 |
-| heartbeat + bootMarker（Stage 7 步驟 10） | 等使用者點頭 |
+| ~~**heartbeat + bootMarker**（Stage 7 步驟 10）~~ —— **已做（2026-09-22，commit 04f3852，0.2.0 起出貨；issue #10 已關）** | 跟每日長條圖同一個 commit 做的 —— 長條的「信心」就是靠它。寫進**另一個檔** `watch-log.jsonl`（`hb`：app 醒著時每 300 秒一筆；`boot`：app 每次啟動一筆，睡醒不寫 —— 心跳的空隙因此分得出「重開了」還是「機器睡著了」），**不混進** `usage-history.jsonl`：當初擱置的理由是「會改變『檔案裡沒有那一行』的意思，那是不可逆的語意變更」，分檔之後那個檔的語意一個字都沒動，要反悔只要刪掉 `watch-log.jsonl`（`WatchLog.swift` 開頭）。〔實測 2026-10-19〕這台機器的 `watch-log.jsonl` 有 **4557 筆 `hb`、16 筆 `boot`**；最新一筆 `hb` 在量的 3 分鐘前、最新一筆 `boot` 在 28 分鐘前 —— 兩種紀錄都還在寫。⚠️ 這一格原本寫「等使用者點頭」，做完之後沒有人回來改 —— 本節的條目做完要當場劃掉。 |
 | 完成訊號要不要出聲 | ⚠️ **量過了，而且問題換了。**〔實測 2026-09-22，53 分鐘 / 957 拍 / 4–5 個 session〕產生 7 個標記、選單列**一次都沒亮**，7/7 的原因都是 `ranFor` 算不出來（不是 600 秒門檻）。**在它幾乎不亮之前，「該不該出聲」是問不出答案的。** 先修 `ranFor`（`TranscriptCursor` 往前掃時順手記下最後一則真人訊息，回合起點就不用往回搆），再重問這一題。全文見第三節第 33 條。 |
 
 ### A2. 已經量完、可以結案的
@@ -1232,7 +1248,17 @@ TERM 是在 trap 安裝**之前**那個阻塞的 `read` 期間送到的，收工
   - ⚠️ `five_hour` 缺席有**兩個**成因，形狀一樣：閒置（上面那個）與
     **窗口重置**（09-21 22:50:01 正好是 5 小時窗口的邊界）。
     規矩 31 那個 `.expired` 降級兩個都擋得住。
-  - 開關檔 `trace-usage.on` 目前**還開著**；要停就把它刪掉。
+  - ~~開關檔 `trace-usage.on` 目前**還開著**；要停就把它刪掉。~~
+    〔實測 2026-10-19〕開關檔**已經不在了**：`~/Library/Application Support/QuotaMonster/`
+    底下只剩 `trace-usage.log`，沒有 `trace-usage.on`；那份 log 的 mtime 是 26 天前。
+    〔推論，讀碼 `quotamonster-tee.sh`〕wrapper 寫這份預設的 log 只有一個條件：開關檔存在
+    （環境變數 `QM_STATUSLINE_TRACE` 也會開啟記錄，但寫到它指定的路徑、不是這份，而且只有測試在用），
+    所以記錄已經停了 ——
+    mtime 只說「最後一次寫是什麼時候」，不說開關檔是哪天刪的。要再量一次就 `touch` 它（第四節）。
+    ⚠️ 留下來的 `trace-usage.log` **不會再有人動它**：wrapper 的 1MB 砍檔（規矩 42 的修法）
+    只在寫入的那條路徑上跑，開關檔刪了就不寫，所以也不砍。這跟規矩 42 的「漏掉的那一個」
+    不是同一件事 —— 那個無上限的洞已經補了，這份 log 只是停在最後一次寫的大小。
+    不需要了就自己刪。
 
 ### B. 還沒做的功能
 
@@ -1284,12 +1310,83 @@ TERM 是在 trap 安裝**之前**那個阻塞的 `read` 期間送到的，收工
   不是「沒有證據」（有了），是**沒有可用的扇出單位**（四個候選鍵給出 `{1: 37}`，
   唯一分得出批次的 `promptId` 跨 transcript 不唯一、會在 resume 時消失），
   加上 18.5% 的背景 agent 從來不終結，以及全機器有史以來只有 6 個真正的扇出批次。
-- **workflow 的 `journal.jsonl` 還是每拍整份重讀**，而且是在新鮮度閘**之前**
-  （`AgentTreeBuilder.swift` 的 `journalReader.read()` 在 `isFresh` 過濾之前），
-  所以四天前死掉的 workflow 的 journal（這台機器上最大 888KB）永遠會被重新解析。
-  〔實測〕它是改造後剩下的 62.8 毫秒的主要來源。機器已經有了（`TranscriptCursor`），
-  缺的是把它接上去 —— 但 journal 是 append-only 且會跨 `--resume` 累積，
-  接之前要先確認它的重寫行為與 transcript 一樣。
+- ~~**workflow 的 `journal.jsonl` 還是每拍整份重讀**~~ —— **已做（2026-10-19）**。
+  ~~原文：~~ 而且是在新鮮度閘**之前**（`AgentTreeBuilder.swift` 的 `journalReader.read()`
+  在 `isFresh` 過濾之前），所以四天前死掉的 workflow 的 journal（這台機器上最大 888KB）
+  永遠會被重新解析。〔實測〕它是改造後剩下的 62.8 毫秒的主要來源。
+  機器已經有了（`TranscriptCursor`），缺的是把它接上去 —— 但 journal 是 append-only
+  且會跨 `--resume` 累積，接之前要先確認它的重寫行為與 transcript 一樣。
+
+  **做了兩件事**：(1) journal 搬到新鮮度閘**之後**才讀 —— 死掉的 workflow 一個 byte
+  都不讀（閘沒過的 group 本來就是 nil，所以輸出不變）；(2) 活著的走與 transcript
+  **同一套機器**：`TranscriptWatcher` 泛化成 `LineWatcher<Facts>`，
+  `WorkflowJournalWatcher = LineWatcher<WorkflowJournal>`，游標就是 `TranscriptCursor`，
+  解析只定義在 `WorkflowJournal.ingest`。每拍結束 `sweep()`：這一拍沒被問到的就放掉
+  （要不要讀是 builder 在閘後才決定的，呼叫端列不出 `keep(only:)` 的名單）。
+
+  **接之前要確認的那件事，答案是「不一樣，而且沒辦法完全量到」：**
+  - 〔實測 2026-10-19，本機 117 個 journal，唯讀〕117/117 恰好一行 `launched`、而且都在第一行；
+    117/117 以換行結尾；沒有任何 `restoring` / `restored` / `resumed` 行。
+    wf_id 跨 session 目錄 **0 重複** —— `claude --resume` 沒有把 journal 複製到新的 session 目錄；
+    也沒有任何 transcript 的 birthtime 晚於它底下 journal 的最後一次寫入。
+    兩次快照相隔約 15 分鐘（期間有一個 workflow 正在跑）：116 個沒變、1 個只在尾端追加、
+    **0 個**變短 / 換 inode / 前段內容變了。
+  - 有一個 workflow 的 run 狀態檔 `startTime` 比它的 journal 的 birthtime **晚 17.5 小時**，
+    而 journal 還是同一個 inode —— 看起來是一次 resume（`resumeFromRunId`）之後在**同一個檔案**上
+    繼續寫。它是追加還是就地截斷重寫，**靜態快照分不出來**。
+  - 〔讀碼 Claude Code 2.1.302〕journal 平常只走 `appendFile`；檔尾不是換行時先補一個 `\n`
+    再寫這一筆（寫一半的殘片因此變成一行壞掉的 JSON，被跳過 —— 與整份讀的舊實作一樣）。
+    **但有一條整份重寫的路**：run 被還原（`writeRestored`）、而 journal 不在或上一次只還原到
+    一半時，整份寫成 `{"type":"restoring"}` + 記錄 + `{"type":"restored"}`。
+    「只還原到一半」＝第一行是 `restoring` 而且沒有 `restored`（`restoreState()`）；
+    其他一律算 complete、**不重寫** —— 以 `launched` 開頭的 journal 不會走這條路。
+    那一次是 rename 上去還是就地寫，在壓縮過的程式碼裡對不上名字 ——〔未驗證〕。
+  - 兩種觸發各自的下場：**journal 不在** —— 沒有舊檔可比，重建之後 inode 多半不同，
+    inode 那一關就抓到了。**半還原 → 全還原** —— 讀碼裡**唯一**的就地重寫候選，
+    舊檔與新檔都以 `restoring` 開頭、接著同一批記錄，**開頭多半一樣**。
+  - `TranscriptCursor` 另外記住檔案開頭 256 byte 當指紋，每次讀之前比一次。它擋的是
+    **通用的最壞情況**：同一個 inode、**變長了**、開頭不同（inode 與 size 都測不出來）——
+    退回整份重讀，事實整份換掉。⚠️ 它**不是**為上面那條讀碼路徑做的：半還原 → 全還原
+    正好落在它抓不到的那一種（開頭不變、後面改掉），被當成追加。〔推論〕舊檔恰好是新檔的
+    byte 前綴時，增量讀的結果剛好是對的；不是前綴（例如半還原之後又被追加過）就會從錯的
+    位移往下讀。真實的半還原檔是不是前綴〔未驗證〕—— 本機 117 個 journal 沒有一個有
+    `restoring` 行。這個限制釘在 `aHalfRestoreCompletedInPlaceReadsAsAnAppend`。
+    這個指紋對 transcript 一樣生效（規矩 47）。
+  - ⚠️ **行為改變三處**（輸出與整份讀的舊實作 `WorkflowJournalReader` 不同的地方）：
+    1. **沒有換行結尾的最後一行要等到換行才算**，舊實作會照算。
+       真實 journal 117/117 以換行結尾，所以只差在「正好讀到寫一半」的那一拍。
+       ⚠️ 測試的 fixture 與 `WorkflowPhaseTests` 的 helper 原本**沒有**結尾換行
+       （真實形狀沒有一個長這樣）—— 已改成與真實一致，否則最後一個 spawn 會被當成半行。
+    2. **讀過之後讀不到時，沿用已知的事，有寬限期**。舊實作讀不到就是空的 journal：
+       整組 `.unknown`、沒有階段。現在連續讀不到 `AgentTreeBuilder.journalUnreadableGrace`（2）
+       次之內沿用上一次讀到的 running / finished 與階段，超過就切斷成與舊實作一樣的
+       「不明」（run 已終結時照樣 `.finished`）。⚠️ 不可以沒有切斷：新鮮度閘看的是
+       `agent-*.jsonl` 不是 journal，讀不到的 journal 每拍照樣被問到、`sweep()` 不會放掉它，
+       讀不到那一刻還在跑的 agent 就會一直被算成「執行中」直到 session 結束 —— 把「整個沒看到」
+       當成「看到了、還在跑」（`~/CLAUDE.md` 的兩層規矩）。寬限期 2 是〔推論〕，見常數的註解。
+       「從來沒讀到過」仍然是 `.unknown`（T2 的前提不受影響）。
+    3. **UTF-8 改成逐行寬鬆解碼**（`String(decoding:as:)`）。舊實作 `String(contentsOf:encoding:.utf8)`
+       只要有一個不合法的 byte 整份就是空的；現在只有那一行壞掉、被跳過。真實 journal 沒見過不合法的 byte。
+
+  **量到的**〔實測 2026-10-19，`--bench-refresh 30`，新舊兩個 release binary 交替跑〕
+  ⚠️ 量的時候同一台機器上有其他 worktree 在建置，load average 4–10，同一個條件的數字
+  之間的離散主要來自這個；比的是**同一段時間內交替跑**的新舊。
+
+  | 條件 | 舊：穩態中位（毫秒） | 新 |
+  |---|---|---|
+  | 真實資料（10 個 session；活著的底下只有 2 個 journal、共 15KB），5 輪 | 24.7–38.1 | 27.3–41.6 |
+  | 合成：1 個活 session，12 個死掉的 workflow（888KB + 11×300KB）＋ 1 個活的（400KB），5 輪 | 67.9–128.0 | **7.5–13.5** |
+  | 合成：同上，但 13 個裡 12 個活著，3 輪 | 82.1–95.8 | **10.4–14.2** |
+  | 合成：同一個家目錄拿掉所有 workflow（地板），3 輪 | 0.3–0.4 | 0.4 |
+
+  - **真實資料那一列沒有差別，那是對的**：今天活著的 session 底下幾乎沒有 journal，
+    journal 這條路**今天不是**成本來源。62.8 毫秒那時的狀態（活著的 session 底下有大的、
+    死掉的 journal）今天重現不出來，所以另外用合成的家目錄（`CFFIXED_USER_HOME`，
+    內容全是編的，只模仿形狀）把它造出來量。
+  - 剩下的 7–14 毫秒花在哪〔代理量測，`sample` 5 秒、12 個活 workflow 那一組〕：
+    不再是解析，是每一隻 agent 一次的 `FileManager.attributesOfItem`（`isFresh`、
+    游標自己的 stat），而它**連 extended attributes 一起讀**（`getxattr`）——
+    build 裡約三分之一的取樣在那裡。那是下一個洞，不在這一項。
 - **已經在跑的 session 不會立刻開始寫 tee 快取**（見上）。
 - ~~**一般 Agent subagent 看不出在不在跑**~~ —— **已做（2026-09-22）**，
   改用 transcript 活動的代理量測（規矩 37），窗口 120 秒。

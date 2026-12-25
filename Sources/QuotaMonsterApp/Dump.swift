@@ -232,6 +232,7 @@ enum Dump {
         // ⚠️ 診斷是一次性行程，游標一定從 0 開始 —— 它每次都會整份重掃。
         // 那是對的：`--dump` 要回答「現在磁碟上是什麼」，不是「app 記得什麼」。
         var watcher = TranscriptWatcher()
+        var journals = WorkflowJournalWatcher()
         for s in live {
             guard let paths = resolver.locate(sessionId: s.session.sessionId,
                                               projectsRoot: projects) else {
@@ -241,6 +242,7 @@ enum Dump {
             let tree = builder.build(paths: paths,
                                      sessionId: s.session.sessionId,
                                      facts: watcher.update(paths.transcript),
+                                     journals: &journals,
                                      sessionStartedAt: s.session.startedAt, now: now)
             let name = shownName(s.session)
             // ⚠️ 這一行原本寫「N 隻確定在跑」。一般 Agent subagent 改用代理量測之後
@@ -302,7 +304,8 @@ enum Dump {
 
     static func describeContext(_ p: StatusLinePayload) -> String {
         guard let used = p.contextUsedPercent else { return "context —（尚無讀數）" }
-        let size = p.contextWindowSize.map { $0 >= 1_000_000 ? "1M" : "\($0 / 1000)k" } ?? "?"
+        // 與面板同一支（`ContextGauge.windowLabel`），不是第二份寫法（規矩 48）。
+        let size = p.contextWindowSize.map(ContextGauge.windowLabel) ?? "?"
         let tokens = p.totalInputTokens.map { " · \($0 / 1000)k tokens" } ?? ""
         return "context \(used)% of \(size)\(tokens)"
     }
