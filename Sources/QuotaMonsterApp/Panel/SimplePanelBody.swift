@@ -21,7 +21,7 @@ struct SimplePanelBody: View {
     @Bindable var store: DataStore
     let onDark: Bool
     /// 與完整版面的三區同一份，兩頁的數字才對得上。
-    let sections: PanelSections
+    let counts: PanelSections
 
     /// 標記畫多大。⚠️ 這是版面常數不是門檻 —— 它唯一的影響是好不好看。
     private static let glyphSide: CGFloat = 132
@@ -127,9 +127,10 @@ struct SimplePanelBody: View {
     }
 
     private var sessionLine: String {
-        let running = sections.running.count, idle = sections.idle.count
-        let waiting = sections.needsYou.count
-        return "\(running + idle + waiting) 個 session · \(running) 執行 · \(idle) 閒置 · \(waiting) 等待"
+        let running = counts.running.count, idle = counts.idle.count
+        let needsYou = counts.needsYou.count
+        return "\(running + idle + needsYou) 個 session · \(running) 執行 · \(idle) 閒置 · "
+            + "\(needsYou) 需要你"
     }
 
     private var agentLine: String {

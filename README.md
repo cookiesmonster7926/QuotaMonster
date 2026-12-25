@@ -37,9 +37,10 @@ QuotaMonster 把這三件事收成一個選單列圖示：還剩多少、誰在�
   <img src="docs/images/panel-full.png" width="420" alt="面板">
 </div>
 
-> 上面那張圖是 `--render-panel` 產出來的。⚠️ 它是**接**出來的：SwiftUI 的
-> `ImageRenderer` 畫不出 `ScrollView`，所以 session 列另外渲染再接回中段的空白帶。
-> 沒有任何內容被蓋住，但它不是一張截圖。
+> 上面那張圖是舊版面（session 清單還沒分區）用 `--render-panel` 產出來的。⚠️ 它是**接**出來的：
+> SwiftUI 的 `ImageRenderer` 畫不出 `ScrollView`，當時 session 列另外渲染再接回中段的空白帶。
+> 沒有任何內容被蓋住，但它不是一張截圖。現在的清單分「需要你／執行中／閒置」三區，
+> `--render-panel` 也直接畫出面板剛打開時的那一框。
 
 ---
 

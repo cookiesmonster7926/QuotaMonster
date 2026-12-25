@@ -238,16 +238,25 @@ struct SessionRow: View {
                                      ? AnyShapeStyle(colour(gauge.pressure))
                                      : AnyShapeStyle(.secondary))
                     .frame(width: 28, alignment: .trailing)
-                // ⚠️ 這一格固定寬（沒有字也佔著）：每一列的長條才會一樣長，
-                // 20 萬那條線的位置才能上下對照。
-                Text(gauge.panelLabel ?? "")
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(width: 76, alignment: .trailing)
+                // ⚠️ 這三格各自固定寬（沒有字也佔著）：每一列的長條才會一樣長、
+                // 20 萬那條線的位置才能上下對照；缺一邊時有的那一格也不換位置。
+                let cells = gauge.panelCells
+                HStack(spacing: 0) {
+                    cell(cells.tokens).frame(width: 34, alignment: .trailing)
+                    cell(cells.separator).frame(width: 9)
+                    // 靠左：常見的「40 萬」才不會跟斜線之間多出一段；「100 萬」向右長滿。
+                    cell(cells.window).frame(width: 33, alignment: .leading)
+                }
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                // 「不到 1 萬」比一般的寬。
+                .lineLimit(1).minimumScaleFactor(0.7)
             }
         }
     }
+
+    /// ctx 右側的一格。⚠️ 空字串換成一個空格：`Text("")` 的高度跟有字的不一樣，列高估算會差掉。
+    private func cell(_ text: String) -> Text { Text(text.isEmpty ? " " : text) }
 
     /// 收合那一行的顏色。**語氣在 Core 的 `TallyTone`**，workflow 與 agent 兩邊都經過它，
     /// 這裡只把語氣翻成顏色 —— 搬移前是兩支各自 switch 的函式，「必須一致」只是一句註解。

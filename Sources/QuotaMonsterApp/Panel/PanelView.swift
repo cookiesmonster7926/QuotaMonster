@@ -70,7 +70,7 @@ struct PanelView: View {
             //   簡易 → 「我還有多少額度」（使用者 2026-09-22 選的 A 放大鏡）
             switch store.panelStyle {
             case .full:   fullContent(model)
-            case .simple: SimplePanelBody(store: store, onDark: onDark, sections: model.sections)
+            case .simple: SimplePanelBody(store: store, onDark: onDark, counts: model.current)
             }
             // ⚠️ 兩種版面共用 —— 有新版這件事與你在看哪一頁無關。
             updateBanner
@@ -99,8 +99,8 @@ struct PanelView: View {
     // ── 表頭 ───────────────────────────────────────────────────
 
     private func header(_ model: SessionListModel) -> some View {
-        // ⚠️ 數字與下面三區同一個來源（含面板開著時的凍結），不可以另外數一次。
-        let needsYou = model.sections.needsYou.count
+        // ⚠️ 與下面的區同一套分區規則，但**不凍結**（見 `SessionListModel.current`）。
+        let needsYou = model.current.needsYou.count
         return HStack(alignment: .center, spacing: 10) {
             Image(systemName: "chart.bar.doc.horizontal")
                 .font(.system(size: 13, weight: .semibold))
@@ -109,7 +109,7 @@ struct PanelView: View {
             Spacer(minLength: 8)
             stat("\(model.items.count)", "SESSIONS")
             stat("\(model.runningAgents)", "AGENTS")
-            stat("\(needsYou)", "BLOCKED", highlighted: needsYou > 0)
+            stat("\(needsYou)", "NEEDS YOU", highlighted: needsYou > 0)
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
     }
@@ -125,6 +125,8 @@ struct PanelView: View {
                 .tracking(0.6)
                 .foregroundStyle(.tertiary)
         }
+        // 左右留白：「NEEDS YOU」比最小寬度寬，沒有它橘底會貼著字。
+        .padding(.horizontal, 4)
         .frame(minWidth: 46)
         .padding(.vertical, 3)
         .background {
@@ -382,8 +384,12 @@ struct PanelView: View {
         return VStack(spacing: 0) {
             HStack {
                 Text("工作階段 SESSIONS").sectionLabel()
+                // 「需要你」區是空的就沒有區標可以掛。寫在這裡：不加一行，下面的列不位移。
+                if model.sections.needsYou.isEmpty, let note = model.newlyAppeared {
+                    NewlyAppearedNote(text: note)
+                }
                 Spacer()
-                Text(PanelCaption.totals(model.sections))
+                Text(PanelCaption.totals(model.current))
                     .font(.system(size: 9.5)).foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
@@ -573,8 +579,9 @@ struct PanelView: View {
 
 /// 把面板夾在上限以內，而且**不管被要求多高都回報同一個高度**（剛性）。
 ///
-/// 回報的高度是 `PanelFit.height(natural:cap:)`：內容的理想高度，碰到上限就是上限。
-/// 排版時把那個高度交給內容，內容裡唯一有彈性的 session 清單吸收多出來的部分。
+/// 回報的高度是內容的理想高度；超過上限時是「給內容上限那麼高，它實際用掉多少」。
+/// 排版時把上限交給內容，內容裡唯一有彈性的 session 清單吸收多出來的部分 —— 清單只收到
+/// 整列為止，所以夾住的面板可能比上限矮一些（不到一列）。
 ///
 /// ⚠️ **為什麼不用 `.frame(maxHeight:)` 加上可壓縮的清單就好。**
 /// 那樣框夾得住，但 SwiftUI 的最小高度從此小於內容。規矩 50 只量到「popover 開著時
@@ -598,15 +605,26 @@ struct CappedHeight: Layout {
         guard let content = subviews.first else { return .zero }
         // ⚠️ 問的是**理想**高度（height: nil），不是 proposal 的 —— 剛性就在這一行。
         let natural = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        guard let cap, natural.height > cap else { return natural }
+        let used = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: cap))
         return CGSize(width: natural.width,
-                      height: PanelFit.height(natural: natural.height, cap: cap))
+                      height: PanelFit.height(natural: used.height, cap: cap))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
                        subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
-                              proposal: ProposedViewSize(width: bounds.width,
-                                                         height: bounds.height))
+        guard let content = subviews.first else { return }
+        var height = bounds.height
+        // ⚠️ 超過上限時，交給內容的要是 `sizeThatFits` 問它的那個數（上限），不是收過整列的
+        // `bounds.height` —— 否則各區重新分高度，清單可能再少一列、底下留白。
+        if let cap,
+           content.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height > cap,
+           bounds.height >= min(cap, content.sizeThatFits(
+               ProposedViewSize(width: bounds.width, height: cap)).height) - 0.5 {
+            height = cap
+        }
+        content.place(at: bounds.origin, anchor: .topLeading,
+                      proposal: ProposedViewSize(width: bounds.width, height: height))
     }
 }
 

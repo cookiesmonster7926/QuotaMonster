@@ -50,13 +50,30 @@ struct PanelSectionsTests {
         #expect(ids(s.running) == ["d", "l", "n"])
     }
 
-    @Test("不需要你、或沒有 headline → 閒置（剛完成的也一樣）")
+    @Test("不需要你、或沒有 headline、也沒有完成標記 → 閒置")
     func restIsIdle() {
-        let s = PanelSections([row("a", .idle), row("b", .idle, headline: Self.notMe),
-                               row("c", .finished(Self.finish)),
-                               row("d", .finished(Self.finish), headline: Self.notMe)])
-        #expect(ids(s.idle) == ["a", "b", "c", "d"])
+        let s = PanelSections([row("a", .idle), row("b", .idle, headline: Self.notMe)])
+        #expect(ids(s.idle) == ["a", "b"])
         #expect(s.needsYou.isEmpty && s.running.isEmpty)
+    }
+
+    /// 完成標記還在＝剛講完、之後沒有再動過。收進閒置區（預設收合）就看不到了。
+    @Test("帶完成標記的列歸「需要你」，排在在等你與 headline 的列之後")
+    func finishedNeedsYou() {
+        let s = PanelSections([
+            row("done1", .finished(Self.finish)),
+            row("run1", .busy, headline: Self.decide),
+            row("wait", .idle, needsHuman: true),
+            row("done2", .finished(Self.finish), headline: Self.notMe),
+            row("ask", .idle, headline: Self.decide),
+            row("run2", .busy),
+            row("doneAsk", .finished(Self.finish), headline: Self.look),
+            row("idle", .idle),
+        ])
+        #expect(ids(s.needsYou) == ["wait", "ask", "doneAsk", "done1", "done2"])
+        #expect(ids(s.running) == ["run1", "run2"])
+        #expect(ids(s.idle) == ["idle"])
+        #expect(s.idleSummary.total == 1)
     }
 
     @Test("區內順序沿用輸入順序，不重排")
@@ -130,6 +147,29 @@ struct PanelSectionsFreezeTests {
         let rows = [row("a", .idle, needsHuman: true), row("b", .busy), row("c", .idle)]
         var freeze = PanelSectionsFreeze()
         #expect(freeze.sections(for: rows) == PanelSections(rows))
+    }
+
+    @Test("完成標記：打開那一刻排在後面；面板開著時完成或過期都不換區")
+    func finishedIsFrozen() {
+        let done = SessionRowStatus.finished(PanelSectionsTests.finish)
+        var freeze = PanelSectionsFreeze()
+        let first = freeze.sections(for: [row("done", done), row("wait", .idle, needsHuman: true),
+                                          row("run", .busy)])
+        #expect(ids(first.needsYou) == ["wait", "done"])
+        let later = freeze.sections(for: [row("done", .idle), row("wait", .idle, needsHuman: true),
+                                          row("run", done)])
+        #expect(ids(later.needsYou) == ["wait", "done"])
+        #expect(ids(later.running) == ["run"])
+    }
+
+    /// 插到剛完成的列前面，會把它們從手指下移走。
+    @Test("中途出現的等你列排在整區最後，不插到剛完成的列前面")
+    func newAskerGoesToTheEnd() {
+        let done = SessionRowStatus.finished(PanelSectionsTests.finish)
+        var freeze = PanelSectionsFreeze()
+        _ = freeze.sections(for: [row("done", done)])
+        let later = freeze.sections(for: [row("new", .idle, needsHuman: true), row("done", done)])
+        #expect(ids(later.needsYou) == ["done", "new"])
     }
 
     @Test("狀態變了、輸入順序也變了：區與順序不動，內容是新的")

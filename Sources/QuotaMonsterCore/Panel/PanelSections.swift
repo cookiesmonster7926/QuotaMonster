@@ -32,7 +32,10 @@ public struct PanelRowSummary: Equatable, Sendable {
 
 /// 面板的三區：需要你／執行中／閒置。
 ///
-/// 區內順序就是輸入順序，這裡不排序、也不看時鐘。
+/// 「需要你」＝在等你、回覆第一行要你決定或要你看、或帶著**完成標記**（剛講完、之後沒再動；
+/// 標記多久消失由 `FinishCaption.prune` 決定，這裡不另外記「看過了沒」）。
+/// 區內順序就是輸入順序，只有一個例外：只因為剛完成而進「需要你」的列排在其他列後面。
+/// 這裡不看時鐘。
 /// ⚠️ **面板開著時要凍結**：操作中不可以把列從手指下移走，而狀態或 headline
 /// 一變，列就會跨區 —— 所以要凍住的是整個分區結果（哪一列在哪一區），不只是輸入順序。
 /// 凍結用 `PanelSectionsFreeze`，什麼時候開始與結束由呼叫端決定。
@@ -57,17 +60,35 @@ public struct PanelSections: Equatable, Sendable {
 
     fileprivate enum Section { case needsYou, running, idle }
 
-    fileprivate static func section(of row: PanelRowSummary) -> Section {
-        if row.needsHuman { return .needsYou }
+    /// 在等你，或回覆第一行明著要你決定／要你看。
+    private static func isAsking(_ row: PanelRowSummary) -> Bool {
+        if row.needsHuman { return true }
         // 在跑的那一輪還沒講完，手上的 headline 是上一輪的。
-        if row.status == .busy { return .running }
+        if row.status == .busy { return false }
         switch row.headline?.kind {
-        case .decide?, .look?: return .needsYou
-        default:               return .idle
+        case .decide?, .look?: return true
+        default:               return false
         }
     }
 
-    public init(_ rows: [PanelRowSummary]) {
+    private static func isFinished(_ row: PanelRowSummary) -> Bool {
+        if case .finished = row.status { return true }
+        return false
+    }
+
+    fileprivate static func section(of row: PanelRowSummary) -> Section {
+        if isAsking(row) || isFinished(row) { return .needsYou }
+        return row.status == .busy ? .running : .idle
+    }
+
+    /// 把「只因為剛完成」的列排到後面，其餘相對順序不動。
+    fileprivate static func ordered(_ rows: [PanelRowSummary]) -> [PanelRowSummary] {
+        func onlyFinished(_ row: PanelRowSummary) -> Bool { isFinished(row) && !isAsking(row) }
+        return rows.filter { !onlyFinished($0) } + rows.filter(onlyFinished)
+    }
+
+    public init(_ input: [PanelRowSummary]) {
+        let rows = Self.ordered(input)
         self.init(needsYou: rows.filter { Self.section(of: $0) == .needsYou },
                   running: rows.filter { Self.section(of: $0) == .running },
                   idle: rows.filter { Self.section(of: $0) == .idle })
@@ -98,7 +119,8 @@ public struct PanelSectionsFreeze: Sendable {
     public init() {}
 
     public mutating func sections(for rows: [PanelRowSummary]) -> PanelSections {
-        for row in rows where known.insert(row.id).inserted {
+        // 排序只作用在這一批新列上：之後才出現的接在整區最後，不插到別人前面。
+        for row in PanelSections.ordered(rows) where known.insert(row.id).inserted {
             placed.append((row.id, PanelSections.section(of: row)))
         }
         // `grouping` 而不是 `uniqueKeysWithValues`：id 重複時後者會 trap 掉整個行程。

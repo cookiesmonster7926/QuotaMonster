@@ -42,7 +42,7 @@ struct PanelListHeightTests {
         #expect(state.idleExpanded == false)
     }
 
-    @Test("需要你＋執行中", arguments: ["mixed", "calm", "crowded"])
+    @Test("需要你＋執行中", arguments: ["mixed", "calm", "crowded", "finished"])
     func mainList(scenario: String) {
         let m = model(scenario)
         let view = MainSectionsContent(model: m, now: Date(timeIntervalSince1970: 2_000_000),
@@ -57,5 +57,34 @@ struct PanelListHeightTests {
         #expect(measured(rows) == m.idleHeight.content)
         let summary = IdleSummaryRow(summary: m.sections.idleSummary, expanded: false) {}
         #expect(measured(summary) == PanelListLayout.idleSummary)
+    }
+
+    /// 出貨的那一塊（`ScrollView`）被版面壓矮時，實際佔的高度就是 Core 算的整列高度。
+    @Test("壓矮的清單收到整列＋那一行", arguments: [CGFloat(700), 500, 300])
+    func squeezedViewport(available: CGFloat) {
+        let m = model("crowded")
+        let fit = m.mainHeight.fitted(into: available)
+        #expect(fit.hasMoreLine && fit.total < available)        // 前提：真的有東西被收掉
+        let view = ListViewport(height: m.mainHeight, offscreen: false) {
+            MainSectionsContent(model: m, now: Date(timeIntervalSince1970: 2_000_000),
+                                contextThresholds: .standard)
+        }
+        let hosting = NSHostingController(rootView: view.frame(width: 380))
+        #expect(hosting.sizeThatFits(in: CGSize(width: 380, height: available)).height == fit.total)
+    }
+
+    @Test("面板開著時有人開始等你：數字立刻變，區裡的列不動，差額寫成「＋N 個剛出現」")
+    func countsAreNotFrozen() {
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-list-\(UUID().uuidString)")
+        let state = PanelListState()
+        let store = DataStore(home: home)
+        state.open(with: DemoSections.items("calm", now: now)!)      // demo-1 在執行中
+        state.synthetic = DemoSections.items("mixed", now: now)      // demo-1 改成要你決定
+        let m = SessionListModel(store: store, state: state)
+        #expect(m.current.needsYou.count == 2)
+        #expect(m.sections.needsYou.count == 1)
+        #expect(m.newlyAppeared == "＋1 個剛出現")
     }
 }

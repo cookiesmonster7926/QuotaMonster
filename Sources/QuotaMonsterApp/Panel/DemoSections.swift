@@ -8,7 +8,16 @@ import QuotaMonsterCore
 /// 額度區仍然是這台機器當下的讀數。
 enum DemoSections {
 
-    static let states = ["mixed", "expanded", "calm", "crowded"]
+    static let states = ["mixed", "expanded", "calm", "crowded", "finished",
+                         "arrived", "arrived-empty"]
+
+    /// 面板打開那一刻看到的列。nil ＝ 這個情境不模擬凍結。
+    ///
+    /// `arrived`／`arrived-empty` 先用 `calm` 打開、再換成現在的列，
+    /// 才畫得出「＋N 個剛出現」（「需要你」區有列、與整區是空的兩種版位）。
+    static func openedWith(_ state: String, now: Date) -> [SessionListItem]? {
+        state.hasPrefix("arrived") ? items("calm", now: now) : nil
+    }
 
     static func items(_ state: String, now: Date) -> [SessionListItem]? {
         var serial = 0
@@ -50,7 +59,10 @@ enum DemoSections {
         let day: TimeInterval = 86_400
 
         switch state {
-        case "mixed", "expanded":
+        case "arrived-empty":
+            return [item("示範：登入流程", "demo-auth", .waiting(.inputNeeded), origin: .rex,
+                         ctx: (34, 136_000))]
+        case "mixed", "expanded", "arrived":
             return [
                 item("示範：付款頁重構", "demo-shop", .idle,
                      headline: decide("付款頁要先重構還是先補測試？我建議先把金額計算的測試補齊再動版面"),
@@ -64,7 +76,7 @@ enum DemoSections {
                 item("示範：文件翻譯", "demo-docs", .busy, origin: .desktopApp,
                      ctx: (12, 121_000)),
                 item("示範：首頁動畫", "demo-web", .idle, headline: TurnHeadline(kind: .noNeed,
-                     text: "已收尾"), origin: .rex, idle: 90, finished: 90),
+                     text: "已收尾"), origin: .rex, idle: 90),
                 item("示範：API 速率限制", "demo-api", .idle, origin: .desktopApp,
                      idle: 2 * 3600),
                 item("示範：搜尋排序", "demo-search", .idle, origin: .herdr, idle: 9 * 3600),
@@ -100,6 +112,25 @@ enum DemoSections {
                 out.append(item("示範：閒置的工作 \(i)", "demo-idle-\(i)", .idle,
                                 origin: origins[i % 4],
                                 idle: i % 10 == 0 ? nil : TimeInterval(i) * 0.4 * day))
+            }
+            return out
+        case "finished":
+            // 剛完成的故意排在輸入最前面：畫面上它們要落在等權限那一列之後。
+            var out = [
+                item("示範：首頁動畫", "demo-web", .idle, origin: .rex, ctx: (38, 152_000),
+                     idle: 40, finished: 40),
+                item("示範：文件翻譯", "demo-docs", .idle, origin: .desktopApp,
+                     ctx: (55, 220_000), idle: 420, finished: 420),
+                item("示範：匯出報表", "demo-report", .waiting(.permissionPrompt),
+                     origin: .herdr, ctx: (62, 248_000)),
+                item("示範：登入流程", "demo-auth", .busy, origin: .rex, ctx: (90, 360_000),
+                     agents: ["示範：掃過期權杖路徑"]),
+                item("示範：資料清理腳本", "demo-etl", .busy, origin: .herdr, ctx: (5, 21_000)),
+            ]
+            let ages: [TimeInterval] = [2 * 3600, 9 * 3600, 2 * day, 4 * day, 12 * day]
+            for (i, age) in ages.enumerated() {
+                out.append(item("示範：閒置的工作 \(i + 1)", "demo-idle-\(i + 1)", .idle,
+                                idle: age))
             }
             return out
         default:

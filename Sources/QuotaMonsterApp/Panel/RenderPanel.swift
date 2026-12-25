@@ -75,6 +75,9 @@ enum RenderPanel {
                     "--demo-sections 認得的情境：\(DemoSections.states.joined(separator: "|"))\n".utf8))
                 exit(2)
             }
+            if let opened = DemoSections.openedWith(state, now: store.lastRefresh) {
+                listState.open(with: opened)
+            }
             listState.synthetic = items
             listState.idleExpanded = state == "expanded"
             var p = store.preferences
@@ -128,7 +131,10 @@ enum RenderPanel {
         // 自然高度用出貨的那個版本（清單是 `ScrollView`）量。
         let natural = NSHostingController(rootView: panel(maxHeight: nil, offscreen: false))
             .view.fittingSize.height
-        var height = PanelFit.height(natural: natural, cap: cap)
+        // 夾過的高度走展開路徑同一支：清單收到整列，可能比上限矮一些。
+        var height = StatusItemController.fit(
+            NSHostingController(rootView: panel(maxHeight: nil, offscreen: false)),
+            visibleHeight: visible).height
         if let i = CommandLine.arguments.firstIndex(of: "--height"),
            CommandLine.arguments.count > i + 1,
            let h = Double(CommandLine.arguments[i + 1]) {

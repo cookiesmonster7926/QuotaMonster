@@ -52,15 +52,20 @@ struct PanelHeightCapTests {
         #expect(fitting(store(tall: true), cap: nil) > 1000)
     }
 
-    @Test("內容比上限高 → hosting view 的高度就是上限")
+    /// 清單收到整列為止，所以夾住的面板可能比上限矮（不到一列）；不可以比上限高。
+    @Test("內容比上限高 → hosting view 的高度在上限以內")
     func tallContentIsHeldToTheCap() {
-        #expect(fitting(store(tall: true), cap: 700) == 700)
+        let height = fitting(store(tall: true), cap: 700)
+        #expect(height <= 700)
+        #expect(height > 300)
     }
 
     @Test("夾住之後仍然是剛性的：被要求變矮也不讓（視窗才會跟著內容長）")
     func cappedPanelStaysRigid() {
-        let hosting = NSHostingController(rootView: PanelView(store: store(tall: true), maxHeight: 700))
-        #expect(hosting.sizeThatFits(in: CGSize(width: 380, height: 100)).height == 700)
+        let s = store(tall: true)
+        let hosting = NSHostingController(rootView: PanelView(store: s, maxHeight: 700))
+        #expect(hosting.sizeThatFits(in: CGSize(width: 380, height: 100)).height
+                == fitting(s, cap: 700))
     }
 
     /// `CappedHeight` 回報的高度永遠是上限 —— 就算 session 清單又被釘死成 `.frame(height:)`。
@@ -113,8 +118,9 @@ struct PanelHeightCapTests {
         let hosting = NSHostingController(rootView: PanelView(store: store(tall: true)))
         let size = StatusItemController.fit(hosting, visibleHeight: 723)
         #expect(hosting.rootView.maxHeight == 699)
-        #expect(size.height == 699)
-        #expect(hosting.view.fittingSize.height == 699)
+        #expect(size.height <= 699)
+        #expect(size.height > 300)
+        #expect(hosting.view.fittingSize.height == size.height)
     }
 
     @Test("不知道螢幕多高 → 不夾（nil），量到的是整份內容")

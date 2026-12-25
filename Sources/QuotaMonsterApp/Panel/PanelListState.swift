@@ -94,15 +94,26 @@ final class PanelListState {
     }
 }
 
-/// 一次繪製用的清單內容。整個面板共用同一份，表頭的數字與三區才不會對不上。
+/// 一次繪製用的清單內容。整個面板共用同一份。
 struct SessionListModel {
     let items: [SessionListItem]
+    /// 哪一列在哪一區、排第幾。面板開著時凍結。
     let sections: PanelSections
+    /// 現在照實分的結果，**不凍結** —— 只拿來數：表頭、總計行、簡易版面的數字
+    /// 有人開始等你就立刻變，跟選單列圖示一起。
+    let current: PanelSections
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
         items = state.synthetic ?? store.sessionListItems
         sections = state.sections(for: items)
+        current = PanelSections(items.map(\.summary))
+    }
+
+    /// 「需要你」數字比區裡的列多時，說明差在哪。寫不寫在 Core。
+    var newlyAppeared: String? {
+        PanelCaption.newlyAppeared(waiting: current.needsYou.count,
+                                   shown: sections.needsYou.count)
     }
 
     var runningAgents: Int { items.reduce(0) { $0 + ($1.tree?.runningAgentCount ?? 0) } }

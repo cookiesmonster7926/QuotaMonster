@@ -105,16 +105,33 @@ struct PanelCaptionTests {
         #expect(s(.idle, updated: Self.now.addingTimeInterval(30)) == 0)   // 時鐘偏移
     }
 
-    @Test("ctx 右側的字：有哪一邊寫哪一邊，兩邊都不知道就不寫")
-    func contextLabel() {
-        func label(_ percent: Int, tokens: Int?) -> String? {
+    @Test("ctx 右側的格子：缺的那一格留空白，有的那一格不換位置")
+    func contextCells() {
+        func cells(_ percent: Int, tokens: Int?) -> [String]? {
             ContextGauge(StatusLinePayload(sessionId: "s", capturedAt: Self.now,
                                            contextUsedPercent: percent,
                                            totalInputTokens: tokens),
-                         thresholds: .standard)?.panelLabel
+                         thresholds: .standard)
+                .map { [$0.panelCells.tokens, $0.panelCells.separator, $0.panelCells.window] }
         }
-        #expect(label(90, tokens: 360_000) == "36 萬 / 40 萬")
-        #expect(label(5, tokens: 21_000) == "2 萬")      // 百分比太低，窗口反推不出來
-        #expect(label(50, tokens: nil) == nil)
+        #expect(cells(90, tokens: 360_000) == ["36 萬", "/", "40 萬"])
+        #expect(cells(5, tokens: 21_000) == ["2 萬", "", ""])   // 百分比太低，窗口反推不出來
+        #expect(cells(50, tokens: nil) == ["", "", ""])
+    }
+
+    @Test("下面還有幾個：0 個就整句不寫")
+    func moreBelow() {
+        #expect(PanelCaption.moreBelow(3) == "還有 3 個在下面 ▾")
+        #expect(PanelCaption.moreBelow(0) == nil)
+        #expect(PanelCaption.moreBelow(-1) == nil)
+    }
+
+    @Test("＋N 個剛出現：計數減區裡的列數；0 或負的不畫")
+    func newlyAppeared() {
+        #expect(PanelCaption.newlyAppeared(waiting: 3, shown: 2) == "＋1 個剛出現")
+        #expect(PanelCaption.newlyAppeared(waiting: 2, shown: 0) == "＋2 個剛出現")
+        #expect(PanelCaption.newlyAppeared(waiting: 2, shown: 2) == nil)
+        #expect(PanelCaption.newlyAppeared(waiting: 0, shown: 0) == nil)
+        #expect(PanelCaption.newlyAppeared(waiting: 1, shown: 2) == nil)
     }
 }

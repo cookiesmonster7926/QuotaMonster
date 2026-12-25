@@ -9,20 +9,23 @@ struct MainSectionsContent: View {
 
     var body: some View {
         VStack(spacing: PanelListLayout.spacing) {
-            section(PanelCaption.needsYou, model.sections.needsYou, tint: .orange)
+            section(PanelCaption.needsYou, model.sections.needsYou, tint: .orange,
+                    note: model.newlyAppeared)
             section(PanelCaption.running, model.sections.running, tint: .secondary)
         }
         .padding(.horizontal, 12).padding(.bottom, PanelListLayout.bottomPadding)
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ rows: [PanelRowSummary], tint: Color) -> some View {
+    private func section(_ title: String, _ rows: [PanelRowSummary], tint: Color,
+                         note: String? = nil) -> some View {
         if !rows.isEmpty {
             HStack(spacing: 5) {
                 Text(title).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
                 Text("\(rows.count)")
                     .font(.system(size: 10, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(tint)
+                if let note { NewlyAppearedNote(text: note) }
                 Spacer()
             }
             .padding(.horizontal, 2)
@@ -39,6 +42,15 @@ struct MainSectionsContent: View {
                            contextThresholds: contextThresholds)
             }
         }
+    }
+}
+
+/// 「＋N 個剛出現」。次要色：它是在解釋數字，不是另一件要你做的事。
+struct NewlyAppearedNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1)
     }
 }
 
@@ -143,6 +155,7 @@ struct OriginBadge: View {
 }
 
 /// 清單裡可以捲動的一塊：最高 `height.viewport`，面板碰到螢幕上限時可以再壓矮。
+/// 壓矮時收到整列為止，下面有看不到的列就接一行「還有 N 個在下面」（`Height.fitted`）。
 ///
 /// `offscreen` 只給診斷與高度測試：`ImageRenderer` 把 `ScrollView` 畫成空的，所以改畫
 /// 「捲在最上面時看到的那一框」—— 同一份內容、同一組高度，超出的裁掉。
@@ -151,20 +164,67 @@ struct ListViewport<Content: View>: View {
     let offscreen: Bool
     @ViewBuilder let content: Content
 
+    /// 捲了多遠。只影響「還有 N 個」的 N，不影響任何高度。
+    @State private var offset: CGFloat = 0
+
     var body: some View {
         // ⚠️ 理想高度是 viewport，但**可以被壓到 0** —— 面板碰到螢幕上限（`CappedHeight`）時，
         // 多出來的高度由清單吸收，其他區塊不動。
         // 曾經是 `.frame(height:)`：釘死的高度讓 SwiftUI 的**最小**高度等於整份內容，
         // popover 視窗就被撐出螢幕（〔實測〕1668pt 對可用 923pt）。
-        if offscreen {
-            content
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 0, idealHeight: height.viewport,
-                       maxHeight: height.viewport, alignment: .top)
-                .clipped()
-        } else {
-            ScrollView { content }
-                .frame(minHeight: 0, idealHeight: height.viewport, maxHeight: height.viewport)
+        SnappingList(height: height) {
+            if offscreen {
+                content
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+                    .clipped()
+            } else {
+                ScrollView {
+                    content.onGeometryChange(for: CGFloat.self) {
+                        -$0.frame(in: .named("qm-list")).minY
+                    } action: {
+                        offset = $0
+                    }
+                }
+                .coordinateSpace(.named("qm-list"))
+            }
         }
+        // ⚠️ 用 overlay＋`GeometryReader`，不是另一個 `@State`：離屏渲染只畫一遍，
+        // 靠狀態回填的字在 PNG 裡會是空的。
+        .overlay {
+            GeometryReader { geo in
+                let fit = height.fitted(into: geo.size.height)
+                if fit.hasMoreLine {
+                    // 捲到底時 N 是 0：不寫字，但那一行的高度留著，版面不跳。
+                    Text(PanelCaption.moreBelow(
+                        height.hiddenRows(offset: offset, visible: fit.scroll)) ?? "")
+                        .font(.system(size: 9.5)).foregroundStyle(.secondary)
+                        .frame(width: geo.size.width, height: PanelListLayout.moreLine)
+                        .offset(y: fit.scroll)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// 版面給多高，就照 `Height.fitted` 收到整列；捲動區放在上面，下面留給那一行字。
+struct SnappingList: Layout {
+    let height: PanelListLayout.Height
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
+                      cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+            ?? subviews.first?.sizeThatFits(.unspecified).width ?? 0
+        return CGSize(width: width,
+                      height: height.fitted(into: proposal.height ?? height.viewport).total)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: bounds.origin, anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width,
+                                       height: height.fitted(into: bounds.height).scroll))
     }
 }

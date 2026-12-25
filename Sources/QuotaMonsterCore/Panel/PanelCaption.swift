@@ -38,6 +38,19 @@ public enum PanelCaption {
             + "\(sections.idle.count) 閒置"
     }
 
+    /// 清單底下那一行。nil ＝ 沒有東西在下面。
+    public static func moreBelow(_ hidden: Int) -> String? {
+        hidden > 0 ? "還有 \(hidden) 個在下面 ▾" : nil
+    }
+
+    /// 「需要你」區標旁的小字。nil ＝ 不畫。
+    ///
+    /// 表頭與總計行的數字（`waiting`）不凍結，跟選單列圖示一起變；區裡有哪幾列（`shown`）
+    /// 在面板開著時不動。兩邊對不上時，用這幾個字說明差在哪。
+    public static func newlyAppeared(waiting: Int, shown: Int) -> String? {
+        waiting > shown ? "＋\(waiting - shown) 個剛出現" : nil
+    }
+
     /// 閒置摘要列的後半句。沒有超過門檻的就整句不寫；不知道閒置多久的不算在內。
     public static func stale(_ summary: PanelSections.IdleSummary) -> String? {
         guard summary.stale > 0 else { return nil }
@@ -74,11 +87,18 @@ public enum PanelCaption {
 }
 
 extension ContextGauge {
-    /// ctx 那一行百分比右邊的字，例如「36 萬 / 40 萬」。
-    ///
-    /// 一邊不知道就只寫知道的那一邊；兩邊都不知道 → nil（只剩百分比）。
-    public var panelLabel: String? {
-        let parts = [tokenLabel, windowLabel].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " / ")
+    /// ctx 那一行百分比右邊的三格。空字串 ＝ 那一格留空白（版面照佔）。
+    public struct PanelCells: Equatable, Sendable {
+        public let tokens: String
+        public let separator: String
+        public let window: String
+    }
+
+    /// 例如「36 萬」「/」「40 萬」。不知道的那一邊留空白 —— 有的那一格不換位置，
+    /// 上下列才對得齊。兩邊都有才畫斜線。
+    public var panelCells: PanelCells {
+        PanelCells(tokens: tokenLabel ?? "",
+                   separator: tokenLabel != nil && windowLabel != nil ? "/" : "",
+                   window: windowLabel ?? "")
     }
 }
