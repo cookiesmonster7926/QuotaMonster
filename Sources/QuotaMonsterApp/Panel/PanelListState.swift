@@ -11,7 +11,8 @@ struct SessionListItem {
     let finish: SessionFinish?
     /// 回覆第一行的標記。真資料目前一律 nil（還沒有接 transcript），所以不會有假的 headline。
     var headline: TurnHeadline? = nil
-    /// 來源。真資料目前一律 `.unknown`（還沒有判定），不畫標。
+    /// 來源。資料層已經判定（`DataStore.origin(of:)`），但**還沒接到面板**：
+    /// 真資料目前一律 `.unknown`，不畫標。
     var origin: SessionOrigin = .unknown
     let idleSeconds: TimeInterval?
 
