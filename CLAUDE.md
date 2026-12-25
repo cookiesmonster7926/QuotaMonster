@@ -18,6 +18,13 @@ rm -rf .build && swift build -c release     # 增量建置的 Build complete 是
 bash scripts/make_app.sh                    # 組 .app 並裝到 ~/Applications
 ```
 
+2026-10-19 從 session 紀錄補的三條（出處 `~/.claude` 的 session 挖掘，c3929492 / a28a5af5）：
+- **發版、或說「可以給朋友裝」之前**，跑一次「乾淨環境、第一次使用者」的路徑（沒 repo、沒 tee、沒自訂 statusLine、沒 `~/.claude.json` 來源）。
+  〔實測 09-29〕「全部完成」之後一句「朋友能裝嗎」量出三個擋住新使用者的洞，其中一個是當天自己弄出來的。
+- **診斷指令要跟出貨路徑共用建構點**：`--render-panel`／`--render-prefs`／`--probe-popover` 曾因不走 `DataStore.start()` 從沒看過使用者的偏好、
+  `--render` 從沒畫過 2x —— 驗證變成安慰劑。新增任何使用者可見的東西，先確認診斷畫得出它（2x、深色、真偏好）。
+- **跑突變驗證或平行 review 之前**先 `grep -rn "osascript\|Process()\|open -a\|say " Tests/`：測試裡的副作用會被乘上幾十倍（通知中心被洗版過）。
+
 ## 開發流程
 
 **main 受保護：一律開分支、走 PR，`build + test (arm64)` 綠了才能 merge（只開 squash）。
