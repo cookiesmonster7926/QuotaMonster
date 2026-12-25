@@ -14,7 +14,7 @@ struct CompletionTrackerTests {
     func at(_ s: TimeInterval) -> Date { t0.addingTimeInterval(s) }
 
     let url = URL(fileURLWithPath: "/tmp/s.jsonl")
-    var input: CompletionInput { CompletionInput(transcripts: ["S1": url]) }
+    var input: CompletionInput { CompletionInput(transcripts: ["S1": url], openings: [:]) }
 
     /// 可變的假磁碟。closure 要 @Sendable，所以用 class 包起來。
     final class Disk: @unchecked Sendable {
