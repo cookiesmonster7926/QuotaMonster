@@ -11,27 +11,26 @@ public enum PanelCaption {
 
     /// 名稱底下那一行。nil ＝ 不畫。
     ///
-    /// - headline 要你決定／要你看：照寫。寫不寫問 `TurnHeadline.shown`
+    /// - 在等你（等權限、被問問題）：說在等什麼、有幾隻 agent 跟著停住。**不看 headline** ——
+    ///   那是上一句回覆，現在卡住它的是眼前這個。
+    /// - 其他：headline 要你決定／要你看就照寫。寫不寫問 `TurnHeadline.shown`
     ///   （與 `PanelSections` 同一支）。
-    /// - 在等你而沒有那樣的 headline：說在等什麼、有幾隻 agent 跟著停住。
     public static func needLine(session: LiveSession, finish: SessionFinish?,
                                 headline: TurnHeadline?, stalledAgents: Int) -> String? {
-        let shown = TurnHeadline.shown(headline,
-                                       status: SessionRowStatus(session: session, finish: finish))
-        let asked: String? = switch shown?.kind {
-        case .decide?: "需要你決定：\(shown!.text)"
-        case .look?:   "需要你看：\(shown!.text)"
-        default:       nil
-        }
         if session.needsHuman {
-            if let asked { return asked }
             let what = session.waitingFor == .permissionPrompt
                 ? "PERMISSION · 等待你批准一個工具呼叫"
                 : "INPUT · 它在問你問題"
             // 說出後果，不只說出存在。
             return stalledAgents > 0 ? "\(what) · \(stalledAgents) 個 agent 跟著停住" : what
         }
-        return asked
+        let shown = TurnHeadline.shown(headline,
+                                       status: SessionRowStatus(session: session, finish: finish))
+        return switch shown?.kind {
+        case .decide?: "需要你決定：\(shown!.text)"
+        case .look?:   "需要你看：\(shown!.text)"
+        default:       nil
+        }
     }
 
     /// 清單區標右側那一行。

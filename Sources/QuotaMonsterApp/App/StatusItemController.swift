@@ -2,11 +2,22 @@ import AppKit
 import SwiftUI
 import QuotaMonsterCore
 
+/// 控制器只用到狀態列項目上的那顆按鈕。抽出來是為了讓測試給一顆假的 ——
+/// 建真的 `NSStatusItem` 會在選單列放一個圖示。
+@MainActor
+protocol StatusButtonHost: AnyObject {
+    var statusButton: NSButton? { get }
+}
+
+extension NSStatusItem: StatusButtonHost {
+    var statusButton: NSButton? { button }
+}
+
 /// 選單列項目本身。
 @MainActor
 final class StatusItemController {
 
-    private let item: NSStatusItem
+    private let item: any StatusButtonHost
     private let popover = NSPopover()
     private let panel: NSHostingController<PanelView>
     private let store: DataStore
@@ -26,12 +37,13 @@ final class StatusItemController {
     private var pulseBase: NSImage?
     private var pulseIndex = 0
 
-    init(store: DataStore) {
+    /// - Parameter host: 只有測試會給。正式路徑一律是 nil ＝ 在選單列建一個。
+    init(store: DataStore, host: (any StatusButtonHost)? = nil) {
         self.store = store
         panel = NSHostingController(rootView: PanelView(store: store, listState: listState))
         // ⚠️ 固定寬度，**絕不使用 .variableLength**。
         // 寬度會變的 status item 會在每次 agent 開始或結束時推動選單列上所有鄰居。
-        item = NSStatusBar.system.statusItem(withLength: GlyphGeometry.canvas)
+        item = host ?? NSStatusBar.system.statusItem(withLength: GlyphGeometry.canvas)
 
         popover.behavior = .transient
         popover.animates = false
@@ -61,9 +73,9 @@ final class StatusItemController {
 
         Self.unfreezeOnClose(of: popover, listState: listState)
 
-        item.button?.target = self
-        item.button?.action = #selector(togglePanel)
-        animator = BreathAnimator { [weak item] image in item?.button?.image = image }
+        item.statusButton?.target = self
+        item.statusButton?.action = #selector(togglePanel)
+        animator = BreathAnimator { [weak item] image in item?.statusButton?.image = image }
         render()
         checkWidthGuard()
     }
@@ -76,7 +88,7 @@ final class StatusItemController {
     /// 問的是 `button.effectiveAppearance` 而不是 `NSApp.effectiveAppearance`：
     /// 前者才是那顆按鈕真正被畫上去的環境。
     private var inkIsDark: Bool {
-        let appearance = item.button?.effectiveAppearance ?? NSApp.effectiveAppearance
+        let appearance = item.statusButton?.effectiveAppearance ?? NSApp.effectiveAppearance
         return appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
@@ -104,7 +116,7 @@ final class StatusItemController {
         // ⚠️ tooltip 要在下面的 guard **之前**：「N 個回覆在等你看」不在 `GlyphState` 裡，
         // 回覆標記變了而圖示沒變的那一拍也要換字。
         let tip = Self.tooltip(state, store: store)
-        if item.button?.toolTip != tip { item.button?.toolTip = tip }
+        if item.statusButton?.toolTip != tip { item.statusButton?.toolTip = tip }
 
         // 狀態沒變、外觀也沒變才可以跳過重畫。
         guard state != lastRendered || dark != lastInkWasDark else { return }
@@ -128,7 +140,7 @@ final class StatusItemController {
         // 呼吸中的話，畫面由 animator 接管，不要在這裡覆蓋掉它。
         if animator?.isRunning != true {
             let ink: NSColor = dark ? .white : .black
-            item.button?.image = GlyphRenderer.image(for: state, ink: ink)
+            item.statusButton?.image = GlyphRenderer.image(for: state, ink: ink)
             // 眨一次眼。⚠️ 有人在等你的時候不眨 —— 那件事比較急，而且
             // `creatureGlow` 已經把丁香紫蓋掉了，眨了也只是整張圖暗一下。
             if blink && !state.isAlerting { blinkFinish(state, ink: ink) }
@@ -156,7 +168,7 @@ final class StatusItemController {
     /// 選單列圖示在螢幕座標裡的位置。警示浮窗錨在這裡 ——
     /// 眼睛本來就要往選單列去，就在那裡接住它。
     var screenAnchor: NSRect? {
-        guard let button = item.button, let window = button.window else { return nil }
+        guard let button = item.statusButton, let window = button.window else { return nil }
         return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 
@@ -174,7 +186,7 @@ final class StatusItemController {
     /// 所以「沒播」等於那一則事件完全沒有留下痕跡 —— 呼叫端必須知道。
     @discardableResult
     func pulse() -> Bool {
-        guard let base = item.button?.image else { return false }
+        guard let base = item.statusButton?.image else { return false }
         return play(frames: (0..<Breath.frameCount).map { i in
             Self.dimmed(base, to: CGFloat(Breath.opacity(atFrame: i)))
         }, settlingOn: base)
@@ -199,7 +211,7 @@ final class StatusItemController {
         pulseFrames = frames
         pulseBase = final
         pulseIndex = 0
-        item.button?.image = first
+        item.statusButton?.image = first
         let t = Timer(timeInterval: 1.0 / Breath.frameRate, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pulseTick() }
         }
@@ -215,10 +227,10 @@ final class StatusItemController {
             // 回到原圖才收工 —— 動畫的終點值就是物件的靜止值。
             let base = pulseBase
             cancelPulse()
-            item.button?.image = base
+            item.statusButton?.image = base
             return
         }
-        item.button?.image = pulseFrames[pulseIndex]
+        item.statusButton?.image = pulseFrames[pulseIndex]
     }
 
     /// 停掉 pulse 並釋放 frame，**不還原圖片** —— 呼叫端自己決定要畫什麼。
@@ -247,7 +259,7 @@ final class StatusItemController {
     /// `isVisible` 仍然回 true，沒有錯誤也沒有 callback。
     /// 22pt 目前安全，但選單列愈擠愈可能中招 —— 中了要明講，否則會被當成 crash。
     private func checkWidthGuard() {
-        guard let y = item.button?.window?.frame.origin.y, y < 0 else { return }
+        guard let y = item.statusButton?.window?.frame.origin.y, y < 0 else { return }
         NSLog("QuotaMonster: 圖示被選單列空間擠掉了（window.origin.y = \(y)）。"
               + "請關掉一些選單列 app，或使用 Ice/Bartender 之類的工具整理。")
     }
@@ -258,7 +270,7 @@ final class StatusItemController {
         let rows = store.sessions.map { s in
             let id = s.session.sessionId
             return PanelRowSummary(s, finish: store.finishes[id],
-                                   headline: store.headline(of: id), idleSeconds: nil)
+                                   headline: store.headlines[id], idleSeconds: nil)
         }
         return GlyphTooltip.text(state, repliesToRead: GlyphTooltip.repliesToRead(rows))
     }
@@ -274,7 +286,7 @@ final class StatusItemController {
     var probeScreen: NSScreen? { currentScreen }
 
     @objc private func togglePanel() {
-        guard let button = item.button else { return }
+        guard let button = item.statusButton else { return }
         if popover.isShown {
             popover.performClose(nil)
         } else {
@@ -346,5 +358,5 @@ final class StatusItemController {
         return size
     }
 
-    private var currentScreen: NSScreen? { item.button?.window?.screen ?? NSScreen.main }
+    private var currentScreen: NSScreen? { item.statusButton?.window?.screen ?? NSScreen.main }
 }

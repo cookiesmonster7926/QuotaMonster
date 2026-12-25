@@ -392,15 +392,21 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
     → 不管註冊表報什麼都畫，歸「需要你」；完成標記過期不改變歸區。
   - 之後有別的 assistant 訊息（文字、`tool_use`、`thinking`）→ 不畫。
   - 兩邊都沒有證據（例如那一則接著要呼叫工具）→ 忙碌時不畫，其餘照畫。
-  - Rex pane 是 `working` → 不畫（`TurnHeadline.unlessPaneWorking`）；`done`／`idle`／`blocked`、
-    沒對到 pane、掃描過期都不改變上面的判斷。
+  - **判斷只看 transcript，Rex pane 的狀態不進來。** session 在等背景指令、monitor、MCP task 時
+    Rex 把 pane 報成 `working`（〔文件說〕Claude Code changelog 說這三種會列成紀錄；〔實測〕
+    註冊表是 `shell` 的那幾列，Rex 報的都是 `working`），所以它不是「這一輪又動起來」的證據。
+    曾經拿它藏那一行：「回合停了、背景還在跑、還在等使用者決定」的列會消失。
+    Rex 掃描目前在畫面上的用途只有來源標；pane 狀態只有 `--dump`／`--probe-rex` 印得出來。
   - 第一行是「不需要你」的列不因為剛完成而進「需要你」，照註冊表歸執行中或閒置，勾照畫。
+  - 註冊表在等待（等權限、被問問題）的列，名稱底下那一行寫它在等什麼
+    （`PanelCaption.needLine`），不寫上一句回覆。
+  - API 錯誤的合成訊息（`isApiErrorMessage`，或 `message.model` 是 `<synthetic>`）整行不看：
+    不更新、不清掉標記，也不算「之後又有活動」。
 
   曾經只看 status：講完超過 10 分鐘、註冊表還黏在 busy 的那一列會掉回「執行中」，
   沒回答的問題跟著消失。
   ⚠️ 已知的邊界（〔讀碼〕，沒有量過多常發生）：背景通知叫醒、第一行還沒寫進 transcript 之前，
-  舊的那句仍然畫著；被叫醒後只呼叫工具、沒有再寫字就收尾時，那句會消失；
-  Rex 在背景工作跑著時若回報 `working`，沒回答的那句也會被藏起來。
+  舊的那句仍然畫著；被叫醒後只呼叫工具、沒有再寫字就收尾時，那句會消失。
 - ⚠️ **「需要你」有兩個數字，定義不同，不要拿一個去對另一個：**
   - **圖示的警示**（`GlyphState.blockedSessions`，tooltip 的「N 個 session 在等你」）＝只算
     註冊表的等待（等權限、被問問題）。
@@ -1307,7 +1313,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 
 | 指令 | 它能證明什麼 | 它**不能**證明什麼 |
 |---|---|---|
-| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），`TurnHeadline.shown` 藏掉的註明「忙碌中，不畫」（字樣是舊的：之後又動過的也算在裡面；而且這裡不套 Rex pane 那一層），再加一行各種類個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
+| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），`TurnHeadline.shown` 藏掉的註明「忙碌中，不畫」（字樣是舊的：之後又動過的也算在裡面），再加一行各種類個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
 | `--render <dir> --dark` | 選單列圖示每個狀態長什麼樣（1x / 2x / 8x） | 它在真的選單列上會不會被別的項目擠掉 |
 | `--render-panel <f> --dark` | 面板剛打開（清單捲在最上面、照螢幕高度夾過）長什麼樣、自然高度幾 pt；整份清單另外輸出 `panel-rows.png`，並印出清單的估算高度與實際高度 | 捲動與按鈕按不按得到、`Menu` 之類離屏會壞的元件 |
 | `--render-panel … --demo-sections mixed\|expanded\|calm\|crowded\|finished\|arrived\|arrived-empty` | 「需要你／執行中／閒置」三區在各種情境下的版面（**合成**的 session，但經真的 `PanelSections` 與出貨的 view，會印出來說明）。`finished` 是剛完成的列；`arrived`／`arrived-empty` 模擬面板開著時有人開始等你（「＋N 個剛出現」）。加 `--visible-height <n>` 假裝螢幕可用高度是 n，看矮螢幕怎麼分高度 | 真的 session 會分到哪一區 —— 那要不帶 demo 跑；捲動時「還有 N 個在下面」的 N 會不會跟著變 |

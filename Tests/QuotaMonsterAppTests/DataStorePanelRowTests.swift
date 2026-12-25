@@ -43,7 +43,7 @@ struct DataStorePanelRowTests {
         return root
     }
 
-    @Test("閒置與等待帶得到標記、忙碌的不顯示；來源照資料層的判定")
+    @Test("閒置帶得到標記、等待寫它在等什麼、忙碌的不顯示；來源照資料層的判定")
     func rowsCarryHeadlineAndOrigin() throws {
         let h = try home()
         defer { try? FileManager.default.removeItem(at: h) }
@@ -61,7 +61,9 @@ struct DataStorePanelRowTests {
             }
         }
         #expect(needLine(Self.idle) == expected)
-        #expect(needLine(Self.waiting) == expected)
+        // 列帶得到標記，但那一行寫的是它現在在等什麼。
+        #expect(items[Self.waiting]?.headline != nil)
+        #expect(needLine(Self.waiting) == "INPUT · 它在問你問題")
         #expect(needLine(Self.busy) == nil)
 
         let sections = PanelSections(store.sessionListItems.map(\.summary))

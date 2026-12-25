@@ -11,6 +11,8 @@ import Foundation
 /// - 真人訊息 → nil：新的回合開始了，舊的那一句不再成立。「真人」的判準只有一份
 ///   （`TurnCompletionReader.isHuman`），`tool_result`、meta、背景通知都不清。
 /// - sidechain 的行整行不看。
+/// - API 錯誤的合成訊息（`isApiErrorMessage`，或 `message.model` 是 `<synthetic>`）整行不看：
+///   那是 Claude Code 自己寫的，不是一則回覆，不更新、不清掉、也不算「之後又動了」。
 ///
 /// ⚠️ 忙不忙不在這裡判斷，畫不畫由 `TurnHeadline.shown` 決定。
 public struct ReplyHeadline: Equatable, Sendable {
@@ -31,7 +33,9 @@ public struct ReplyHeadline: Equatable, Sendable {
         }
         guard d["type"] as? String == "assistant",
               let message = d["message"] as? [String: Any],
-              let blocks = message["content"] as? [[String: Any]] else { return }
+              let blocks = message["content"] as? [[String: Any]],
+              d["isApiErrorMessage"] as? Bool != true,
+              message["model"] as? String != "<synthetic>" else { return }
         let id = message["id"] as? String
         // 同一則訊息的其他行：不蓋掉第一行，也不算「之後的活動」。
         if let id, id == messageId { return }

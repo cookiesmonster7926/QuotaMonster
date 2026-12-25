@@ -45,6 +45,12 @@ public struct TurnHeadline: Equatable, Sendable {
     /// ⚠️ **transcript 的正面證據壓過註冊表的 status。** 註冊表是黏著的（規矩 21）：
     /// 講完好一陣子仍報 busy／shell，而完成標記只活 10 分鐘 —— 只看 status 的話，
     /// 還沒回答的「需要你決定」會在標記過期後從面板上消失。
+    ///
+    /// ⚠️ **判斷只看 transcript，Rex pane 的狀態刻意不進來。** session 在等背景指令、monitor、
+    /// MCP task 時 Rex 把 pane 報成 working（〔文件說〕Claude Code changelog 說這三種會列成紀錄；
+    /// 〔實測〕註冊表是 shell 的那幾列，Rex 報的都是 working），所以 pane working 不是
+    /// 「這一輪又動起來」的證據。拿它當證據，「回合停了、背景還在跑、還在等使用者決定」的列
+    /// 會被藏起來。曾經那樣做過。
     public static func shown(_ headline: TurnHeadline?, status: SessionRowStatus) -> TurnHeadline? {
         switch headline?.turn {
         case nil, .movedOn?: return nil
@@ -52,18 +58,6 @@ public struct TurnHeadline: Equatable, Sendable {
         // 兩邊都沒有證據：退回看 status，在跑的那一輪還沒講完。
         case .unsettled?:    return status == .busy ? nil : headline
         }
-    }
-
-    /// Rex pane 狀態是第二個證據：pane 是 working → 「要你決定／要你看」不算數。
-    /// done／idle／blocked 不改變 transcript 的判斷；不知道（沒有 pane、`rexStale`）也一樣。
-    ///
-    /// ⚠️ 「不需要你」不拿掉：它不畫字，作用是讓剛完成的列**不**進「需要你」。
-    public static func unlessPaneWorking(_ headline: TurnHeadline?,
-                                         placement: SessionPlacement?) -> TurnHeadline? {
-        guard headline?.kind != .noNeed, let placement, !placement.rexStale,
-              placement.rexPane?.state == .working
-        else { return headline }
-        return nil
     }
 
     private static let labels: [(String, Kind)] = [

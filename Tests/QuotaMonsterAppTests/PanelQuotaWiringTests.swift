@@ -143,7 +143,7 @@ struct PanelQuotaWiringTests {
     // ── 燒量的「現在」 ─────────────────────────────────────────
 
     /// 讀數的年紀停在 25 分鐘前，快取檔剛剛才重寫；歷史的最後一點也在 25 分鐘前。
-    @Test("閒置 25 分鐘：面板拿到的展望沒有最近燒量")
+    @Test("閒置 25 分鐘：面板拿到的展望沒有最近燒量，投射照讀數的時間算")
     func theShippedOutlookAsksAboutNow() throws {
         let home = tempHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -173,6 +173,9 @@ struct PanelQuotaWiringTests {
         store.refresh()
 
         let outlook = try #require(store.fiveHourOutlook)
+        // 投射的分母停在量到那個百分比的時刻：窗口 t-3h 開始、讀數在 t-25 分。
+        // 接成 `lastRefresh` 的話這裡是整整 3 小時。
+        #expect(abs(outlook.projection.elapsed - TimeInterval(3 * 3600 - 25 * 60)) < 5)
         guard case .refused(.staleTail(let staleness)) = outlook.burn else {
             Issue.record("應該是 staleTail，實際是 \(outlook.burn)")
             return

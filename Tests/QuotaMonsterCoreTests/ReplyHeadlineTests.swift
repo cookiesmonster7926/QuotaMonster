@@ -141,44 +141,44 @@ struct ReplyHeadlineTests {
         }
     }
 
-    // ── Rex pane 是第二個證據 ──────────────────────────────────
+    // ── API 錯誤的合成訊息 ─────────────────────────────────────
 
-    func placement(_ state: RexState?, stale: Bool = false) -> SessionPlacement {
-        SessionPlacement(origin: .rex,
-                         rexPane: state.map {
-                             RexPane(blockId: "block:1", sessionId: "session:1",
-                                     windowId: nil, state: $0)
-                         },
-                         rexStale: stale)
+    /// Claude Code 在 API 出錯時自己寫進 transcript 的一行。形狀照抄、內容是編的：
+    /// `isApiErrorMessage`、`model` 是 `<synthetic>`、`stop_reason` 是 `stop_sequence`。
+    /// 兩個記號分開給，才看得出各自守不守得住。
+    func apiError(_ s: String, id: String, flag: Bool = true,
+                  model: String = "<synthetic>") -> [String: Any] {
+        var d = text(s, id: id, stop: "stop_sequence")
+        if flag { d["isApiErrorMessage"] = true }
+        var message = d["message"] as? [String: Any] ?? [:]
+        message["model"] = model
+        d["message"] = message
+        return d
     }
 
-    @Test("pane 是 working → 要你的那兩種拿掉")
-    func workingPaneHides() {
-        let look = TurnHeadline(kind: .look, text: "示範乙", turn: .ended)
-        #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: placement(.working)) == nil)
-        #expect(TurnHeadline.unlessPaneWorking(look, placement: placement(.working)) == nil)
-    }
-
-    @Test("pane done／idle／blocked／unknown、過期或不知道 → 只看 transcript")
-    func otherPaneStatesKeep() {
-        for state in [RexState.done, .idle, .blocked(.question), .error, .unknown] {
-            #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: placement(state))
-                    == decideEnded)
-        }
-        #expect(TurnHeadline.unlessPaneWorking(decideEnded,
-                                               placement: placement(.working, stale: true))
+    @Test("合成訊息整行不看：標題與那一輪的狀態都不變",
+          arguments: [(true, "<synthetic>"), (true, "claude-fake"), (false, "<synthetic>")])
+    func syntheticLineIgnored(flag: Bool, model: String) {
+        let asked = text("需要你決定：示範甲", id: "m1", stop: "end_turn")
+        let error = apiError("假的錯誤訊息", id: "e1", flag: flag, model: model)
+        #expect(headline([asked, error]) == decideEnded)
+        #expect(headline([asked, toolUse(id: "m2"), error]) == decideMovedOn)
+        // 長得像固定句型也不拿它當標題。
+        #expect(headline([apiError("需要你看：假的", id: "e2", flag: flag, model: model)]) == nil)
+        // 不佔掉「目前是哪一則訊息」：之後同 id 的真訊息照常看。
+        #expect(headline([apiError("假的錯誤訊息", id: "m1", flag: flag, model: model), asked])
                 == decideEnded)
-        #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: placement(nil))
-                == decideEnded)
-        #expect(TurnHeadline.unlessPaneWorking(decideEnded, placement: nil) == decideEnded)
     }
 
-    /// 「不需要你」本來就不畫字，它的用途是讓剛完成的列不進「需要你」——
-    /// 拿掉它的話那一列反而會回到「需要你」。
-    @Test("pane working 不拿掉「不需要你」")
-    func workingPaneKeepsNoNeed() {
-        let noNeed = TurnHeadline(kind: .noNeed, text: "示範丙", turn: .ended)
-        #expect(TurnHeadline.unlessPaneWorking(noNeed, placement: placement(.working)) == noNeed)
+    @Test("isApiErrorMessage 是 false 的一般訊息照常更新")
+    func ordinaryLineStillCounts() {
+        var d = text("需要你看：示範乙", id: "m2", stop: "end_turn")
+        d["isApiErrorMessage"] = false
+        var message = d["message"] as? [String: Any] ?? [:]
+        message["model"] = "claude-fake"
+        d["message"] = message
+        #expect(headline([text("需要你決定：示範甲", id: "m1"), d])
+                == TurnHeadline(kind: .look, text: "示範乙", turn: .ended))
     }
 
     @Test("同一則訊息的第二個文字區塊不蓋掉第一行")

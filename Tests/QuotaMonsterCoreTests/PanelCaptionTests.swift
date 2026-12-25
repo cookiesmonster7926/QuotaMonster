@@ -48,10 +48,15 @@ struct PanelCaptionTests {
                 == "INPUT · 它在問你問題 · 2 個 agent 跟著停住")
     }
 
-    @Test("在等你又有 headline：要你的那種優先，「不需要你」不可以蓋掉在等你")
-    func waitingWithHeadline() {
-        #expect(line(.waiting(.inputNeeded), headline: Self.decide) == "需要你決定：甲")
-        #expect(line(.waiting(.inputNeeded), headline: Self.notMe) == "INPUT · 它在問你問題")
+    @Test("等權限或被問問題時寫它在等什麼，不被上一句回覆蓋掉",
+          arguments: [decide, look, notMe,
+                      TurnHeadline(kind: .decide, text: "甲", turn: .ended)])
+    func waitingBeatsHeadline(headline: TurnHeadline) {
+        #expect(line(.waiting(.permissionPrompt), headline: headline)
+                == "PERMISSION · 等待你批准一個工具呼叫")
+        #expect(line(.waiting(.inputNeeded), headline: headline) == "INPUT · 它在問你問題")
+        #expect(line(.waiting(.permissionPrompt), headline: headline, stalled: 3)
+                == "PERMISSION · 等待你批准一個工具呼叫 · 3 個 agent 跟著停住")
     }
 
     @Test("總計行用分區的數字")

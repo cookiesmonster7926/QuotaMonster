@@ -3,9 +3,10 @@ import Testing
 @testable import QuotaMonsterApp
 @testable import QuotaMonsterCore
 
-/// 「需要你」的兩份證據接到面板的那一段：transcript（`ReplyHeadline`）與 Rex pane。
+/// 「需要你」的證據接到面板的那一段：只看 transcript（`ReplyHeadline`）。
+/// Rex pane 報 working 不算反證 —— session 在等背景指令、monitor、MCP task 時它也是 working。
 /// 假家目錄、合成內容；pid 用測試行程自己的，掃描器換成替身 —— **不執行 rex**。
-@Suite("DataStore —— 回合停了沒有，看 transcript 與 Rex pane")
+@Suite("DataStore —— 回合停了沒有，只看 transcript")
 @MainActor
 struct DataStoreNeedsYouTests {
 
@@ -21,8 +22,8 @@ struct DataStoreNeedsYouTests {
         var monitors: [FakeMonitor] = []
     }
 
-    /// 註冊表黏著：回合已經 end_turn，仍報 busy。
-    private func home() throws -> URL {
+    /// 回合已經 end_turn，註冊表仍報 `status`（黏著的 busy，或背景指令在跑的 shell）。
+    private func home(status: String = "busy") throws -> URL {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("qm-needs-\(UUID().uuidString)")
         let sessions = root.appendingPathComponent(".claude/sessions")
@@ -35,7 +36,7 @@ struct DataStoreNeedsYouTests {
         let ms = Int(started.timeIntervalSince1970 * 1000)
         let entry = """
         {"pid":\(pid),"sessionId":"\(Self.id)","cwd":"/tmp/fake","startedAt":\(ms),\
-        "status":"busy","entrypoint":"claude-desktop"}
+        "status":"\(status)","entrypoint":"claude-desktop"}
         """
         try Data(entry.utf8).write(to: sessions.appendingPathComponent("0.json"))
         let line = """
@@ -51,12 +52,14 @@ struct DataStoreNeedsYouTests {
         return root
     }
 
+    /// root 與一筆 child（背景工作）同一個狀態。
     private func scan(_ state: RexState) -> RexScanOutcome {
-        .scanned(RexScan(hostId: "local", sessions: 1, blocks: [
+        let records = [nil, "task:fake"].map {
+            RexRecord(state: state, id: $0, updatedAt: nil, ownerPid: getpid(), app: "claude-code")
+        }
+        return .scanned(RexScan(hostId: "local", sessions: 1, blocks: [
             RexBlock(sessionId: "session:1", windowId: "window:1", blockId: "block:1",
-                     hostId: "local",
-                     records: [RexRecord(state: state, id: nil, updatedAt: nil,
-                                         ownerPid: getpid(), app: "claude-code")])
+                     hostId: "local", records: records)
         ], failedCalls: 0, skippedBlocks: 0))
     }
 
@@ -81,9 +84,9 @@ struct DataStoreNeedsYouTests {
         #expect(needLine(store) == "需要你決定：示範選項")
     }
 
-    @Test("pane working → 那一行拿掉、歸執行中；pane done／idle → 回「需要你」")
-    func paneEvidenceReachesThePanel() throws {
-        let h = try home()
+    @Test("註冊表 shell、pane 的 root 與 child 都 working、沒有完成標記：仍在「需要你」、那一行仍在")
+    func workingPaneDoesNotHide() throws {
+        let h = try home(status: "shell")
         defer { try? FileManager.default.removeItem(at: h) }
         let made = Made()
         let store = DataStore(home: h)
@@ -97,14 +100,15 @@ struct DataStoreNeedsYouTests {
         let monitor = try #require(made.monitors.first)
 
         monitor.onOutcome?(scan(.working))
-        #expect(needLine(store) == nil)
-        #expect(sections(store).running.map(\.id) == [Self.id])
-        #expect(sections(store).needsYou.isEmpty)
+        // 前提：pane 真的對上了、是新鮮的 working；完成標記不在。
+        #expect(store.placements[Self.id]?.rexPane?.state == .working)
+        #expect(store.placements[Self.id]?.rexStale == false)
+        #expect(store.sessionListItems.first?.finish == nil)
 
-        for state in [RexState.done, .idle, .blocked(.question)] {
-            monitor.onOutcome?(scan(state))
-            #expect(sections(store).needsYou.map(\.id) == [Self.id])
-            #expect(needLine(store) == "需要你決定：示範選項")
-        }
+        #expect(sections(store).needsYou.map(\.id) == [Self.id])
+        #expect(sections(store).running.isEmpty)
+        #expect(needLine(store) == "需要你決定：示範選項")
+        #expect(StatusItemController.tooltip(store.glyph, store: store)
+            .contains("1 個回覆在等你看"))
     }
 }

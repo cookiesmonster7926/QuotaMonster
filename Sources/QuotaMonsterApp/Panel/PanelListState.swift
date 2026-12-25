@@ -9,7 +9,7 @@ struct SessionListItem {
     let tree: AgentTree?
     let context: StatusLinePayload?
     let finish: SessionFinish?
-    /// 回覆第一行的標記（`DataStore.headline(of:)`）。畫不畫由 `TurnHeadline.shown` 決定。
+    /// 回覆第一行的標記（`DataStore.headlines`）。畫不畫由 `TurnHeadline.shown` 決定。
     var headline: TurnHeadline? = nil
     /// 來源（`DataStore.origin(of:)`）。`.unknown` 不畫標。
     var origin: SessionOrigin = .unknown
@@ -46,7 +46,7 @@ extension DataStore {
                 tree: trees[id],
                 context: statusLine[id],
                 finish: finishes[id],
-                headline: headline(of: id),
+                headline: headlines[id],
                 origin: origin(of: id),
                 idleSeconds: PanelCaption.idleSeconds(session: s, finish: finishes[id],
                                                       now: lastRefresh))
