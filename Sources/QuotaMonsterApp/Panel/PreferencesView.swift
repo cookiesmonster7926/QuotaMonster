@@ -3,7 +3,7 @@ import QuotaMonsterCore
 
 /// 偏好設定。
 ///
-/// ### ⚠️ 這裡只有八格，而那是設計不是省事
+/// ### ⚠️ 這裡只有九格，而那是設計不是省事
 /// 這個 app 有將近三十個門檻。被擋在外面的理由寫在 `Preferences` 的檔頭：
 /// 有量測撐著的界線不給調，兩個方向都無聲的常數也不給調。
 /// **一個好的設定介面的價值一半在於它拒絕暴露什麼。**
@@ -49,6 +49,8 @@ struct PreferencesView: View {
             Divider().opacity(0.5)
             remoteRow
             Divider().opacity(0.5)
+            rexRow
+            Divider().opacity(0.5)
             chartRow
             Divider().opacity(0.5)
             soundRow
@@ -59,7 +61,7 @@ struct PreferencesView: View {
             Divider().opacity(0.5)
             quotaRow
 
-            Text("這裡只有八項。其餘的門檻都有量測撐著 —— 調了會安靜地壞掉，所以它們不在這裡。")
+            Text("這裡只有九項。其餘的門檻都有量測撐著 —— 調了會安靜地壞掉，所以它們不在這裡。")
                 .font(.system(size: 9.5)).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -105,6 +107,26 @@ struct PreferencesView: View {
                     store.setShowsRemoteSessions(!store.showsRemoteSessions)
                 }
                 Text(store.showsRemoteSessions ? "開" : "關")
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(minWidth: 120, alignment: .leading)
+                Spacer()
+            }
+        }
+    }
+
+    // ── Rex ────────────────────────────────────────────────────
+
+    /// ⚠️ **同一類：它決定 app 會不會定時執行一個外部程式。** 預設開（讀回來的東西不離開這台機器，
+    /// 沒裝 Rex 的人一次都不會執行到）；關掉之後一次 `rex` 都不執行。
+    private var rexRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            label("讀取 Rex 的 session 狀態",
+                  "裝了 Rex 的話每 3 秒左右用唯讀指令問一次本機的 Rex，不連網；關掉就一次都不執行")
+            HStack(spacing: 8) {
+                cycleButton(store.readsRexStatus ? "checkmark.square" : "square") {
+                    store.setReadsRexStatus(!store.readsRexStatus)
+                }
+                Text(store.readsRexStatus ? "開" : "關")
                     .font(.system(size: 11, design: .monospaced))
                     .frame(minWidth: 120, alignment: .leading)
                 Spacer()

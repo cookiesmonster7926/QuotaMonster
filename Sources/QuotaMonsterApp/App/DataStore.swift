@@ -5,7 +5,8 @@ import QuotaMonsterCore
 /// 應用程式的單一資料來源。
 ///
 /// **零 token。** 額度與本機 session 全部是讀既有的檔案（例外都可以關掉：有沒有新版問 GitHub，
-/// 見 `ReleaseChecker`；遠端機器的 session 執行 herdr，見 `RemoteMonitor`，預設關）：
+/// 見 `ReleaseChecker`；遠端機器的 session 執行 herdr，見 `RemoteMonitor`，預設關；
+/// 裝了 Rex 就定時用唯讀腳本問本機的 Rex，見 `RexMonitor`，預設開、不連網）：
 /// 額度有兩個來源（見下），session 來自 `~/.claude/sessions/`，agent 樹來自
 /// `~/.claude/projects/<slug>/<sessionId>/subagents/`。
 ///
@@ -39,6 +40,9 @@ final class DataStore {
     private(set) var statusLinePayloadCount = 0
     private(set) var sessions: [LiveSession] = []
     private(set) var trees: [String: AgentTree] = [:]      // sessionId → tree
+    /// sessionId → 從哪裡開的，以及（在 Rex 裡的話）pane 的狀態與 id。
+    /// ⚠️ 只帶著資料：BUSY／IDLE／等待仍然只看註冊表。
+    private(set) var placements: [String: SessionPlacement] = [:]
     /// sessionId → 它剛剛講完的那一輪。見 `SessionFinish`。
     private(set) var finishes: [String: SessionFinish] = [:]
     private(set) var lastRefresh = Date.distantPast
@@ -419,6 +423,61 @@ final class DataStore {
     /// 只給 `--render-panel --demo-remote` 用：塞一份**合成**的追蹤狀態（走同一個 `RemoteTracker`）。
     func seedSyntheticRemote(_ t: RemoteTracker) { remoteTracker = t }
 
+    // ── 來源與 Rex ─────────────────────────────────────────────
+
+    /// ⚠️ 只有真的 `start()` 過的 app 才有。診斷指令的來源判定只靠行程鏈與註冊表
+    /// （`--dump` 例外：它自己掃一次，走同一支 `RexMonitor.scan`）。
+    @ObservationIgnored private var rexMonitor: (any RexPolling)?
+    @ObservationIgnored private var origins = SessionOriginTracker()
+    /// 建掃描器的地方。測試換成替身（真的那一支會執行 `rex`）。
+    @ObservationIgnored var makeRexMonitor: @MainActor (URL) -> any RexPolling = { RexMonitor(home: $0) }
+
+    func origin(of sessionId: String) -> SessionOrigin { placements[sessionId]?.origin ?? .unknown }
+
+    /// 要不要問 Rex。預設開，見 `Preferences.readsRexStatus`。
+    var readsRexStatus: Bool { preferences.rexStatusOn }
+
+    func setReadsRexStatus(_ on: Bool) {
+        var p = preferences
+        p.readsRexStatus = on
+        setPreferences(p)
+        if on {
+            // 只有在跑的 app（有計時器）才啟動；診斷建的 DataStore 按了也不執行 rex。
+            if timer != nil { startRex() }
+        } else {
+            stopRex()
+            // pane 的證據跟著作廢，來源退回行程鏈與 entrypoint。
+            origins.scanningStopped()
+            updatePlacements()
+        }
+    }
+
+    private func startRex() {
+        guard rexMonitor == nil else { return }
+        let m = makeRexMonitor(home)
+        m.onOutcome = { [weak self] outcome in
+            guard let self else { return }
+            origins.scanned(outcome, pids: sessions.map(\.session.pid))
+            updatePlacements()
+        }
+        rexMonitor = m
+        m.start()
+    }
+
+    private func stopRex() {
+        rexMonitor?.onOutcome = nil
+        rexMonitor?.stop()
+        rexMonitor = nil
+    }
+
+    private func updatePlacements() {
+        let next = origins.placements(for: sessions) {
+            SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
+        }
+        // 3 秒一拍；沒變就不驚動畫面。
+        if next != placements { placements = next }
+    }
+
     /// 切換版面。⚠️ 走 `setPreferences` 所以會落地 —— 這是使用者直接下的指令。
     func setPanelStyle(_ s: PanelStyle) {
         var p = preferences
@@ -493,10 +552,13 @@ final class DataStore {
         // .common 模式，才不會在選單追蹤時停住。
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        // 放在第一次 `refresh()` 之後：掃描結果要對著活著的 session。
+        // 偏好關掉的話一次 `rex` 都不執行。
+        if readsRexStatus { startRex() }
     }
 
-    /// 結束 app 時呼叫。⚠️ 遠端也要停：在途的 herdr 收掉，不留子行程（code review）。
-    func stop() { timer?.invalidate(); timer = nil; stopRemote() }
+    /// 結束 app 時呼叫。⚠️ 遠端也要停：在途的 herdr 收掉，不留子行程（code review）。Rex 同理。
+    func stop() { timer?.invalidate(); timer = nil; stopRemote(); stopRex() }
 
     func attach(presenter: NotificationPresenting) { self.presenter = presenter }
 
@@ -708,6 +770,7 @@ final class DataStore {
                                                          .map(\.session.sessionId)))
         }
 
+        updatePlacements()
         lastRefresh = now
     }
 }
