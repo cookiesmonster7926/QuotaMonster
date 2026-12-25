@@ -9,10 +9,9 @@ struct SessionListItem {
     let tree: AgentTree?
     let context: StatusLinePayload?
     let finish: SessionFinish?
-    /// 回覆第一行的標記。真資料目前一律 nil（還沒有接 transcript），所以不會有假的 headline。
+    /// 回覆第一行的標記（`DataStore.headlines`）。忙碌時不畫，判斷在 `TurnHeadline.shown`。
     var headline: TurnHeadline? = nil
-    /// 來源。資料層已經判定（`DataStore.origin(of:)`），但**還沒接到面板**：
-    /// 真資料目前一律 `.unknown`，不畫標。
+    /// 來源（`DataStore.origin(of:)`）。`.unknown` 不畫標。
     var origin: SessionOrigin = .unknown
     let idleSeconds: TimeInterval?
 
@@ -47,6 +46,8 @@ extension DataStore {
                 tree: trees[id],
                 context: statusLine[id],
                 finish: finishes[id],
+                headline: headlines[id],
+                origin: origin(of: id),
                 idleSeconds: PanelCaption.idleSeconds(session: s, finish: finishes[id],
                                                       now: lastRefresh))
         }

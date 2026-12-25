@@ -1,0 +1,40 @@
+import Foundation
+
+/// 一份母 transcript 裡「最後一則 assistant 文字訊息」的標記（`TurnHeadline`）。
+///
+/// 往前掃的時候順手記（掛在 `TranscriptFacts` 上），不另外讀檔。
+///
+/// - 每遇到一則有文字的 assistant 訊息就更新；那一則不是固定句型 → nil，不沿用更早的。
+/// - 只有 `tool_use`／`thinking` 的不算：不清掉、也不拿它當標記。
+/// - 真人訊息 → nil：新的回合開始了，舊的那一句不再成立。「真人」的判準只有一份
+///   （`TurnCompletionReader.isHuman`），`tool_result`、meta、背景通知都不清。
+/// - sidechain 的行整行不看。
+///
+/// ⚠️ 忙不忙不在這裡判斷，畫不畫由 `TurnHeadline.shown` 決定。
+public struct ReplyHeadline: Equatable, Sendable {
+
+    public private(set) var headline: TurnHeadline?
+    /// 決定了 `headline` 的那一則訊息。一則訊息會拆成好幾行（一行一個區塊），
+    /// 「第一個非空行」在它的第一個文字區塊裡。
+    private var messageId: String?
+
+    public init() {}
+
+    public mutating func ingest(_ d: [String: Any]) {
+        guard d["isSidechain"] as? Bool != true else { return }
+        if TurnCompletionReader.isHuman(d) {
+            headline = nil
+            messageId = nil
+            return
+        }
+        guard d["type"] as? String == "assistant",
+              let message = d["message"] as? [String: Any],
+              let blocks = message["content"] as? [[String: Any]] else { return }
+        let texts = blocks.lazy.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+        guard let text = texts.first(where: { $0.contains { !$0.isWhitespace } }) else { return }
+        let id = message["id"] as? String
+        if let id, id == messageId { return }
+        messageId = id
+        headline = TurnHeadline.parse(text)
+    }
+}

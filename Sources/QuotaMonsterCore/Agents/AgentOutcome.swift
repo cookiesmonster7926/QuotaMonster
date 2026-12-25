@@ -50,6 +50,8 @@ public struct TranscriptFacts: Equatable, Sendable {
     /// 這一輪是誰開的。往前掃的時候順手記 —— 回合起點不必再從尾端往回搆
     /// （第三節第 33 條）。它跟著這份事實一起在 transcript 被重寫時重來。
     public private(set) var opener = TurnOpener()
+    /// 最後一則回覆的標記（面板那一列名稱下的字）。同樣順手記、同樣跟著重寫重來。
+    public private(set) var reply = ReplyHeadline()
 
     public init() {}
 
@@ -66,6 +68,7 @@ public struct TranscriptFacts: Equatable, Sendable {
         collectSpawn(d)
         collectNotification(d)
         opener.ingest(d)
+        reply.ingest(d)
     }
 
     // ── tool_use ───────────────────────────────────────────────

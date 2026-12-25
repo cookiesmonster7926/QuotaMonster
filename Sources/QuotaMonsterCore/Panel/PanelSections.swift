@@ -63,9 +63,7 @@ public struct PanelSections: Equatable, Sendable {
     /// 在等你，或回覆第一行明著要你決定／要你看。
     private static func isAsking(_ row: PanelRowSummary) -> Bool {
         if row.needsHuman { return true }
-        // 在跑的那一輪還沒講完，手上的 headline 是上一輪的。
-        if row.status == .busy { return false }
-        switch row.headline?.kind {
+        switch TurnHeadline.shown(row.headline, status: row.status)?.kind {
         case .decide?, .look?: return true
         default:               return false
         }

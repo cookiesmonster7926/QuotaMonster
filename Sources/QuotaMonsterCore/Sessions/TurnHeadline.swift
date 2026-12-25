@@ -26,6 +26,12 @@ public struct TurnHeadline: Equatable, Sendable {
         self.text = text
     }
 
+    /// 這一列現在該不該帶著這個標記。在跑的那一輪還沒講完，手上那一句是上一輪的。
+    /// 歸區（`PanelSections`）、畫那一行（`PanelCaption.needLine`）與 `--dump` 都問這一支。
+    public static func shown(_ headline: TurnHeadline?, status: SessionRowStatus) -> TurnHeadline? {
+        status == .busy ? nil : headline
+    }
+
     private static let labels: [(String, Kind)] = [
         ("需要你決定", .decide), ("需要你看", .look), ("不需要你", .noNeed),
     ]

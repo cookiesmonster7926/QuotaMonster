@@ -33,11 +33,14 @@ public struct TranscriptLedger: Sendable {
         return watcher.update(url)
     }
 
-    /// 結束這一拍：補讀完成偵測要看、但這一拍還沒讀過的那些，回答各自的回合起點，
-    /// 然後放掉這一拍沒有人讀的 —— session 死了之後它的事實沒有人會再問，
+    /// `url` 這份 transcript 最後一則回覆的標記（`LineWatcher.headline`）。
+    public func headline(of url: URL) -> TurnHeadline? { watcher.headline(of: url) }
+
+    /// 結束這一拍：補讀呼叫端要看（回合起點、回覆標記）、但這一拍還沒讀過的那些，
+    /// 回答各自的回合起點，然後放掉這一拍沒有人讀的 —— session 死了之後它的事實沒有人會再問，
     /// 而一份 16.1MB transcript 的 `toolUseIds` 不是可以忽略的記憶體。
     ///
-    /// ⚠️ 沒有開完成偵測的呼叫端也要呼叫它（傳空的），否則永遠不清。
+    /// ⚠️ 沒有要補讀的呼叫端也要呼叫它（傳空的），否則永遠不清。
     ///
     /// - Parameter paths: sessionId → transcript。
     /// - Returns: sessionId → 回合起點。沒有那一格 ＝ 那份 transcript 從沒讀到過

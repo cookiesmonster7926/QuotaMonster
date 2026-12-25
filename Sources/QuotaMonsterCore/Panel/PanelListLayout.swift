@@ -44,6 +44,9 @@ public enum PanelListLayout {
     /// 會剩這麼多還放不下的，是比一般的卡高很多的列（agent 很多），不露就空一大塊。
     public static let minPeek: CGFloat = spacing + rowPadding + rowHeader + needLine + contextLine
 
+    /// 一區的第一列放不下整列時，至少這麼多才露：上面的間距、卡的上邊距與名稱那一行。
+    public static let namePeek: CGFloat = spacing + rowPadding / 2 + rowHeader
+
     /// 一列畫幾行。
     public struct RowShape: Equatable, Sendable {
         public let hasNeedLine: Bool
@@ -93,7 +96,9 @@ public enum PanelListLayout {
             }
             let budget = room - moreLine
             let whole = rowBottoms.last { $0 <= budget + slack } ?? 0
-            let scroll = budget - whole >= minPeek - slack ? budget : whole
+            // 一整列都放不下時門檻降到名稱那一行：露出是誰，好過整區一列都沒有、也捲不到。
+            let peek = whole == 0 ? namePeek : minPeek
+            let scroll = budget - whole >= peek - slack ? budget : whole
             return Fit(header: header, scroll: scroll, hasMoreLine: true)
         }
 
@@ -103,6 +108,9 @@ public enum PanelListLayout {
             let edge = max(0, offset) + visible + slack
             return rowBottoms.filter { $0 > edge }.count
         }
+
+        /// 這一區有列，但分到的高度一點都露不出來。
+        fileprivate func showsNothing(_ fit: Fit) -> Bool { !rowBottoms.isEmpty && fit.scroll <= 0 }
 
         /// 只露 `rows` 列時的高度。
         fileprivate func showing(_ rows: Int) -> CGFloat {
@@ -157,28 +165,30 @@ public enum PanelListLayout {
 
         /// 版面給了整份清單 `available` 這麼高時，每一區多高。
         ///
-        /// 先後順序：摘要列與上半兩區的區標（含「還有 N 個」）→ 閒置的保底（區標是摘要列，
-        /// 再加 `idleFloorRows` 列）→ 「執行中」的保底 → 「需要你」→ 「執行中」剩下的 →
-        /// 剩下的全給閒置。**閒置是最不重要的一區**，展開它不可以把上面的列擠掉。
+        /// 先後順序：摘要列、各區的區標與「還有 N 個」→ 「需要你」的第一列 → 「執行中」的第一列 →
+        /// 閒置的保底（`idleFloorRows` 列）→ 「需要你」剩下的 → 「執行中」剩下的 → 剩下的全給閒置。
+        /// **閒置是最不重要的一區**：上面有哪一區一列都沒露出時，它只有那一行「還有 N 個」。
         ///
         /// 「執行中」的保底是它的第一列：沒有保底的話，「需要你」一多，那一區的捲動區高度
-        /// 是 0，整區看不到也捲不到。但「需要你」的第一列比它優先（兩個保底放不下時）。
-        /// 第一列高到放不下（agent 很多）就只保底 `minPeek` 那一截，不為它收掉「需要你」的列。
+        /// 是 0，整區看不到也捲不到。第一列放不下整列就退到一截：高到放不下的（agent 很多）
+        /// 保底 `minPeek`，剩得更少就只露到名稱（`namePeek`）。不為它收掉「需要你」的第一列。
         public func fitted(into available: CGFloat) -> Plan {
             let lists = available - summary - gap
-            let floor = idle.showing(idleFloorRows)
-            let reserved = max(0, min(floor, lists - needsYou.minimum - running.minimum))
-            let upper = lists - reserved
-            // 「需要你」留了一列之後，剩下給「執行中」保底的高度。
-            let runRoom = upper - needsYou.showing(1)
+            // 閒置展開時，它那一行「還有 N 個」先扣掉。
+            let runRoom = lists - needsYou.showing(1) - idle.minimum
             let firstRow = running.showing(1)
             let runFloor = firstRow <= runRoom + slack ? firstRow
                 : running.header + minPeek + moreLine
             // 用收過的高度去扣：保底收不出東西的時候，那段高度還給「需要你」。
             let kept = running.fitted(into: min(runFloor, runRoom))
+            let floor = min(idle.showing(idleFloorRows), lists - needsYou.showing(1) - kept.total)
+            let reserved = running.showsNothing(kept) ? idle.minimum : max(idle.minimum, floor)
+            let upper = lists - reserved
             let needs = needsYou.fitted(into: upper - kept.total)
             let run = running.fitted(into: upper - needs.total)
-            let idleFit = idle.fitted(into: lists - needs.total - run.total)
+            let starved = needsYou.showsNothing(needs) || running.showsNothing(run)
+            let idleFit = idle.fitted(into: starved ? idle.minimum
+                                      : lists - needs.total - run.total)
             return Plan(needsYou: needs, running: run, idle: idleFit, gap: gap, summary: summary)
         }
     }

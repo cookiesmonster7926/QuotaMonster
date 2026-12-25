@@ -205,15 +205,39 @@ enum Dump {
             SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
         }
 
+        // 回覆第一行的標記：與 app 同一支（`TranscriptLedger` → `ReplyHeadline`）。
+        // ⚠️ 只印種類，不印文字 —— 那是回覆內容。
+        var ledger = TranscriptLedger()
+        let transcriptFiles = Dictionary(live.compactMap { s in
+            resolverForTitles.transcript(sessionId: s.session.sessionId,
+                                         projectsRoot: projectsForTitles)
+                .map { (s.session.sessionId, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        _ = ledger.closeTick(completion: transcriptFiles)
+        let headlines = transcriptFiles.compactMapValues { ledger.headline(of: $0) }
+        var headlineCounts: [String: Int] = [:]
+        var hidden = 0
+
         for s in live {
             let mark = s.needsHuman ? "⏸" : (s.isWorking ? "▶" : "·")
             let reason = s.waitingFor.map { "  ← \($0.rawValue)" } ?? ""
             let name = shownName(s.session)
             let placement = placements[s.session.sessionId]
             let pane = placement?.rexPane.map { " · \(describe($0.state))" } ?? ""
+            let headline = headlines[s.session.sessionId]
+            let kind = describe(headline?.kind)
+            headlineCounts[kind, default: 0] += 1
+            // 這裡沒有完成偵測（沒有完成標記），狀態只看註冊表。
+            let isHidden = headline != nil && TurnHeadline.shown(
+                headline, status: SessionRowStatus(session: s, finish: nil)) == nil
+            if isHidden { hidden += 1 }
             print("  \(mark) \(name.padded(14)) \(s.project.padded(22)) "
-                  + "pid \(s.session.pid)  [\(describe(placement?.origin ?? .unknown))\(pane)]\(reason)")
+                  + "pid \(s.session.pid)  [\(describe(placement?.origin ?? .unknown))\(pane)]"
+                  + "  標題 \(kind)\(isHidden ? "（忙碌中，不畫）" : "")\(reason)")
         }
+        print("標題     " + ["decide", "look", "noNeed", "—"].map {
+            "\($0) \(headlineCounts[$0, default: 0])"
+        }.joined(separator: " · ") + "（其中 \(hidden) 個忙碌中、不畫）")
         switch rex {
         case nil:
             print("Rex      Rex 掃描已在偏好設定關閉（沒有 pane 狀態；標成 Rex 的只靠父行程鏈）")
@@ -331,6 +355,15 @@ enum Dump {
         case .terminal: return "終端機"
         case .unknown:  return "來源不明"
         default:        return origin.shortLabel
+        }
+    }
+
+    static func describe(_ kind: TurnHeadline.Kind?) -> String {
+        switch kind {
+        case .decide: return "decide"
+        case .look:   return "look"
+        case .noNeed: return "noNeed"
+        case nil:     return "—"
         }
     }
 

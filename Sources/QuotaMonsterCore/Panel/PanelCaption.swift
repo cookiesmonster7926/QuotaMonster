@@ -16,9 +16,11 @@ public enum PanelCaption {
     /// - 在等你而沒有那樣的 headline：說在等什麼、有幾隻 agent 跟著停住。
     public static func needLine(session: LiveSession, finish: SessionFinish?,
                                 headline: TurnHeadline?, stalledAgents: Int) -> String? {
-        let asked: String? = switch headline?.kind {
-        case .decide?: "需要你決定：\(headline!.text)"
-        case .look?:   "需要你看：\(headline!.text)"
+        let shown = TurnHeadline.shown(headline,
+                                       status: SessionRowStatus(session: session, finish: finish))
+        let asked: String? = switch shown?.kind {
+        case .decide?: "需要你決定：\(shown!.text)"
+        case .look?:   "需要你看：\(shown!.text)"
         default:       nil
         }
         if session.needsHuman {
@@ -29,7 +31,7 @@ public enum PanelCaption {
             // 說出後果，不只說出存在。
             return stalledAgents > 0 ? "\(what) · \(stalledAgents) 個 agent 跟著停住" : what
         }
-        return SessionRowStatus(session: session, finish: finish) == .busy ? nil : asked
+        return asked
     }
 
     /// 清單區標右側那一行。

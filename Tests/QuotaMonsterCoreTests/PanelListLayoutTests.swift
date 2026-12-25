@@ -117,10 +117,62 @@ struct PanelListLayoutTests {
 
     @Test("執行中保底收不出任何列的時候，那段高度還給「需要你」")
     func unusedFloorGoesBack() {
-        // 135…151：放不下「兩區各一列」（152）。需要你兩列要 98 ＋ 8 ＋ 30 ＝ 136。
-        let plan = lists(rows(2), rows(5)).fitted(into: 147)
+        // 需要你一列 72 ＋ 間距 8 之後只剩 60，連執行中第一列的名稱（14＋33＋16）都露不出。
+        // 需要你兩列要 98 ＋ 8 ＋ 30 ＝ 136。
+        let plan = lists(rows(2), rows(5)).fitted(into: 140)
         #expect(plan.needsYou == fit(84, more: false))
         #expect(plan.running == fit(0, more: true))
+    }
+
+    // ── 保底：第一列露不出整列時露名稱那一行 ───────────────────
+
+    @Test("第一列放不下整列：露到名稱那一行為止，不是整區 0 列")
+    func firstRowShowsItsNameLine() {
+        #expect(L.namePeek == 33)
+        let card = L.RowShape(hasNeedLine: true, hasContextLine: true)          // 70
+        let h = lists([], rows(3, card))
+        // 區標 14 ＋ 名稱 33 ＋ 那一行 16
+        #expect(h.fitted(into: 63).running == fit(33, more: true))
+        #expect(h.fitted(into: 62).running == fit(0, more: true))
+    }
+
+    /// 矮螢幕＋遠端區＋閒置展開：以前是執行中 0 列、閒置好幾列。
+    @Test("閒置不可以在上面有一區一列都沒露出時佔走高度")
+    func idleNeverOutranksAnEmptyUpperZone() {
+        let card = L.RowShape(hasNeedLine: true, hasContextLine: true)          // 70
+        let busy = L.RowShape(hasContextLine: true, detailLines: 2)             // 87
+        for h in [lists(rows(2, card), [busy] + rows(2), idle: 8, expanded: true),
+                  lists(rows(2, card), rows(3, card), idle: 8, expanded: true),
+                  lists(rows(1), rows(3), idle: 8, expanded: true),
+                  lists(rows(3, card), [], idle: 8, expanded: true),
+                  lists([], rows(3, card), idle: 8, expanded: true)] {
+            for available in stride(from: CGFloat(0), through: 900, by: 1) {
+                let plan = h.fitted(into: available)
+                guard plan.idle.scroll >= L.compactRow else { continue }
+                if !h.needsYou.rowBottoms.isEmpty {
+                    #expect(plan.needsYou.scroll >= L.namePeek, "需要你 \(available)")
+                }
+                if !h.running.rowBottoms.isEmpty {
+                    #expect(plan.running.scroll >= L.namePeek, "執行中 \(available)")
+                }
+            }
+        }
+    }
+
+    @Test("高度不夠三區都露時，執行中的第一列排在閒置的保底前面")
+    func runningFloorOutranksIdleFloor() {
+        let card = L.RowShape(hasNeedLine: true, hasContextLine: true)          // 70
+        let busy = L.RowShape(hasContextLine: true, detailLines: 2)             // 87
+        let h = lists(rows(2, card), [busy] + rows(2), idle: 8, expanded: true)
+        // 摘要 30 ＋ 間距 8 ＋ 需要你一列 108 ＋ 執行中名稱 72 ＋ 閒置那一行 16 ＝ 234。
+        let plan = h.fitted(into: 234)
+        #expect(plan.needsYou == fit(78, more: true))
+        #expect(plan.running == fit(42, more: true))
+        #expect(plan.idle == fit(header: 0, 0, more: true))
+        #expect(plan.total == 234)
+        // 高一點：執行中先補到它第一列的整列，閒置還是那一行字。
+        #expect(h.fitted(into: 270).running == fit(78, more: true))
+        #expect(h.fitted(into: 270).idle == fit(header: 0, 0, more: true))
     }
 
     // ── 每一個非空的區都保底一列 ───────────────────────────────
@@ -163,8 +215,11 @@ struct PanelListLayoutTests {
         // 需要你一列 108 ＋ 間距 8 ＋ 執行中一列 72 ＝ 188
         #expect(h.fitted(into: 188).needsYou == fit(78, more: true))
         #expect(h.fitted(into: 188).running == fit(42, more: true))
+        // 整列放不下 → 執行中只露名稱那一截；再矮（需要你之後剩不到 63）就是 0。
         #expect(h.fitted(into: 187).needsYou == fit(78, more: true))
-        #expect(h.fitted(into: 187).running == fit(0, more: true))
+        #expect(h.fitted(into: 187).running == fit(41, more: true))
+        #expect(h.fitted(into: 178).needsYou == fit(78, more: true))
+        #expect(h.fitted(into: 178).running == fit(0, more: true))
     }
 
     @Test("執行中是空的：不保留任何高度給它")
@@ -240,7 +295,8 @@ struct PanelListLayoutTests {
     @Test("上半極高：閒置仍有保底的兩列")
     func idleKeepsItsFloor() {
         let h = lists(rows(20), rows(20), idle: 30, expanded: true)
-        for available in [CGFloat(200), 500, 800] {
+        // 240 ＝ 摘要 30 ＋ 間距 8 ＋ 兩區各一列 144 ＋ 閒置保底 58。
+        for available in [CGFloat(240), 500, 800] {
             let plan = h.fitted(into: available)
             #expect(plan.idle == fit(header: 0, 42, more: true), "\(available)")
             #expect(plan.total <= available, "\(available)")
@@ -279,6 +335,7 @@ struct PanelListLayoutTests {
         #expect(lists([], [huge]).fitted(into: 200).running == fit(170, more: true))
     }
 
+    /// 例外只有第一列：它放不下整列時露名稱那一行（`namePeek`），不然整區一列都沒有。
     @Test("露半列只在剩下的比一張一般的卡還高時；否則收到整列")
     func ordinaryRowsAreNeverSliced() {
         #expect(L.minPeek == 78)
@@ -287,10 +344,11 @@ struct PanelListLayoutTests {
             let h = lists(rows(3, shape), rows(5, shape), idle: 30, expanded: true)
             for available in stride(from: CGFloat(0), through: 900, by: 1) {
                 let plan = h.fitted(into: available)
-                #expect(([0] + h.needsYou.rowBottoms).contains(plan.needsYou.scroll)
-                        || !plan.needsYou.hasMoreLine, "\(available)")
-                #expect(([0] + h.running.rowBottoms).contains(plan.running.scroll)
-                        || !plan.running.hasMoreLine, "\(available)")
+                for (block, f) in [(h.needsYou, plan.needsYou), (h.running, plan.running)] {
+                    let namePeekOfFirstRow = f.scroll >= L.namePeek && f.scroll < block.rowBottoms[0]
+                    #expect(([0] + block.rowBottoms).contains(f.scroll)
+                            || namePeekOfFirstRow || !f.hasMoreLine, "\(available)")
+                }
             }
         }
     }
