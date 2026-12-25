@@ -55,6 +55,10 @@ final class DataStore {
         return QuotaThresholds(critical: c, tight: t)
     }
 
+    /// ctx 壓力的黃／紅門檻 —— 與 `quotaThresholds` 同一個做法：解析一次，消費者共用。
+    /// 解析規則（兩格各自 `?? 預設`）在 Core 的 `ContextThresholds.init(_:)`。
+    var contextThresholds: ContextThresholds { ContextThresholds(preferences) }
+
     var runningAgents: Int { trees.values.reduce(0) { $0 + $1.runningAgentCount } }
     var summary: SessionSummary { SessionSummary(sessions) }
     var glyph: GlyphState {
@@ -106,6 +110,13 @@ final class DataStore {
     /// 代價：app 每次啟動要把每個活著的 session 的 transcript 重掃一次。
     /// 〔實測〕那是 `--bench-refresh` 的「第一拍」，之後每拍接近零。
     private var transcripts = TranscriptWatcher()
+    /// workflow 的 `journal.jsonl` 的增量游標 + 累積的事實。
+    ///
+    /// 與 `transcripts` 同一套機器、同一條「只活在行程記憶體裡」的理由。
+    /// ⚠️ 名單不是這裡決定的：journal 要不要讀，是 `AgentTreeBuilder` 在新鮮度閘
+    /// **之後**才決定的（死掉的 workflow 一個 byte 都不讀），所以清理用 `sweep()`
+    /// ——「這一拍沒有人問過的就放掉」——而不是 `keep(only:)`。
+    private var journals = WorkflowJournalWatcher()
     private let completionReader = TurnCompletionReader()
     /// 沉澱窗狀態機。I/O 兩支注入、回合起點當資料傳進去，所以它本身是純的、測得到。
     @ObservationIgnored private lazy var completionTracker = CompletionTracker(
@@ -298,6 +309,22 @@ final class DataStore {
     func seedSyntheticUpdate(_ status: UpdateStatus) {
         updateCaption = UpdateCaption.text(status, lastSuccess: Date(), now: Date())
         if case .available(_, let url) = status { updateURL = url } else { updateURL = nil }
+    }
+
+    /// 合成的 session 與 agent 樹，只給 `--probe-panel-clamp` 用（造出「內容比螢幕高」）。
+    ///
+    /// ⚠️ 不是只塞一次：popover 展開時 `PanelView.task` 會呼叫 `refresh()`，
+    /// 那一拍會把 session 換回註冊表讀到的。所以 `refresh()` 看到它就用它，
+    /// 不讀註冊表、也不建樹 —— session 清單不會一半真一半假。
+    /// ⚠️ 只有 session 與 agent 樹是合成的：這個分支在讀完額度、歷史**之後**才 return，
+    /// 所以額度區、新鮮度說明、每日長條仍是這台機器當下的資料。
+    /// 診斷端要把「這是合成的」印出來（規矩 28）。
+    @ObservationIgnored private var syntheticSessions: (sessions: [LiveSession],
+                                                        trees: [String: AgentTree])?
+    func seedSyntheticSessions(_ sessions: [LiveSession], trees: [String: AgentTree]) {
+        syntheticSessions = (sessions, trees)
+        self.sessions = sessions
+        self.trees = trees
     }
 
     /// 合成一個「已經三天問不到」。同上，只給診斷用。
@@ -515,6 +542,13 @@ final class DataStore {
             lastHistoryPrune = now
         }
 
+        if let synthetic = syntheticSessions {
+            sessions = synthetic.sessions
+            trees = synthetic.trees
+            lastRefresh = now
+            return
+        }
+
         let raw = registry.read(directory: home.appendingPathComponent(".claude/sessions"))
         sessions = SessionStateResolver().resolve(raw)
 
@@ -527,10 +561,14 @@ final class DataStore {
             built[s.session.sessionId] = treeBuilder.build(
                 paths: paths, sessionId: s.session.sessionId,
                 facts: transcripts.update(paths.transcript),
+                journals: &journals,
                 sessionStartedAt: s.session.startedAt, now: now)
             watched.insert(paths.transcript)
         }
         trees = built
+        // 這一拍建樹時沒有人問過的 journal 就放掉。`transcripts` 不在這裡清：
+        // 完成偵測還要補讀，清理排在它後面。
+        journals.sweep()
 
         // 完成偵測。**在通知之前**，因為選單列的 glyph 要讀 `finishes`。
         if detectsCompletions {

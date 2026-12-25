@@ -21,7 +21,10 @@
 ## 這是什麼
 
 macOS 選單列 app（Swift 6 / AppKit / SwiftPM），看 Claude Code 的額度與 session。
-**零 token、零行程、零網路** —— 全部是讀既有的檔案。
+**零 token、零行程** —— 全部是讀既有的檔案。
+⚠️ 0.4.0 起**不再是零網路**：`ReleaseChecker.swift` 會對 GitHub 發一個 GET 查新版，
+偏好設定可關。〔讀碼〕全 `Sources/` 只有這個檔案碰 `URLSession`；
+完整說明見 `.github/SECURITY.md` 第 4 節。
 
 - `Sources/QuotaMonsterCore/` —— 純邏輯，沒有 AppKit、沒有 `Date()`、沒有計時器。
   **所有決策都在這裡**，因為只有這裡有測試 target。
@@ -73,6 +76,15 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 - **為什麼**：一個新功能最容易造成的傷害不是算錯，是**安靜地改掉使用者已經每天在看的那一行** —— 放在 Core，「拒絕時與今天一模一樣」就是一個 `#expect`，不是一句承諾。`Package.swift` 今天只有一個 testTarget（`QuotaMonsterCoreTests`），所以這條是結構事實不是偏好。
 - **證據**：Package.swift:13-17；NotificationPresenter.swift:5-8；WorkflowTally.swift:9-10；OutlookCaption.swift:5-9；docs/build-log.md:1097、1211-1213
 - **付過的代價**：有 —— presenter 裡曾經有一個 `if batch.outcome == .completed`，它和在場判斷、預算一起被搬進 Core 才釘得住。
+- **後來搬進來的**：面板一列 session 的三個判斷原本留在 `SessionRow`（App 層）——
+  勾／BUSY／IDLE（`SessionRowStatus`，完成標記壓過註冊表的 status）、ctx 門檻與數字上不上色
+  （`ContextThresholds` / `ContextPressure` / `ContextGauge`，`?? 預設` 原本在三個 App 檔各寫一次）、
+  收合那一行的語氣（`TallyTone`，原本是兩支各自 switch 的函式）。搬的時候**行為不變**：
+  先寫鎖住搬移前行為的測試，`--render-panel --dark` 前後逐像素相同（合成家目錄，四種情境）。
+  〔突變驗證〕9 條全紅；其中「elapsed 改回搬移前的 `Int(...)`」讓測試行程以 signal 5 中止 ——
+  搬移前那一行在 Core 裡就是規矩 10 的違反，只是存活判定在實際路徑上替它擋住了。
+  那 9 條沒有涵蓋 elapsed 的捨入方向：非負值上 `.towardZero` 與 `.down` 一樣，
+  改成 `.rounded(.down)` 原本全部照綠；補了負的時間差（`-0.4s` → 「0s」）之後才紅。
 
 **5. 註解與文件裡「實測」「代理量測」「推論」「文件說」是四件不同的事，不可以混用；把品味寫成機制論也是一種說謊。**
 
@@ -234,7 +246,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 **14. `latestPhase` 來自 journal.jsonl 的行序（最後一個 `started` 行的 phase），不是從 `metas` 挑一隻；而且它是「最新的那個邊緣」，不是「現在正在跑哪一階段」，nil ＝ journal 沒說。journal 的 `spawns` 是有序陣列，不可以換成 Set 或 Dictionary。**
 
 - **為什麼**：〔實測〕`started` 行**沒有任何時間戳**（key 組合固定是 type/key/agentId/label/phase），而檔案是 append-only —— 行序是那個檔案裡唯一的時間資訊。`metas` 是按 agentId 排序的，而 agentId 是隨機 hex，取 `metas.first` 等於擲骰子：〔實測 2026-09-19〕這台機器 36 個 workflow 有 15 個因此報錯階段，而那個字串就畫在面板上。叫「最新的邊緣」是因為 workflow 的 `pipeline()` 沒有 barrier，多個階段真的會同時在跑，一個單數字串必然丟掉其中一個。階段要**領先**存活閘：`isFresh` 看的 `agent-<id>.jsonl` 比 `.meta.json` 晚落地〔實測 n=343，全部晚，中位 0.092s、最大 0.431s〕。
-- **證據**：WorkflowJournalReader.swift:23-33、35-45；AgentTreeBuilder.swift:106-112；AgentTree.swift:41-47；WorkflowPhaseTests.swift:105-132；消費者 SessionRow.swift:205、Dump.swift:189
+- **證據**：WorkflowJournalReader.swift:23-33、35-45；AgentTreeBuilder.swift:106-112；AgentTree.swift:41-47；WorkflowPhaseTests.swift:105-132；消費者 SessionRow.swift（`wf.latestPhase ?? "workflow"` 那一行）、Dump.swift（`wf.latestPhase.map` 那一行）
 - **付過的代價**：有 —— 錯的階段已經畫在使用者眼前一段時間（「三項裡唯一使用者今天就看得到的」）。`FinishSignal.swift:46` 現在直接寫著「不是字典序、不是第一個。`latestPhase` 那一課的學費已經付過了」。
 
 **15. `runDuration` 是 run 自己量的時間（磁碟上的 `durationMs` ÷1000），不是「這個 group 被觀察了多久」。分界線釘死：`status` 讀不到 → 完全不發（它是排空的正面證據）；`duration` 讀不到 → 照發，那一格 nil（它只是附屬資訊）。**
@@ -355,7 +367,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 **24. 黃／琥珀在這個 app 裡只代表「要你輸入」。額度色階（`QuotaPalette`）不得使用任何黃色，只有藍 → 綠 → 紅；沒有可信讀數就不上色（`quotaTier` 回 nil，圖示走單色）。唯一被授權的例外是面板的 ctx 壓力細條（70% 黃／90% 紅），因為它抄的是使用者自己狀態列腳本的色階。**
 
 - **為什麼**：整個 app 裡唯一有時限的訊號就是警示；把它的顏色拿去表示額度多寡會把那個訊號稀釋掉（使用者 2026-09-18 明確指定）。不上色那半條：綠色代表「還很寬裕」，對一個你自己都知道不可信的數字塗綠色是說謊 —— 這同時保留了第三種視覺狀態「單色＝這個數字不可信」。收合那一行的失敗用紅（借「壞消息」的既有語彙）、狀態不明用 secondary，一律不可以用琥珀／黃。
-- **證據**：GlyphState.swift:3-8、87-92；QuotaPalette.swift:12-27；GlyphRenderer.swift:22-26；SessionRow.swift:180-199；docs/build-log.md:1612-1617
+- **證據**：GlyphState.swift:3-8、87-92；QuotaPalette.swift:12-27；GlyphRenderer.swift:22-26；ContextPressure.swift（`ContextThresholds` 檔頭，門檻的唯一定義處）、SessionRow.swift（`colour(_: ContextPressure)`，只把級別翻成顏色）；docs/build-log.md:1612-1617
 - **付過的代價**：無（使用者指定，不是事後補的）。⚠️ 但 `GlyphRenderer.swift:28-33` 至今留著一段說 `tight` 是黃色的過時註解，見 overturned。
 
 **25. 「琥珀（有人在等你）」與「丁香紫（剛完成）」同時出現，要在型別上不可表示 —— 做成 `GlyphState.creatureGlow` 這個 computed property，不在管線某處降級。丟掉不是排隊：警示結束後不補眨眼。染了丁香紫就不可以走 template rendering；退色版是混向墨色，不是降不透明度。**
@@ -370,11 +382,47 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 - **證據**：GlyphRenderer.swift:198-206；StatusItemController.swift:202-204；docs/build-log.md:451-452、1124-1126；~/.claude/retrospectives/2026-09-18_quotamonster_silcombine-crash.md
 - **付過的代價**：有 —— 三種 transform 型別全試全炸；`@inline(never)` 的「看起來過了」是增量建置快取的假象，清掉 `.build` 後照炸；把 switch 移進 Core 也炸。retrospective 的結論是「這次浪費最多時間的就是相信了一次增量建置的成功」。代價是 5° 前傾改用冠部水平位移近似。
 
-**27. 面板高度是同步估算出來的，不用 `GeometryReader` 量；展開 popover 之前一定要自己算尺寸並指派給 `popover.contentSize`，並夾在 `screen.visibleFrame.height - 24` 以內。**
+**27. 面板高度是同步估算出來的，不用 `GeometryReader` 量；展開 popover 之前一定要自己算尺寸並指派給 `popover.contentSize`，並夾在 `screen.visibleFrame.height - 24` 以內 —— 而且這個上限要先交給 `PanelView.maxHeight`（版面），只夾 `contentSize`（屬性）擋不住視窗。**
 
 - **為什麼**：量的那條路（preference + onPreferenceChange）要等下一輪 runloop 才有值，而 `StatusItemController` 在展開那一瞬間就要拿 `fittingSize` 去設 contentSize —— 第一次展開會拿到還沒算好的高度，面板縮一半。不指派 contentSize 的話 `NSPopover` 會一直用 320×320 的預設值，SwiftUI 不會改（〔實測〕等 1.5 秒仍是 320×320），後果有兩個而且都看得見：面板被壓扁（內容只剩 345pt）、面板往上長進選單列（頂緣 y=953 對選單列底緣 y=923，重疊 30pt；修正後回到 y=928）。
-- **證據**：PanelView.swift:326-334、349-382；StatusItemController.swift:246-266；~/.claude/retrospectives/2026-09-18_quotamonster_nspopover-sizing.md；docs/build-log.md:445-449、1609-1610
+- **證據**（行號會漂，以型別與成員名為準）：`PanelView.listHeight`（PanelView.swift:413-464，同步估算）、`sessionList` 的 `.frame(minHeight: 0, idealHeight:, maxHeight:)`（:507）、`PanelView.body` 與 `CappedHeight`（:49-54、:667-704）；`StatusItemController.togglePanel`／`panelSize`／`fit`（StatusItemController.swift:267-314）；`QuotaMonsterCore/Panel/PanelFit.swift`；`ProbePanelClamp.swift`；測試 `PanelFitTests`、`PanelHeightCapTests`、`ProbePanelClampTests`；~/.claude/retrospectives/2026-09-18_quotamonster_nspopover-sizing.md；docs/build-log.md:445-449、1609-1610
 - **付過的代價**：有 —— 使用者回報面板上緣蓋到選單列。可能原因至少四個而且都合理，所以先寫了 `--probe-popover` 把數字印出來才動手（用猜的會修錯地方）。
+- ⚠️ **夾 `popover.contentSize` 擋不住視窗 —— 上限要夾在 SwiftUI 的版面上。**
+  〔實測 2026-10-19，`--probe-panel-clamp`，合成的超高內容，1470×956 的內建螢幕、可用高度 923〕
+  contentSize 確實夾到 899，popover 視窗照樣長到 **1668**、頂緣在 **y=1671**（選單列底緣 923，
+  超出 748pt），開著時內容再長高就變 1938、底緣掉到 y=−267。
+  原因：`NSHostingController` 預設的 `sizingOptions`（rawValue 7＝minSize｜intrinsicContentSize｜maxSize）
+  把 SwiftUI 的**最小**高度變成 hosting view 的約束，而 session 清單是 `.frame(height:)` 釘死的，
+  最小高度＝整份內容。AppKit 先照 contentSize 把視窗放好（底緣 y=3），約束再把它**往上**撐 ——
+  所以使用者看到的是「頂端被切掉」，不是底部。
+  〔推論〕使用者的那次是 PR #17 的高估（已完成的 agent 各算一行，清單被撐出約 490pt 空白）把內容撐高，
+  再被這條撐出螢幕；
+  兩個都要修，少一個就會在另一種「內容真的很高」的時候再發生。
+- **修法**（`PanelFit` ＋ `PanelView.CappedHeight`）：展開前把 `PanelFit.cap`（可用高度 − 24）交給
+  `PanelView.maxHeight`；最外層是一個只有一個子視圖的 `Layout`，**不管被要求多高都回報
+  `min(理想高度, 上限)`**，排版時把那個高度交給內容，由 session 清單（理想高度 listHeight、
+  可以壓到 0）吸收。contentSize 的夾限留著當第二道保險，兩邊用同一個 `PanelFit.cap`。
+  修後〔實測，同條件〕：視窗 925、頂緣 y=928（＝按鈕底緣，只有箭頭碰到圖示，跟矮的面板一樣）、
+  底緣 y=3；開著時從矮換成超高（`--grow`），18 次裡 17 次視窗在一跳之內往**下**長到同一個位置，
+  **1 次沒有重新錨定**（高度夾住了、頂緣衝出螢幕，原因不明、沒有重現 —— 見第五節 C）。
+  「自然高度」那幾個數字（1668、1642、1912、1938）會隨量測當下的額度區差幾十 pt：
+  探針只有 session 是合成的，額度與歷史是這台機器的。判定與修後的 925／928／3 只看上限，不受影響。
+  `--render-panel` 用真實資料畫出來的 PNG 與修前**逐 byte 相同**（沒碰到上限時版面不變）。
+- ⚠️ **為什麼不是「`.frame(maxHeight:)` ＋ 清單可以縮」就好。** 那樣框夾得住
+  （〔實測〕925、頂緣 928 —— 那是已經夾到上限的面板停在上限，本來就對），但 SwiftUI 的最小高度
+  從此小於內容。規矩 50 只量到「popover 開著時 window 自己跟上內容」，沒量為什麼；
+  〔推論〕它靠的是**最小＝最大＝內容**。拆掉它，〔推論，沒有量〕短的面板在開著時多了 session
+  不會再長高。`CappedHeight` 讓最小＝最大＝「夾過的內容高度」，原本的跟隨行為不變，只是有了天花板。
+  守的測試：`PanelHeightCapTests.cappedPanelStaysRigid`（長的：被要求 100pt 仍然回 700）、
+  `shortPanelStaysRigid`（短的、上限 700 與不知道螢幕兩種：被要求 100pt 仍然回自然高度）、
+  `cappedHeightHandsTheCapToItsContent`（排版時內容拿到的是夾過的高度）、
+  `fitAssignsTheCapBeforeMeasuring`（`togglePanel` 走的 `fit` 先把上限交給版面再量）。
+- ⚠️ **`sizingOptions = []` 不是修法**：〔實測〕`fittingSize` 變 0，popover 退回 320×320 的預設。
+- ⚠️ 24pt 的來歷〔實測，同上〕：popover 視窗比 contentSize 高 26pt（箭頭＋邊框），頂緣比選單列底緣
+  高 5pt（箭頭尖端）—— 夾到「可用高度 − 24」時視窗底緣離可用區底緣 3pt。換螢幕或換 macOS 要重量。
+- ⚠️ **還擋不住的**：釘住的區塊（表頭、額度、「等你回覆」卡片）不會被壓縮。等你回覆的 session
+  多到那幾張卡本身就超過上限時（〔推論〕這台螢幕大約 8 張以上），內容從底部被裁掉 ——
+  但視窗仍然在螢幕裡。
 
 
 **39. 每日長條圖的一天切在 `resetsAt` 的鐘點，不是午夜；而且「不知道」不可以
@@ -487,6 +535,10 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   也可能**大小一樣而內容整個換掉**（寫新檔再 rename 上去）—— 後者 size 與 mtime **都測不出來**，
   只有 inode 測得到。認錯了就是從一個錯的位移往下讀，交出半行垃圾。
   這是 `~/CLAUDE.md`「mtime 是什麼時候寫的，不是內容什麼時候量的」在增量讀取上的落點。
+- ⚠️ **inode 也不夠：同一個 inode、而且變長了的就地重寫。**〔2026-10-19 補〕workflow 的
+  `journal.jsonl` 接上同一個游標時，〔讀碼 Claude Code 2.1.302〕找到一條整份重寫的路
+  （run 被還原時的 `writeRestored`），而它是不是 rename **沒有量到**。游標因此多記檔案開頭
+  256 byte 當指紋，開頭變了就是重寫。完整的來龍去脈見第五節 B。
 - ⚠️ **半行要留著，不可以丟也不可以重讀。** 既有的 `WaitingContextReader.tail` 從尾端抓 64KB 並
   **丟掉第一個換行之前的東西**（它切在半行上）—— 從記住的 offset 往前讀時第一個 byte **就是**行首，
   照抄那個行為會每讀一次就靜靜吃掉一筆記錄。反過來，讓 offset 停在行首、半行留在檔案裡下次重讀，
@@ -539,6 +591,9 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   少搬那一行，`BurnRefusal` 的八種具名拒絕在那一頁全部到不了畫面。成本 0pt。
 - ⚠️ **收合那一行的用詞與顏色必須與 `WorkflowTally` 完全一樣**（已完成 / 失敗 / 已停止 / 狀態不明，
   失敗紅、不明 secondary、其餘 tertiary）。同一件事兩套語彙，這個 repo 已經為它付過一次代價（規矩 43）。
+  語氣在 Core 的 `TallyTone`（兩邊都經過它），`TallyToneTests.sameWordSameTone` 從兩個 tally 的
+  `collapsed` 自己的用詞取配對來比 —— 不在測試裡另寫一張對照表，那張表會跟著實作一起錯。
+  ctx 窗口的「1M／200k」同理：面板與 `--dump` 共用 `ContextGauge.windowLabel`。
 
 **49. 放大的選單列標記一定要包一層 `NSImage` 重畫，不可以 `Image(nsImage:).resizable()`。**
 
@@ -668,7 +723,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   4. **它幾乎不會觸發。** 全機器**有史以來只有 6 個真正的扇出批次**，其中 3 個還藏在 subagent 自己的 transcript 裡（從頂層 session 看不到）。三週的重度使用會響幾次。
 
 - **所以**：讀到的下場**只拿來顯示**（面板收合那一行、`--dump`），不拿來發聲。顯示錯了看得見，發聲錯了是一聲謊報。
-- **證據**：AgentTally.swift、AgentOutcome.swift、TranscriptWatcher.swift；NotificationEngine.swift:487-490；WorkflowTally.swift:16-18；本節第三段的四項量測
+- **證據**：AgentTally.swift、AgentOutcome.swift、LineWatcher.swift（`TranscriptWatcher` 是其中的 typealias）；NotificationEngine.swift:487-490；WorkflowTally.swift:16-18；本節第三段的四項量測
 
 **2. 「狀態不明」的 workflow 不併進「已完成」。**
 
@@ -1183,6 +1238,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | `--measure-ranfor` | 唯讀掃 `~/.claude/projects` 的主 transcript，算「會產生完成標記的回合裡幾個算得出 `ranFor`」、算不出來的原因、同一母體的舊作法模擬、與 `turn_duration` 的對照。**只印計數** | 真的 app 的命中率 —— 它拿 timestamp 當 mtime 的代理〔代理量測〕 |
 | `--trace-finishes <秒>` | 完成偵測器每一拍看到什麼（安靜多久、尾端讀到什麼、有沒有產生標記、選單列該是什麼） | 它是**影子引擎**：獨立行程、自己剛開機，所以此刻已經完成的都會被判成「不是我們見證的」 |
 | `--probe-popover` | popover 的實際尺寸與 SwiftUI 回報的差距 | — |
+| `--probe-panel-clamp [--tall\|--normal\|--grow]` | 內容比螢幕高時，popover 視窗的頂緣／底緣在不在螢幕裡（規矩 27）。走**跟點圖示同一條**展開路徑；版面強制成完整版（只改記憶體）；session 全部是**合成**的、額度與歷史是這台機器的（會印出來）。`--grow` 是開著的時候從矮換成超高。在螢幕裡 exit 0、超出 exit 1、**量不到 exit 2**（沒有螢幕、沒有 window、按鈕位置量不到、沒造出比螢幕高的內容）。⚠️ 會在螢幕上開一個 popover 約 3 秒 | 夾住之後清單捲起來好不好看 —— 這台沒有螢幕錄製權限，要使用者截圖 |
 | `--render-prefs <f> --dark` | 偏好設定視窗的版面與深色配色（scale 2） | 它在真的視窗裡拿不拿得到鍵盤焦點 |
 | `--probe-login` | 開機自動啟動的真實狀態（bundle 路徑、原始 rawValue、對應到哪一格、按下去會做什麼）。加 `--register` / `--unregister` 會**真的動手**並印出前後狀態 | 下次登入到底會不會起來 —— 那要真的登出才知道 |
 
@@ -1225,7 +1281,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | 項目 | 卡在哪 |
 |---|---|
 | ~~**每日長條圖**~~ —— **已做（2026-09-22）** | 答案是「**跟著額度窗口切**」：一根長條是 14:00 到 14:00，不是午夜到午夜；而且每一根帶著信心（日界兩端有沒有被**看得見的**心跳蓋到）。另外也做了累計曲線，兩者可在偏好設定切換。下面這段是當時卡住的紀錄，留著當背景。⚠️ **卡的不是資料量，是語意。**〔實測 2026-09-22〕`usage-history.jsonl` 有 **134 點、跨 3.9 天**，早就超過當初說的「兩天」。但 (一) 取樣是**事件驅動**的（`shouldRecord` 只在數字變了才寫，而數字來自 statusline tee），逐日覆蓋 6.6h / 14.4h / **0h** / 2.2h / 3.5h，**沒有一天超過 14.4 小時**；(二) `7d` 是滾動窗口**會下降**（實測 09-19 03:15 `58` → 03:47 `56`），`5h` 每五小時歸零 —— **兩條線都不能直接差分成「今天用了多少」**。「那根長條代表什麼」這個問題還沒有答案，再等幾天不會自己解決。 |
-| heartbeat + bootMarker（Stage 7 步驟 10） | 等使用者點頭 |
+| ~~**heartbeat + bootMarker**（Stage 7 步驟 10）~~ —— **已做（2026-09-22，commit 04f3852，0.2.0 起出貨；issue #10 已關）** | 跟每日長條圖同一個 commit 做的 —— 長條的「信心」就是靠它。寫進**另一個檔** `watch-log.jsonl`（`hb`：app 醒著時每 300 秒一筆；`boot`：app 每次啟動一筆，睡醒不寫 —— 心跳的空隙因此分得出「重開了」還是「機器睡著了」），**不混進** `usage-history.jsonl`：當初擱置的理由是「會改變『檔案裡沒有那一行』的意思，那是不可逆的語意變更」，分檔之後那個檔的語意一個字都沒動，要反悔只要刪掉 `watch-log.jsonl`（`WatchLog.swift` 開頭）。〔實測 2026-10-19〕這台機器的 `watch-log.jsonl` 有 **4557 筆 `hb`、16 筆 `boot`**；最新一筆 `hb` 在量的 3 分鐘前、最新一筆 `boot` 在 28 分鐘前 —— 兩種紀錄都還在寫。⚠️ 這一格原本寫「等使用者點頭」，做完之後沒有人回來改 —— 本節的條目做完要當場劃掉。 |
 | 完成訊號要不要出聲 | **上游修好了，可以重問。** `ranFor` 改由往前掃的游標記下最後一則真人訊息〔代理量測 2026-10-19〕算得出 72.7%（舊作法同一母體模擬 45.5%），≥ 600 秒的有 49 個 —— 照這個母體，選單列應該會亮了〔推論：真的 app 還沒用 `--trace-finishes` 跑過一段〕，「該不該出聲」可以重問。剩下的 27.1% 是不是人開的回合（被背景通知叫醒，或由 slash command 開的），見第三節第 33 條。以下是修之前的紀錄：⚠️ **量過了，而且問題換了。**〔實測 2026-09-22，53 分鐘 / 957 拍 / 4–5 個 session〕產生 7 個標記、選單列**一次都沒亮**，7/7 的原因都是 `ranFor` 算不出來（不是 600 秒門檻）。**在它幾乎不亮之前，「該不該出聲」是問不出答案的。** 先修 `ranFor`（`TranscriptCursor` 往前掃時順手記下最後一則真人訊息，回合起點就不用往回搆），再重問這一題。全文見第三節第 33 條。 |
 
 ### A2. 已經量完、可以結案的
@@ -1247,7 +1303,17 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
   - ⚠️ `five_hour` 缺席有**兩個**成因，形狀一樣：閒置（上面那個）與
     **窗口重置**（09-21 22:50:01 正好是 5 小時窗口的邊界）。
     規矩 31 那個 `.expired` 降級兩個都擋得住。
-  - 開關檔 `trace-usage.on` 目前**還開著**；要停就把它刪掉。
+  - ~~開關檔 `trace-usage.on` 目前**還開著**；要停就把它刪掉。~~
+    〔實測 2026-10-19〕開關檔**已經不在了**：`~/Library/Application Support/QuotaMonster/`
+    底下只剩 `trace-usage.log`，沒有 `trace-usage.on`；那份 log 的 mtime 是 26 天前。
+    〔推論，讀碼 `quotamonster-tee.sh`〕wrapper 寫這份預設的 log 只有一個條件：開關檔存在
+    （環境變數 `QM_STATUSLINE_TRACE` 也會開啟記錄，但寫到它指定的路徑、不是這份，而且只有測試在用），
+    所以記錄已經停了 ——
+    mtime 只說「最後一次寫是什麼時候」，不說開關檔是哪天刪的。要再量一次就 `touch` 它（第四節）。
+    ⚠️ 留下來的 `trace-usage.log` **不會再有人動它**：wrapper 的 1MB 砍檔（規矩 42 的修法）
+    只在寫入的那條路徑上跑，開關檔刪了就不寫，所以也不砍。這跟規矩 42 的「漏掉的那一個」
+    不是同一件事 —— 那個無上限的洞已經補了，這份 log 只是停在最後一次寫的大小。
+    不需要了就自己刪。
 
 ### B. 還沒做的功能
 
@@ -1299,12 +1365,83 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
   不是「沒有證據」（有了），是**沒有可用的扇出單位**（四個候選鍵給出 `{1: 37}`，
   唯一分得出批次的 `promptId` 跨 transcript 不唯一、會在 resume 時消失），
   加上 18.5% 的背景 agent 從來不終結，以及全機器有史以來只有 6 個真正的扇出批次。
-- **workflow 的 `journal.jsonl` 還是每拍整份重讀**，而且是在新鮮度閘**之前**
-  （`AgentTreeBuilder.swift` 的 `journalReader.read()` 在 `isFresh` 過濾之前），
-  所以四天前死掉的 workflow 的 journal（這台機器上最大 888KB）永遠會被重新解析。
-  〔實測〕它是改造後剩下的 62.8 毫秒的主要來源。機器已經有了（`TranscriptCursor`），
-  缺的是把它接上去 —— 但 journal 是 append-only 且會跨 `--resume` 累積，
-  接之前要先確認它的重寫行為與 transcript 一樣。
+- ~~**workflow 的 `journal.jsonl` 還是每拍整份重讀**~~ —— **已做（2026-10-19）**。
+  ~~原文：~~ 而且是在新鮮度閘**之前**（`AgentTreeBuilder.swift` 的 `journalReader.read()`
+  在 `isFresh` 過濾之前），所以四天前死掉的 workflow 的 journal（這台機器上最大 888KB）
+  永遠會被重新解析。〔實測〕它是改造後剩下的 62.8 毫秒的主要來源。
+  機器已經有了（`TranscriptCursor`），缺的是把它接上去 —— 但 journal 是 append-only
+  且會跨 `--resume` 累積，接之前要先確認它的重寫行為與 transcript 一樣。
+
+  **做了兩件事**：(1) journal 搬到新鮮度閘**之後**才讀 —— 死掉的 workflow 一個 byte
+  都不讀（閘沒過的 group 本來就是 nil，所以輸出不變）；(2) 活著的走與 transcript
+  **同一套機器**：`TranscriptWatcher` 泛化成 `LineWatcher<Facts>`，
+  `WorkflowJournalWatcher = LineWatcher<WorkflowJournal>`，游標就是 `TranscriptCursor`，
+  解析只定義在 `WorkflowJournal.ingest`。每拍結束 `sweep()`：這一拍沒被問到的就放掉
+  （要不要讀是 builder 在閘後才決定的，呼叫端列不出 `keep(only:)` 的名單）。
+
+  **接之前要確認的那件事，答案是「不一樣，而且沒辦法完全量到」：**
+  - 〔實測 2026-10-19，本機 117 個 journal，唯讀〕117/117 恰好一行 `launched`、而且都在第一行；
+    117/117 以換行結尾；沒有任何 `restoring` / `restored` / `resumed` 行。
+    wf_id 跨 session 目錄 **0 重複** —— `claude --resume` 沒有把 journal 複製到新的 session 目錄；
+    也沒有任何 transcript 的 birthtime 晚於它底下 journal 的最後一次寫入。
+    兩次快照相隔約 15 分鐘（期間有一個 workflow 正在跑）：116 個沒變、1 個只在尾端追加、
+    **0 個**變短 / 換 inode / 前段內容變了。
+  - 有一個 workflow 的 run 狀態檔 `startTime` 比它的 journal 的 birthtime **晚 17.5 小時**，
+    而 journal 還是同一個 inode —— 看起來是一次 resume（`resumeFromRunId`）之後在**同一個檔案**上
+    繼續寫。它是追加還是就地截斷重寫，**靜態快照分不出來**。
+  - 〔讀碼 Claude Code 2.1.302〕journal 平常只走 `appendFile`；檔尾不是換行時先補一個 `\n`
+    再寫這一筆（寫一半的殘片因此變成一行壞掉的 JSON，被跳過 —— 與整份讀的舊實作一樣）。
+    **但有一條整份重寫的路**：run 被還原（`writeRestored`）、而 journal 不在或上一次只還原到
+    一半時，整份寫成 `{"type":"restoring"}` + 記錄 + `{"type":"restored"}`。
+    「只還原到一半」＝第一行是 `restoring` 而且沒有 `restored`（`restoreState()`）；
+    其他一律算 complete、**不重寫** —— 以 `launched` 開頭的 journal 不會走這條路。
+    那一次是 rename 上去還是就地寫，在壓縮過的程式碼裡對不上名字 ——〔未驗證〕。
+  - 兩種觸發各自的下場：**journal 不在** —— 沒有舊檔可比，重建之後 inode 多半不同，
+    inode 那一關就抓到了。**半還原 → 全還原** —— 讀碼裡**唯一**的就地重寫候選，
+    舊檔與新檔都以 `restoring` 開頭、接著同一批記錄，**開頭多半一樣**。
+  - `TranscriptCursor` 另外記住檔案開頭 256 byte 當指紋，每次讀之前比一次。它擋的是
+    **通用的最壞情況**：同一個 inode、**變長了**、開頭不同（inode 與 size 都測不出來）——
+    退回整份重讀，事實整份換掉。⚠️ 它**不是**為上面那條讀碼路徑做的：半還原 → 全還原
+    正好落在它抓不到的那一種（開頭不變、後面改掉），被當成追加。〔推論〕舊檔恰好是新檔的
+    byte 前綴時，增量讀的結果剛好是對的；不是前綴（例如半還原之後又被追加過）就會從錯的
+    位移往下讀。真實的半還原檔是不是前綴〔未驗證〕—— 本機 117 個 journal 沒有一個有
+    `restoring` 行。這個限制釘在 `aHalfRestoreCompletedInPlaceReadsAsAnAppend`。
+    這個指紋對 transcript 一樣生效（規矩 47）。
+  - ⚠️ **行為改變三處**（輸出與整份讀的舊實作 `WorkflowJournalReader` 不同的地方）：
+    1. **沒有換行結尾的最後一行要等到換行才算**，舊實作會照算。
+       真實 journal 117/117 以換行結尾，所以只差在「正好讀到寫一半」的那一拍。
+       ⚠️ 測試的 fixture 與 `WorkflowPhaseTests` 的 helper 原本**沒有**結尾換行
+       （真實形狀沒有一個長這樣）—— 已改成與真實一致，否則最後一個 spawn 會被當成半行。
+    2. **讀過之後讀不到時，沿用已知的事，有寬限期**。舊實作讀不到就是空的 journal：
+       整組 `.unknown`、沒有階段。現在連續讀不到 `AgentTreeBuilder.journalUnreadableGrace`（2）
+       次之內沿用上一次讀到的 running / finished 與階段，超過就切斷成與舊實作一樣的
+       「不明」（run 已終結時照樣 `.finished`）。⚠️ 不可以沒有切斷：新鮮度閘看的是
+       `agent-*.jsonl` 不是 journal，讀不到的 journal 每拍照樣被問到、`sweep()` 不會放掉它，
+       讀不到那一刻還在跑的 agent 就會一直被算成「執行中」直到 session 結束 —— 把「整個沒看到」
+       當成「看到了、還在跑」（`~/CLAUDE.md` 的兩層規矩）。寬限期 2 是〔推論〕，見常數的註解。
+       「從來沒讀到過」仍然是 `.unknown`（T2 的前提不受影響）。
+    3. **UTF-8 改成逐行寬鬆解碼**（`String(decoding:as:)`）。舊實作 `String(contentsOf:encoding:.utf8)`
+       只要有一個不合法的 byte 整份就是空的；現在只有那一行壞掉、被跳過。真實 journal 沒見過不合法的 byte。
+
+  **量到的**〔實測 2026-10-19，`--bench-refresh 30`，新舊兩個 release binary 交替跑〕
+  ⚠️ 量的時候同一台機器上有其他 worktree 在建置，load average 4–10，同一個條件的數字
+  之間的離散主要來自這個；比的是**同一段時間內交替跑**的新舊。
+
+  | 條件 | 舊：穩態中位（毫秒） | 新 |
+  |---|---|---|
+  | 真實資料（10 個 session；活著的底下只有 2 個 journal、共 15KB），5 輪 | 24.7–38.1 | 27.3–41.6 |
+  | 合成：1 個活 session，12 個死掉的 workflow（888KB + 11×300KB）＋ 1 個活的（400KB），5 輪 | 67.9–128.0 | **7.5–13.5** |
+  | 合成：同上，但 13 個裡 12 個活著，3 輪 | 82.1–95.8 | **10.4–14.2** |
+  | 合成：同一個家目錄拿掉所有 workflow（地板），3 輪 | 0.3–0.4 | 0.4 |
+
+  - **真實資料那一列沒有差別，那是對的**：今天活著的 session 底下幾乎沒有 journal，
+    journal 這條路**今天不是**成本來源。62.8 毫秒那時的狀態（活著的 session 底下有大的、
+    死掉的 journal）今天重現不出來，所以另外用合成的家目錄（`CFFIXED_USER_HOME`，
+    內容全是編的，只模仿形狀）把它造出來量。
+  - 剩下的 7–14 毫秒花在哪〔代理量測，`sample` 5 秒、12 個活 workflow 那一組〕：
+    不再是解析，是每一隻 agent 一次的 `FileManager.attributesOfItem`（`isFresh`、
+    游標自己的 stat），而它**連 extended attributes 一起讀**（`getxattr`）——
+    build 裡約三分之一的取樣在那裡。那是下一個洞，不在這一項。
 - **已經在跑的 session 不會立刻開始寫 tee 快取**（見上）。
 - ~~**一般 Agent subagent 看不出在不在跑**~~ —— **已做（2026-09-22）**，
   改用 transcript 活動的代理量測（規矩 37），窗口 120 秒。
@@ -1343,6 +1480,14 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
   `drawAlert`、根本不呼叫 `drawCreature`。守住那條規矩的是 Core 那一則。
   測試改寫成它真正在證明的事（警示路徑不碰生物），並在註解裡寫明它**不是**
   `creatureGlow` 的守門。
+- **popover 開著時內容長高，視窗有一次沒有重新錨定。**〔實測 2026-10-19，`--probe-panel-clamp --grow`，
+  修後的版本〕18 次裡第 1 次：視窗高度有夾住（925），但底緣停在原地（y=544）、頂緣衝到 y=1469 ——
+  修前的版本跑 `--grow` 也是這個形狀（量 1 次：高 1668、頂緣 y=2212）。之後 17 次全部在一跳之內
+  重新錨定（同一拍是 y=544…928，一跳之後就是 3…928）。
+  原因不明、沒有重現，所以**沒有**加「frame 變了就補指派 contentSize」這種猜的修法
+  （那一招在正常的那幾次裡量不出差別，也就證明不了它修得到那一次）。再遇到時先跑 `--grow` 看軌跡。
+- **夾住之後的畫面沒有被眼睛看過。** `ImageRenderer` 把 `ScrollView` 畫成空的、這台沒有螢幕錄製權限，
+  所以「清單被壓短、可以捲」那個樣子只有數字（hosting view 899pt），要使用者在真的面板上截圖。
 - **`ScreenPresence.idleThreshold` 的別名沒有測試守著。**
   用 `#expect(Presence.idleThreshold == 300)` 去釘是一則**說謊的測試**
   （別名改回字面量 300 它照樣會過），唯一的執行手段就是那一行別名本身。
