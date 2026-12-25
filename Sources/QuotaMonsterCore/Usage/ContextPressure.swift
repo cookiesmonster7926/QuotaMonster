@@ -61,24 +61,71 @@ public struct ContextGauge: Equatable, Sendable {
     /// 黃 > 紅（見 `ContextThresholds.init(_:)`）時不同：那時介於紅與黃之間的讀數
     /// 長條是紅的、數字卻是 secondary。要修請另開一件事，不要在搬移裡順手改。
     public let colouredNumber: Bool
-    /// 「1M」／「200k」。payload 沒有窗口大小時是 nil（那一格不畫）。
-    public let windowLabel: String?
+    /// context 裡現在有幾個 token（`total_input_tokens`）。
+    ///
+    /// ⚠️ 0 也是 nil：一次回覆不可能是 0 個輸入 token。〔實測，1 例〕剛壓縮完的 session
+    /// 是百分比 0、token 0 —— 那是「還沒有讀數」。
+    public let usedTokens: Int?
+    /// `percent` 真正的分母，取整到整數萬；推不出來是 nil。
+    ///
+    /// ⚠️ **不是 `context_window_size`，推不出來時也不退回它。**〔實測，79 份快取〕
+    /// 那一欄全寫 1,000,000，而有百分比的 41 份裡有 32 份的分母約 40 萬（auto-compact 窗口）。
+    public let effectiveWindow: Int?
+
+    /// 低於這個百分比不反推。百分比是整數，相對誤差約 0.5 ÷ 百分比：10 是 ±5%，再低就失真。
+    private static let minimumPercentToInfer = 10
 
     public init?(_ payload: StatusLinePayload?, thresholds: ContextThresholds) {
         guard let used = payload?.contextUsedPercent else { return nil }
         self.percent = used
         self.pressure = ContextPressure(percent: used, thresholds: thresholds)
         self.colouredNumber = used >= thresholds.yellow
-        self.windowLabel = payload?.contextWindowSize.map(Self.windowLabel)
+        self.usedTokens = payload?.totalInputTokens.flatMap { $0 > 0 ? $0 : nil }
+        self.effectiveWindow = usedTokens.flatMap { Self.window(tokens: $0, percent: used) }
     }
 
-    /// ≥ 1,000,000 寫「1M」，其餘寫整數 k（無條件捨去）。
+    /// 由 token 數與整數百分比反推窗口。
     ///
-    /// ⚠️ 面板與 `--dump` 共用這一支 —— 搬移前兩邊各寫一次（規矩 48：同一段文字
-    /// 在兩個畫面上只能有一份實作）。
-    /// ⚠️ 〔推論〕「≥ 1M 一律寫 1M」成立的前提是 1M 是已知最大的窗口；
-    /// 出現 2M 的窗口時它會說謊。
-    public static func windowLabel(_ size: Int) -> String {
-        size >= 1_000_000 ? "1M" : "\(size / 1000)k"
+    /// 顯示 p% 代表真值在 p±0.5，所以分母是一個範圍。範圍裡有整十萬就用它
+    /// （否則同一個 40 萬窗口會在 39／40／41 萬之間跳），沒有就四捨五入到整數萬。
+    private static func window(tokens: Int, percent: Int) -> Int? {
+        guard percent >= minimumPercentToInfer else { return nil }
+        let exact = Double(tokens) * 100 / Double(percent)
+        let low = Double(tokens) * 100 / (Double(percent) + 0.5)
+        let high = Double(tokens) * 100 / (Double(percent) - 0.5)
+        let round = (exact / 100_000).rounded() * 100_000
+        let picked = round >= low && round <= high ? round : (exact / 10_000).rounded() * 10_000
+        // 超出 Int 的回 nil，不 trap（規矩 10）。
+        return Int(exactly: picked).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// 有效窗口，例如「40 萬」。nil ＝ 那一格不畫。面板與 `--dump` 共用（規矩 48）。
+    public var windowLabel: String? {
+        effectiveWindow.map { "\($0 / 10_000) 萬" }
+    }
+
+    /// context 裡的 token 數，例如「36 萬」。
+    ///
+    /// 無條件捨去：19 萬 9 千寫成「20 萬」會像是已經過了那條線。
+    public var tokenLabel: String? {
+        usedTokens.map { $0 < 10_000 ? "不到 1 萬" : "\($0 / 10_000) 萬" }
+    }
+
+    /// context 超過這麼多 token 之後，重讀的花費佔大宗。
+    ///
+    /// 出處〔使用者的量測，不是這個 repo 量的〕：context 過 20 萬之後佔 cache read 的 75%。
+    public static let costLineTokens = 200_000
+
+    /// 那條線在長條上的位置（0–1）。窗口不知道、或不大於那條線時是 nil（不畫線）。
+    public var costLineFraction: Double? {
+        guard let window = effectiveWindow, window > Self.costLineTokens else { return nil }
+        return Double(Self.costLineTokens) / Double(window)
+    }
+
+    /// 過線了沒。token 數不知道時是 nil。
+    ///
+    /// ⚠️ **不可以用 `exceeds_200k_tokens`**〔實測，1 例〕：壓縮之後那個旗標仍是 true。
+    public var isPastCostLine: Bool? {
+        usedTokens.map { $0 >= Self.costLineTokens }
     }
 }
