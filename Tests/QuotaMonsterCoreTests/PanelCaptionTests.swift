@@ -80,7 +80,9 @@ struct PanelCaptionTests {
             })
         }
         #expect(PanelCaption.stale(sections([60, nil]).idleSummary) == nil)
-        #expect(PanelCaption.stale(sections([4 * 86_400, nil, 60]).idleSummary)
+        // 先標型別：CI 的編譯器把陣列字面值裡的 `4 * 86_400` 推成 Int，編不過。
+        let fourDays: TimeInterval = 4 * 86_400
+        #expect(PanelCaption.stale(sections([fourDays, nil, 60]).idleSummary)
                 == "其中 1 個超過 3 天沒動")
     }
 
