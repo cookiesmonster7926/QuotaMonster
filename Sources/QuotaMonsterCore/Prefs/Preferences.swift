@@ -156,6 +156,16 @@ public struct Preferences: Equatable, Sendable, Codable {
     /// 實際要不要問 herdr。**預設只定義在這裡**（規矩 2）：沒調過 ＝ 關。
     public var remoteSessionsOn: Bool { showsRemoteSessions ?? false }
 
+    /// 要不要定時問本機的 Rex「每個 pane 裡的 Claude 在做什麼」。
+    ///
+    /// ⚠️ **同一類：它決定 app 會不會多啟動一個外部程式**（`rex`，只讀，不連網）。
+    /// 與遠端那一格相反，**預設開**（nil ＝ 開）：讀回來的東西沒有離開這台機器，
+    /// 沒裝 Rex 的人一次都不會執行到。關掉之後 app 不再執行任何 `rex`。
+    public var readsRexStatus: Bool?
+
+    /// 實際要不要問 Rex。**預設只定義在這裡**（規矩 2）：沒調過 ＝ 開。
+    public var rexStatusOn: Bool { readsRexStatus ?? true }
+
     public init(alertSound: AlertSoundChoice? = nil, morningHour: Int? = nil,
                 contextYellow: Int? = nil, contextRed: Int? = nil,
                 quotaCritical: Double? = nil, quotaTight: Double? = nil) {

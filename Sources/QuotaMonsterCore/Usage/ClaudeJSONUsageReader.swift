@@ -52,7 +52,9 @@ public struct ClaudeJSONUsageReader: Sendable {
             sevenDay: Self.window(from: util["seven_day"], now: now),
             perModel: perModel,
             freshness: Self.freshness(fetchedAt: fetchedAt, now: now),
-            fetchedAt: fetchedAt
+            fetchedAt: fetchedAt,
+            // 這個來源分不出「方案沒有」與「沒讀到」，一律當不知道。
+            hasNoFiveHourWindow: false
         )
     }
 

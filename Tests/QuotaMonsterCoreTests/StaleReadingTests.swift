@@ -28,28 +28,35 @@ import Foundation
 /// 所以「**有 7d、沒有 5h**」證明那個 `rawUtilization` 至少從某個五小時窗口結束前
 /// 就沒有更新過。那不是一組可以宣稱為 live 的數字。
 ///
-/// ⚠️〔推論，未實測〕如果有帳號**天生沒有五小時窗口**，這條規則會讓它永遠降級。
-/// 我沒有看過這種帳號，也沒有辦法在這台機器上造出來。
+/// ### 沒有五小時窗口的帳號
+/// 〔實測 2026-12-26，單一帳號〕這種帳號存在：有 `seven_day` 的快取沒有一份帶
+/// `five_hour`。所以「有 7d、沒有 5h」本身不再是「舊」的證據；年紀由每份 payload 的
+/// 有效時間回答（見 `UsageSourceSelector`）。沒有錨點、也沒有 `five_hour` 的
+/// payload 沒有有效時間，仍然算舊 —— 上面那筆假資料就是這一種。
+/// 這一套的 payload 都沒有錨點，除非某一則自己給。
 @Suite("過期的讀數")
 struct StaleReadingTests {
 
     let now = Fixture.now
 
-    func payload(five: Int?, seven: Int?, writtenSecondsAgo: TimeInterval = 1)
+    func payload(five: Int?, seven: Int?, writtenSecondsAgo: TimeInterval = 1,
+                 anchorAgo: TimeInterval? = nil)
     -> StatusLinePayload {
         StatusLinePayload(
             sessionId: "s1",
             capturedAt: now.addingTimeInterval(-writtenSecondsAgo),
+            numbersAnchoredAt: anchorAgo.map { now.addingTimeInterval(-$0) },
+            fiveHourDropped: false,
             fiveHour: five.map { UsageWindow(percent: $0, resetsAt: now.addingTimeInterval(7200)) },
             sevenDay: seven.map { UsageWindow(percent: $0, resetsAt: now.addingTimeInterval(400_000)) })
     }
 
     // ── 訊號：有 7d 沒有 5h ────────────────────────────────────────
 
-    @Test("只有 7d 沒有 5h 的 payload 不可以是 live —— 就算檔案是一秒前寫的")
+    @Test("只有 7d 沒有 5h、又沒有錨點的 payload 不可以是 live —— 就算檔案是一秒前寫的")
     func sevenDayWithoutFiveHourIsNotLive() throws {
         let p = payload(five: nil, seven: 13)
-        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [p], now: now))
+        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [p], witnessed: [:], now: now))
         #expect(picked.snapshot.freshness == .expired,
                 "檔案 mtime 是渲染時刻，不是那組數字的取得時刻")
     }
@@ -57,7 +64,8 @@ struct StaleReadingTests {
     @Test("兩個窗口都在時，freshness 照舊由檔案年齡決定（不可退步）")
     func bothWindowsKeepsNormalFreshness() throws {
         let p = payload(five: 20, seven: 13)
-        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [p], now: now))
+        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [p],
+                                                           witnessed: [:], now: now))
         #expect(picked.snapshot.freshness == .live)
     }
 
@@ -66,16 +74,27 @@ struct StaleReadingTests {
         // 五小時窗口還在，代表 rawUtilization 在這個窗口內被更新過。
         // 七天窗口缺席是別的原因（例如方案沒有那個窗口），不構成「舊」的證據。
         let p = payload(five: 20, seven: nil)
-        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [p], now: now))
+        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [p],
+                                                           witnessed: [:], now: now))
         #expect(picked.snapshot.freshness == .live)
     }
 
     @Test("真實重現：19:30:51 那一筆進不了歷史檔")
     func theRealRegression() throws {
         let stale = payload(five: nil, seven: 0)
-        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [stale], now: now))
+        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [stale],
+                                                           witnessed: [:], now: now))
         #expect(UsageSample(picked.snapshot, at: now) == nil,
                 "過期的快照不可以變成一個取樣點")
+    }
+
+    @Test("錨點很舊的 7d-only payload 一樣進不了歷史檔，檔案多新都一樣")
+    func oldAnchorMakesNoSample() throws {
+        let stale = payload(five: nil, seven: 0, anchorAgo: 7200)
+        let picked = try #require(UsageSourceSelector.pick(claudeJSON: nil, statusLine: [stale],
+                                                           witnessed: [:], now: now))
+        #expect(picked.snapshot.freshness == .expired)
+        #expect(UsageSample(picked.snapshot, at: now) == nil)
     }
 
     // ── 兩個 reader 對「過期」必須是同一個定義（規矩 2）────────────
@@ -117,7 +136,8 @@ struct StaleReadingTests {
         let expired = UsageSnapshot(
             fiveHour: UsageWindow(percent: 30, resetsAt: nil),
             sevenDay: UsageWindow(percent: 19, resetsAt: nil),
-            perModel: [:], freshness: .expired, fetchedAt: now.addingTimeInterval(-300_000))
+            perModel: [:], freshness: .expired, fetchedAt: now.addingTimeInterval(-300_000),
+            hasNoFiveHourWindow: false)
         #expect(UsageSample(expired, at: now) == nil)
     }
 
@@ -126,7 +146,8 @@ struct StaleReadingTests {
         let aging = UsageSnapshot(
             fiveHour: UsageWindow(percent: 30, resetsAt: nil),
             sevenDay: UsageWindow(percent: 19, resetsAt: nil),
-            perModel: [:], freshness: .aging(minutes: 23), fetchedAt: now.addingTimeInterval(-1380))
+            perModel: [:], freshness: .aging(minutes: 23), fetchedAt: now.addingTimeInterval(-1380),
+            hasNoFiveHourWindow: false)
         #expect(UsageSample(aging, at: now) != nil)
     }
 }

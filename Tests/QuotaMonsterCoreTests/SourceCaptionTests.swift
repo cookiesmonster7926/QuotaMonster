@@ -23,7 +23,7 @@ struct SourceCaptionTests {
     func snapshot(_ f: Freshness) -> UsageSnapshot {
         UsageSnapshot(fiveHour: UsageWindow(percent: 30, resetsAt: nil),
                       sevenDay: nil, perModel: [:], freshness: f,
-                      fetchedAt: Fixture.now)
+                      fetchedAt: Fixture.now, hasNoFiveHourWindow: false)
     }
 
     // ── 一個數字都沒有：唯一的線索 ────────────────────────────────
@@ -100,12 +100,13 @@ struct SourceCaptionTests {
                                         statusLinePayloadCount: 1) == "23 分鐘前")
     }
 
-    @Test("statusline 來源 · expired → 說出那是「沒有 session 在動」，不是壞掉")
-    func expiredStatusLineExplainsWhy() {
+    @Test("statusline 來源 · expired → 只說看不到新讀數，不宣稱原因")
+    func expiredStatusLineClaimsNoCause() {
+        // `.expired` 也包含「年紀不知道」（沒有錨點、沒有見證）——
+        // 那時說不出 session 有沒有動過，只說得出我們沒看到一小時內的新讀數。
         let c = UsageSourceCaption.text(usage: snapshot(.expired), source: .statusLine,
                                         statusLinePayloadCount: 1)
-        #expect(c.contains("已過期"))
-        #expect(c.contains("沒有 session 動過"))
+        #expect(c == "已過期 · 沒看到一小時內的新讀數")
     }
 
     @Test("claude.json 來源 · 沒過期 → 要標出來源（兩個來源的「舊」意思不同）")

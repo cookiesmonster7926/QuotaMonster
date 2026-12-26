@@ -22,9 +22,12 @@
 
 macOS 選單列 app（Swift 6 / AppKit / SwiftPM），看 Claude Code 的額度與 session。
 **零 token** —— 額度與本機 session 全部是讀既有的檔案。
-外部程式只有兩個：通知用的 `/usr/bin/osascript`，以及**偏好打開時（預設關）**才執行的 herdr ——
+外部程式只有三個：通知用的 `/usr/bin/osascript`；**偏好打開時（預設關）**才執行的 herdr ——
 它回答「herdr 連著的其他機器上有哪些 Claude session」（`RemoteMonitor`，判斷在 Core 的 `RemoteTracker`），
-不在 3 秒一拍的 `refresh()` 裡（遠端一次 2–5 秒〔實測〕）。完整說明見 `.github/SECURITY.md` 第 4 節。
+不在 3 秒一拍的 `refresh()` 裡（遠端一次 2–5 秒〔實測〕）；以及**裝了 Rex 且偏好沒關掉時（預設開）**
+的 `rex` —— 用唯讀腳本問本機的 Rex 每個 pane 裡的 Claude 在做什麼（`RexMonitor`，判斷在 Core 的
+`SessionOriginTracker`，同樣自己的 3 秒計時器、不在 `refresh()` 裡，不連網）。
+完整說明見 `.github/SECURITY.md` 第 4 節。
 ⚠️ 0.4.0 起**不再是零網路**：`ReleaseChecker.swift` 會對 GitHub 發一個 GET 查新版，
 偏好設定可關。〔讀碼〕全 `Sources/` 只有這個檔案碰 `URLSession`；
 完整說明見 `.github/SECURITY.md` 第 4 節。
@@ -137,30 +140,63 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 - **付過的代價**：有 —— 這條規則就是為一次已經發生的外洩補的。
 
 
-**31. 「檔案什麼時候寫的」不等於「這組數字什麼時候量的」。statusline payload 裡
-有 7 天窗口卻沒有 5 小時窗口時，那筆讀數的年紀**沒有可計算的上界**，必須降成
-`.expired`；「窗口過期」這件事全 repo 只有 `WindowExpiry` 一份定義，兩個 reader 共用；
-`.expired` 的快照不產生歷史取樣點。**
+**31. 「檔案什麼時候寫的」不等於「這組數字什麼時候量的」。額度讀數的年紀從**證據**算
+（錨點、見證），不知道年紀的降成 `.expired`；「窗口過期」這件事全 repo 只有
+`WindowExpiry` 一份定義，兩個 reader 共用；`.expired` 的快照不產生歷史取樣點。**
 
 - **為什麼**：〔實測 2026-09-21，讀 Claude Code 2.1.277 二進位〕payload 的
   `rate_limits` 不是每次渲染去問來的，是從行程記憶體的 `Eu.rawUtilization` 重發，
   而那個欄位**只有 API 回應才更新**（`function k2(){return xPr(Eu.rawUtilization)}`）。
   渲染由 UI 事件觸發，可以完全不帶新的回應 —— 所以檔案可以很新、數字可以很舊。
-  `u0t` 是逐窗口判斷的（`e.resets_at>r`），五小時窗口最多活五小時，它一旦消失
-  就證明 `rawUtilization` 至少從某個五小時窗口結束前就沒更新過。
+  〔實測 2026-12-26〕檔案時間相差 20 秒內的 12 份快取，7 天百分比是
+  8、23、25、22、26、18……：用檔案時間挑「最新的那一份」等於隨機挑。
+- **現在的規則**（全部在 `UsageSourceSelector`，每一拍從當下的 payload 重推，
+  不存磁碟、不看方案名稱）：
+  1. **錨點**＝payload 自己帶的 `prompt_cache.expires_at − ttl`，認得的 `ttl` 才算。
+     錨點晚於檔案時間不超過 1 秒時夾到檔案時間（`expires_at` 進位到整秒
+     〔審查讀碼 2.1.331〕），超過就當沒有。
+  2. **見證**（`ReadingWitness`，只活在記憶體）：親眼看到某個 session 的百分比變了，
+     年紀下界＝**上一拍**那份檔的寫入時間。主線停著等 subagent 時錨點不動而額度在漲
+     〔審查實測〕，靠的是它。錨點倒退或從有變沒有時不算變化，並清掉原有的見證。
+  3. **有效時間**＝錨點與見證取新的；兩者都沒有、但帶著還活著的 `five_hour` →
+     檔案時間；其餘＝不知道。
+  4. **兩階挑選**：有錨點或見證、而且還沒過期（60 分鐘內）的優先，挑有效時間最新的；
+     一份都沒有時才看全部。新鮮度用有效時間套 300／3600 秒門檻，不知道就是 `.expired`。
+  5. **沒有 5 小時窗口**（`hasNoFiveHourWindow`）：挑中的有錨點或見證、沒過期、
+     剩下的 payload 與 `~/.claude.json` 都沒提過 `five_hour`。畫面**只可以拿它
+     少畫一欄**（`QuotaColumn.totals`：面板、簡易版面、選單列外弧同一份清單；面板兩個版面讀
+     `QuotaBoard`，接線由 `PanelQuotaWiringTests` 守著），不可以宣稱「這個方案沒有 5 小時」。
+  6. **讀數的時間不是現在。** 有效時間（`fetchedAt`）會停在最後一次回應：投射用它（那個百分比
+     量到時的均速）；燒量的「最近」要對著現在算（面板是 `lastRefresh`），否則閒置時最後一個
+     取樣點跟「現在」一起停住，`UsageBurn.maximumGap` 永遠判不出太舊。
+- **已知限制**（證據等級照原樣，不要自己升級）：
+  - 〔推論，未實測〕`hasNoFiveHourWindow` 可能誤報：窗口一重置，之後渲染的 payload
+    連 `five_hour` 這個鍵都沒有（逐窗口過濾〔讀碼 2.1.277、2.1.331〕），有窗口的
+    帳號最長一小時會被判成沒有。`~/.claude.json` 裡剛過期的 `five_hour` 也看不到
+    「提過」的訊號〔讀碼〕。
+  - 〔審查已重現〕沒有任何一份有「沒過期的錨點或見證」時，沒有錨點、一直重寫的閒置
+    分頁會贏，把舊數字顯示成 live；門檻通知可能重複發，換過帳號的話舊帳號的數字
+    可能回來。
+  - 剛開、還沒講話的分頁，最多 60 分鐘會輸給較舊但標了年紀的讀數。
+  - 見證要靠檔案持續重寫，那來自使用者設的 `statusLine.refreshInterval`
+    〔文件說〕；百分比超過 60 分鐘沒跳 1% 仍會過期〔推論，未實測〕；app 重開後沒有
+    任何見證。
 - **代價**：〔實測〕`usage-history.jsonl` 在 09-21 19:30:51 寫下 `{"5h":null,"7d":0}`，
   **三秒後**寫下 `{"5h":20,"7d":13}`。同一個未重置的七天窗口不可能三秒內從 0 變成 13。
 - **第二份定義的代價**：`ClaudeJSONUsageReader.window` 以前不檢查 `resets_at` 過期，
   `StatusLineCacheReader.window` 會檢查。〔實測〕`~/.claude.json` 的 `fetchedAtMs`
   從 09-17 23:43 凍住四天，那個來源一直吐同一組 `30/19` —— 而歷史檔 09-20 15:25
   那**唯一一筆**取樣點逐字等於那個凍住的檔案。四天的歷史裡有一天是假的。
-- ⚠️ 刻意**重用** `.expired` 而不是新增一個 Freshness case：全 Sources 有 22 處在問
-  `== .expired`（不上色、不預測、不發通知、降調），新增 case 會讓那 22 處**靜靜地**
-  把它當成可信 —— 那正是這個 bug 本來的樣子。完整 switch 只有 2 處，保護不了那 22 處。
+- ⚠️ 刻意**重用** `.expired` 而不是新增一個 Freshness case：Sources 裡有很多地方在問
+  `== .expired`（不上色、不預測、不發通知、降調），新增 case 會讓那些地方**靜靜地**
+  把它當成可信 —— 那正是這個 bug 本來的樣子。完整 switch 只有少數幾處，保護不了。
 - ✅ **〔已量到 2026-09-22〕**「閒置後的第一次渲染會帶出舊數字」不再是推論：
   `trace-usage.log` 621 次渲染裡，閒置 1.5 小時後回來的前 **4 次渲染、83 秒**
   都在報 1.5 小時前的舊值，然後 7d 在**一秒內**從 19 跳到 28。詳見第五節 A2。
-- ⚠️〔推論，未實測〕天生沒有五小時窗口的帳號會被這條規則永久降級。沒見過這種帳號。
+- **被推翻的前一版**：「有 7 天窗口卻沒有 5 小時窗口 → 一律 `.expired`」。它當時註明
+  〔推論〕天生沒有 5 小時窗口的帳號會被永久降級、沒見過這種帳號。
+  〔實測 2026-12-26〕見到了（80 份上下的快取裡 `five_hour` 鍵 0 份）：那種帳號永遠
+  過期，歷史不寫、不預測、門檻通知不發。
 
 **33. `~/.claude.json` 的 `cachedUsageUtilization` 不可以再被當成額度來源。
 statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面都必須說得出
@@ -350,6 +386,34 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 - **為什麼**：註冊表的 status 是黏著的 ——〔實測〕回合結束後七分鐘一直回報 shell、另一個 session 講完 29 分鐘仍報 busy，而 `isWorking` 在 `.busy`/`.shell` 就是 true。拿它當證據，標記會在產生後的第一拍就被清掉：丁香紫一次都不會亮，而且**所有單元測試都會綠**（測試餵的是手捏的 LiveSession）。
 - **證據**：SessionFinish.swift:56-71；DataStore.swift:250-256；docs/build-log.md:1283-1291、1249
 - **付過的代價**：無 —— 顯示規格原本就是這樣寫的，被計畫書自己標成「差點犯的那個致命錯」，沒有出貨。
+- ⚠️ **面板「需要你」的歸區同一個道理：回合停了沒有，看 transcript，不只看 status。**
+  回覆第一行的「需要你決定／需要你看」（`ReplyHeadline` → `TurnHeadline.shown`）：
+  - 那一則是最後一則 assistant 訊息、`stop_reason` 是 `end_turn`、之後沒有新活動
+    → 不管註冊表報什麼都畫，歸「需要你」；完成標記過期不改變歸區。
+  - 之後有別的 assistant 訊息（文字、`tool_use`、`thinking`）→ 不畫。
+  - 兩邊都沒有證據（例如那一則接著要呼叫工具）→ 忙碌時不畫，其餘照畫。
+  - **判斷只看 transcript，Rex pane 的狀態不進來。** session 在等背景指令、monitor、MCP task 時
+    Rex 把 pane 報成 `working`（〔文件說〕Claude Code changelog 說這三種會列成紀錄；〔實測〕
+    註冊表是 `shell` 的那幾列，Rex 報的都是 `working`），所以它不是「這一輪又動起來」的證據。
+    曾經拿它藏那一行：「回合停了、背景還在跑、還在等使用者決定」的列會消失。
+    Rex 掃描目前在畫面上的用途只有來源標；pane 狀態只有 `--dump`／`--probe-rex` 印得出來。
+  - 第一行是「不需要你」的列不因為剛完成而進「需要你」，照註冊表歸執行中或閒置，勾照畫。
+  - 註冊表在等待（等權限、被問問題）的列，名稱底下那一行寫它在等什麼
+    （`PanelCaption.needLine`），不寫上一句回覆。
+  - API 錯誤的合成訊息（`isApiErrorMessage`，或 `message.model` 是 `<synthetic>`）整行不看：
+    不更新、不清掉標記，也不算「之後又有活動」。
+
+  曾經只看 status：講完超過 10 分鐘、註冊表還黏在 busy 的那一列會掉回「執行中」，
+  沒回答的問題跟著消失。
+  ⚠️ 已知的邊界（〔讀碼〕，沒有量過多常發生）：背景通知叫醒、第一行還沒寫進 transcript 之前，
+  舊的那句仍然畫著；被叫醒後只呼叫工具、沒有再寫字就收尾時，那句會消失。
+- ⚠️ **「需要你」有兩個數字，定義不同，不要拿一個去對另一個：**
+  - **圖示的警示**（`GlyphState.blockedSessions`，tooltip 的「N 個 session 在等你」）＝只算
+    註冊表的等待（等權限、被問問題）。
+  - **面板的 NEEDS YOU**（`PanelSections.needsYou`）＝上面那些，加上回覆第一行要你決定／要你看的，
+    加上剛完成的（第一行寫「不需要你」的除外）。
+  - tooltip 另有一段「N 個回覆在等你看」（`GlyphTooltip`）＝要你決定／要你看、而註冊表不在等待的
+    列；剛完成但沒有那兩種第一行的列不算。它不點亮圖示。
 
 **22. 沉澱窗不是偵測。安靜只決定「何時去看」，決定「完成沒」的是 transcript 尾端那一則的 `stop_reason`；沉澱窗 90 秒不可往下砍；宣告完成前必須確認那一則 end_turn 之後沒有任何真人訊息。**
 
@@ -402,9 +466,28 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   再被這條撐出螢幕；
   兩個都要修，少一個就會在另一種「內容真的很高」的時候再發生。
 - **修法**（`PanelFit` ＋ `PanelView.CappedHeight`）：展開前把 `PanelFit.cap`（可用高度 − 24）交給
-  `PanelView.maxHeight`；最外層是一個只有一個子視圖的 `Layout`，**不管被要求多高都回報
-  `min(理想高度, 上限)`**，排版時把那個高度交給內容，由 session 清單（理想高度 listHeight、
-  可以壓到 0）吸收。contentSize 的夾限留著當第二道保險，兩邊用同一個 `PanelFit.cap`。
+  `PanelView.maxHeight`；最外層是一個只有一個子視圖的 `Layout`，**不管被要求多高都回報同一個高度**
+  —— 理想高度沒超過上限就是它，超過就是「給內容上限那麼高、它實際用掉多少」；排版時把上限交給內容，
+  由 session 清單（`PanelListLayout`）吸收。contentSize 的夾限留著當第二道保險，
+  兩邊用同一個 `PanelFit.cap`。
+- **清單分「需要你／執行中／閒置」三塊，各自捲動。** 高度的先後（`PanelListLayout.Lists.fitted`）：
+  區標與「還有 N 個在下面」→ 「需要你」第一列 → 執行中第一列 → 展開的閒置區保底兩列 →
+  「需要你」剩下的 → 執行中剩下的（不受限時露前三列）→ 剩下的給閒置。閒置是最不重要的一區：
+  上面有哪一區一列都沒露出時，它只有那一行「還有 N 個在下面」
+  （曾經反過來：執行中整區被收掉、連區標都不見，閒置卻露六列）。
+  執行中的保底是後來補的：「需要你」一多，執行中的捲動區高度是 0，12 個 session 看不到也捲不到。
+  第一版保底是「整列或 78pt、不然就 0」，清單矮到兩邊都湊不出來時（螢幕矮＋遠端區）又回到
+  執行中 0 列、多出來的高度給了閒置；閒置的保底也排在它前面。現在第一列放不下整列就退到
+  露名稱那一行（`namePeek`）。「需要你」第一列仍然比它優先。
+  ⚠️ 代價：很矮的清單展開閒置時可能一列閒置都沒有，只剩那一行字。
+- **被壓矮的區收到整列為止**（`Block.fitted`）：只露出下一張卡的一條邊看起來像分隔線。
+  收掉的列寫成**那一區**下面一行「還有 N 個在下面」；一列都放不下就只剩區標與那一行。
+  例外一：整區連第一列都放不下時，露到名稱那一行（不到 `namePeek` 才是 0 列）。
+  例外二：剩下的高度比一張一般的卡還多、下一列卻放不下（agent 很多的那種高列）時露出它的一截，
+  不然面板空一大塊 —— 〔實測，`--probe-panel-clamp --tall`，合成的超高列、可用高度 839〕
+  一律收整列時面板只有 466pt、上限 815pt；露一截之後 815pt。
+  ⚠️ 代價：某一區一列都沒露出時，它的捲動區高度是 0，**那幾列捲不到**。有了上面的保底，
+  這只剩很矮的清單（放不下「需要你」一列加執行中一行名稱）會發生。
   修後〔實測，同條件〕：視窗 925、頂緣 y=928（＝按鈕底緣，只有箭頭碰到圖示，跟矮的面板一樣）、
   底緣 y=3；開著時從矮換成超高（`--grow`），18 次裡 17 次視窗在一跳之內往**下**長到同一個位置，
   **1 次沒有重新錨定**（高度夾住了、頂緣衝出螢幕，原因不明、沒有重現 —— 見第五節 C）。
@@ -416,16 +499,16 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   從此小於內容。規矩 50 只量到「popover 開著時 window 自己跟上內容」，沒量為什麼；
   〔推論〕它靠的是**最小＝最大＝內容**。拆掉它，〔推論，沒有量〕短的面板在開著時多了 session
   不會再長高。`CappedHeight` 讓最小＝最大＝「夾過的內容高度」，原本的跟隨行為不變，只是有了天花板。
-  守的測試：`PanelHeightCapTests.cappedPanelStaysRigid`（長的：被要求 100pt 仍然回 700）、
+  守的測試：`PanelHeightCapTests.cappedPanelStaysRigid`（長的：被要求 100pt 仍然回夾過的高度）、
   `shortPanelStaysRigid`（短的、上限 700 與不知道螢幕兩種：被要求 100pt 仍然回自然高度）、
   `cappedHeightHandsTheCapToItsContent`（排版時內容拿到的是夾過的高度）、
   `fitAssignsTheCapBeforeMeasuring`（`togglePanel` 走的 `fit` 先把上限交給版面再量）。
 - ⚠️ **`sizingOptions = []` 不是修法**：〔實測〕`fittingSize` 變 0，popover 退回 320×320 的預設。
 - ⚠️ 24pt 的來歷〔實測，同上〕：popover 視窗比 contentSize 高 26pt（箭頭＋邊框），頂緣比選單列底緣
   高 5pt（箭頭尖端）—— 夾到「可用高度 − 24」時視窗底緣離可用區底緣 3pt。換螢幕或換 macOS 要重量。
-- ⚠️ **還擋不住的**：釘住的區塊（表頭、額度、「等你回覆」卡片）不會被壓縮。等你回覆的 session
-  多到那幾張卡本身就超過上限時（〔推論〕這台螢幕大約 8 張以上），內容從底部被裁掉 ——
-  但視窗仍然在螢幕裡。
+- ⚠️ **還擋不住的**：釘住的區塊（表頭、額度、清單的區標行、「還有 N 個」那一行、閒置摘要列、
+  遠端機器、底部）不會被壓縮。「需要你」的列在捲動區裡，再多也是清單在捲。只有釘住的區塊本身超過
+  上限時（〔推論〕遠端機器很多、或螢幕很矮）內容才會從底部被裁掉 —— 但視窗仍然在螢幕裡。
 
 
 **39. 每日長條圖的一天切在 `resetsAt` 的鐘點，不是午夜；而且「不知道」不可以
@@ -478,6 +561,8 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   〔突變驗證〕把 `tints.seven` 改回 `tints.five`，兩條色相差 0.006° → 紅。
 - ⚠️ 配對的第二則同樣重要：**兩條落在同一級時顏色必須一樣**（差 < 2°）——
   否則「永遠給不同顏色」的假修法會讓第一則過關。
+- ⚠️ 弧不一定是兩條：判定沒有 5 小時窗口時（`QuotaColumn.totals`，見規矩 31），
+  7 天畫在**外弧**，內弧整條不畫（`sevenDayTakesTheOuterArcWhenThereIsNoFiveHourWindow`）。
 - **證據**：GlyphState.swift（`fiveHourTier` 檔頭）、GlyphRenderer.swift:`drawGauges`、
   Tests/QuotaMonsterAppTests/GlyphRendererTests.swift（`eachArcCarriesItsOwnColour`）、
   RenderStates 的 `21-arcs-differ` / `22-arcs-differ-flip`
@@ -596,7 +681,8 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   失敗紅、不明 secondary、其餘 tertiary）。同一件事兩套語彙，這個 repo 已經為它付過一次代價（規矩 43）。
   語氣在 Core 的 `TallyTone`（兩邊都經過它），`TallyToneTests.sameWordSameTone` 從兩個 tally 的
   `collapsed` 自己的用詞取配對來比 —— 不在測試裡另寫一張對照表，那張表會跟著實作一起錯。
-  ctx 窗口的「1M／200k」同理：面板與 `--dump` 共用 `ContextGauge.windowLabel`。
+  ctx 的有效窗口（「40 萬」，由百分比與 token 數反推，推不出來就不寫）同理：
+  面板與 `--dump` 共用 `ContextGauge.windowLabel`。
 
 **49. 放大的選單列標記一定要包一層 `NSImage` 重畫，不可以 `Image(nsImage:).resizable()`。**
 
@@ -742,6 +828,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 
 - **為什麼**：要指定分頁需要 Accessibility + Screen Recording 兩個授權（〔實測〕`AXIsProcessTrusted() == false`、AX 回 `kAXErrorAPIDisabled (-25211)`；螢幕上 20 個視窗，`kCGWindowName` 拿得到 **0 個**），而〔實測〕三個真實 session 有**兩個根本沒有 tty** —— 三個授權提示換一個在三分之二場合仍然無效的功能。改成在面板上顯示 session 自己的名字（`usage-c9`），讓使用者知道找哪個分頁。這是**寫下來的拒絕，不是待辦**。
 - **證據**：OwningApplicationResolver.swift:5-15；docs/build-log.md:930、1552-1556
+- **Rex 的註記**：Rex 的 pane 底下是 `claude → shell → login → rex（server）`，沒有一層是 GUI app，沿父行程鏈找會落空。所以來源判成 Rex 的 session 直接啟用 `com.superlogical.rex`（`SessionOrigin.activationBundleId`；不需要授權）—— **至少會把 Rex 叫到前面**。上面「到不了分頁」的兩個理由在 Rex 裡不成立（定位用 pid → block id，切換有指令可下，但要使用者開 Remote Control），技術上可行〔讀碼＋文件說〕，**還沒做**。啟用 Rex 這一步只有單元測試與讀碼，沒有實際按過〔未驗證〕。
 
 **5. 完成訊號不出聲（mockup 寫的 `Purr` 音效不做）；「未讀」的第二個鐘不做（勾一直等到你打開面板、顯示「58 分前完成」）。**
 
@@ -1226,23 +1313,26 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 
 | 指令 | 它能證明什麼 | 它**不能**證明什麼 |
 |---|---|---|
-| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由） | 任何 UI 的事 |
+| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），`TurnHeadline.shown` 藏掉的註明「忙碌中，不畫」（字樣是舊的：之後又動過的也算在裡面），再加一行各種類個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
 | `--render <dir> --dark` | 選單列圖示每個狀態長什麼樣（1x / 2x / 8x） | 它在真的選單列上會不會被別的項目擠掉 |
-| `--render-panel <f> --dark` | 面板畫出來長什麼樣、自然高度幾 pt | session 列（另外輸出 `panel-rows.png`）、`Menu` 之類離屏會壞的元件 |
-| `--render-panel … --panel simple\|full` | 兩種版面各自長什麼樣（**只覆寫記憶體，不碰偏好檔**）。⚠️ 簡易版面沒有 session 清單，所以它**不**另外渲染 `panel-rows.png` 也不 `splice()` | 切換那一下順不順 —— 那要 `--probe-panel-switch` |
+| `--render-panel <f> --dark` | 面板剛打開（清單捲在最上面、照螢幕高度夾過）長什麼樣、自然高度幾 pt；整份清單另外輸出 `panel-rows.png`，並印出清單的估算高度與實際高度 | 捲動與按鈕按不按得到、`Menu` 之類離屏會壞的元件 |
+| `--render-panel … --demo-sections mixed\|expanded\|calm\|crowded\|finished\|arrived\|arrived-empty` | 「需要你／執行中／閒置」三區在各種情境下的版面（**合成**的 session，但經真的 `PanelSections` 與出貨的 view，會印出來說明）。`finished` 是剛完成的列；`arrived`／`arrived-empty` 模擬面板開著時有人開始等你（「＋N 個剛出現」）。加 `--visible-height <n>` 假裝螢幕可用高度是 n，看矮螢幕怎麼分高度 | 真的 session 會分到哪一區 —— 那要不帶 demo 跑；捲動時「還有 N 個在下面」的 N 會不會跟著變 |
+| `--render-panel … --panel simple\|full` | 兩種版面各自長什麼樣（**只覆寫記憶體，不碰偏好檔**）。⚠️ 簡易版面沒有 session 清單，所以它**不**另外渲染 `panel-rows.png` | 切換那一下順不順 —— 那要 `--probe-panel-switch` |
 | `--probe-update [--as <版本>]` | 更新檢查那條路通不通、現在會說什麼。⚠️ **會真的連網**（使用者主動下的指令，與偏好無關）。`--as 0.0.1` 假裝自己是舊版，用來驗「有新版」那條路 | 面板那一條畫得對不對 —— 那是 `--render-panel --demo-update` |
 | `--render-panel … --demo-update` / `--demo-outage` | 「有新版」與「一直問不到」兩條的版面（**合成**的，會印出來說明） | 真的檢查會不會成功 |
 | `--probe-panel-switch` | popover 開著時翻版面，`fittingSize` / `contentSize` / `window` 在四個時點各是多少（規矩 50） | 使用者按不按得到那顆鍵 |
 | `--render-panel … --chart daily\|cumulative` | 額度底下那兩種圖各自長什麼樣（**只覆寫記憶體，不碰偏好檔**） | 哪一種比較好用 —— 那是使用者的事 |
+| `--render-panel … --demo-quota 5h\|no5h` | 有／沒有 5 小時窗口兩種額度版面（**合成**的數字，會印出來說明；分模型那一欄仍是這台機器的） | 這台帳號實際被判成哪一種 —— 那是 `--dump` |
 | `--render-panel … --demo-finish` | 完成那一列的版面，**並自己斷言列高 Δ=0pt**（不是 0 就 exit 1） | 那一列在真的有完成時會不會出現 |
 | `--render-panel … --demo-remote live\|offline\|cut\|loading\|never\|empty\|server\|none\|two\|stale` | 「遠端 REMOTE」那一區每一種狀態的版面（**合成**的資料，但經真的 `RemoteTracker` 推進，會印出來說明） | herdr 真的讀不讀得到 —— 那是 `--probe-remote` |
 | `--probe-remote` | 真的問一次 herdr：找到哪個執行檔、每次呼叫的 exit 與秒數、面板那一區會說什麼。⚠️ **會真的執行 herdr**（它再經 SSH 去問遠端；使用者主動下的指令，與偏好無關）。exit 0 ＝每台都讀到、1 ＝有讀不到的、2 ＝沒裝 herdr | 面板畫得對不對、2 秒一拍的排程在 app 裡跑起來對不對 |
+| `--probe-rex` | 真的掃一次本機的 Rex：`rex do` 的 exit 與秒數、pane 各狀態幾個、活的 session 幾個對得上 pane、對不上的原因（**只印計數**）。⚠️ 會真的執行 `rex`（腳本只有讀取、`--autostart=false` 不啟動 server；使用者主動下的指令，與偏好無關）；`REX_*` 環境變數不會傳給它。掃描走 `RexMonitor.scan`、父行程鏈走 `SessionActivator.hostEvidence`（與 app 同一支）。exit 0 ＝讀到了、1 ＝跑不起來／逾時／回錯／讀不懂、2 ＝找不到 rex | 面板的任何事、app 裡的輪詢（`RexMonitor`，由 `DataStore.start()` 啟動）、遠端主機、`blocked`／`error` 在真的 Rex 上長什麼樣 |
 | `--render-alert <f> --dark` | T1 浮窗五種情況的版面 | 它會不會真的出現在螢幕上 |
 | `--demo-alert` | 浮窗**真的**開得出來（印 isVisible / level / frame / NSApp.isActive / keyWindow） | 有沒有事件走到它 |
 | `--trace-alerts <秒>` | 通知引擎對著實時資料每一拍看到什麼、發了什麼、在場狀態 | 浮窗畫得對不對 |
 | `--measure-ranfor` | 唯讀掃 `~/.claude/projects` 的主 transcript，算「會產生完成標記的回合裡幾個算得出 `ranFor`」、算不出來的原因、同一母體的舊作法模擬、與 `turn_duration` 的對照。**只印計數** | 真的 app 的命中率 —— 它拿 timestamp 當 mtime 的代理〔代理量測〕 |
 | `--trace-finishes <秒>` | 完成偵測器每一拍看到什麼（安靜多久、尾端讀到什麼、有沒有產生標記、選單列該是什麼） | 它是**影子引擎**：獨立行程、自己剛開機，所以此刻已經完成的都會被判成「不是我們見證的」 |
-| `--bench-refresh [n] [--with-completions]` | 一拍 `DataStore.refresh()` 花多久（第一拍與穩態分開報）。預設**不含完成偵測**（它只在 `start()` 打開，這裡不走）；加 `--with-completions` 才含，而且只打開那一段 —— 不發通知、不出聲、不寫 `notify-state.json`，另外印第一拍補讀了幾份、多大。⚠️ 跟 app 一樣會清過期的 statusline 快取與歷史 | 面板重繪與通知送出的成本；讀 transcript 尾端與產生完成標記（要安靜滿 90 秒，這裡背靠背連跑走不到）—— 那是 `--trace-finishes` |
+| `--bench-refresh [n] [--with-completions]` | 一拍 `DataStore.refresh()` 花多久（第一拍與穩態分開報）。預設**不含完成偵測**（它只在 `start()` 打開，這裡不走）；加 `--with-completions` 才含，而且只打開那一段 —— 不發通知、不出聲、不寫 `notify-state.json`，另外印第一拍補讀了幾份、多大。⚠️ 沒有兄弟目錄的 transcript **不加旗標也會補讀**（面板的回覆標記要它），旗標只決定跑不跑完成偵測。⚠️ 跟 app 一樣會清過期的 statusline 快取與歷史 | 面板重繪與通知送出的成本；讀 transcript 尾端與產生完成標記（要安靜滿 90 秒，這裡背靠背連跑走不到）—— 那是 `--trace-finishes` |
 | `--probe-popover` | popover 的實際尺寸與 SwiftUI 回報的差距 | — |
 | `--probe-panel-clamp [--tall\|--normal\|--grow]` | 內容比螢幕高時，popover 視窗的頂緣／底緣在不在螢幕裡（規矩 27）。走**跟點圖示同一條**展開路徑；版面強制成完整版（只改記憶體）；session 全部是**合成**的、額度與歷史是這台機器的（會印出來）。`--grow` 是開著的時候從矮換成超高。在螢幕裡 exit 0、超出 exit 1、**量不到 exit 2**（沒有螢幕、沒有 window、按鈕位置量不到、沒造出比螢幕高的內容）。⚠️ 會在螢幕上開一個 popover 約 3 秒 | 夾住之後清單捲起來好不好看 —— 這台沒有螢幕錄製權限，要使用者截圖 |
 | `--render-prefs <f> --dark` | 偏好設定視窗的版面與深色配色（scale 2） | 它在真的視窗裡拿不拿得到鍵盤焦點 |
@@ -1308,7 +1398,8 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
     閒置後的**前 4 次渲染、83 秒**都在報舊數字。
   - ⚠️ `five_hour` 缺席有**兩個**成因，形狀一樣：閒置（上面那個）與
     **窗口重置**（09-21 22:50:01 正好是 5 小時窗口的邊界）。
-    規矩 31 那個 `.expired` 降級兩個都擋得住。
+    當時規矩 31 的 `.expired` 降級兩個都擋得住。（那條降級後來拿掉了：還有第三個
+    成因是帳號本來就沒有這個窗口。現行做法見規矩 31。）
   - ~~開關檔 `trace-usage.on` 目前**還開著**；要停就把它刪掉。~~
     〔實測 2026-10-19〕開關檔**已經不在了**：`~/Library/Application Support/QuotaMonster/`
     底下只剩 `trace-usage.log`，沒有 `trace-usage.on`；那份 log 的 mtime 是 26 天前。

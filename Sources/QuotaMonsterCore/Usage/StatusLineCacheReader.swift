@@ -75,18 +75,53 @@ public struct StatusLineCacheReader: Sendable {
         let limits = root["rate_limits"] as? [String: Any] ?? [:]
         let context = root["context_window"] as? [String: Any] ?? [:]
 
+        let fiveHour = window(from: limits["five_hour"], now: now)
+
         return StatusLinePayload(
             sessionId: root["session_id"] as? String,
             capturedAt: capturedAt,
+            numbersAnchoredAt: anchor(from: root["prompt_cache"], capturedAt: capturedAt),
+            // 鍵在、讀不成窗口。`null` 也算「提過」：寧可說不知道，不可以說沒有。
+            fiveHourDropped: limits["five_hour"] != nil && fiveHour == nil,
             modelDisplayName: (root["model"] as? [String: Any])?["display_name"] as? String,
             cwd: root["cwd"] as? String,
             contextUsedPercent: (context["used_percentage"] as? NSNumber)?.intValue,
             contextWindowSize: (context["context_window_size"] as? NSNumber)?.intValue,
             totalInputTokens: (context["total_input_tokens"] as? NSNumber)?.intValue,
-            fiveHour: window(from: limits["five_hour"], now: now),
+            fiveHour: fiveHour,
             sevenDay: window(from: limits["seven_day"], now: now),
             spendLimit: window(from: limits["spend_limit"], now: now)
         )
+    }
+
+    /// `prompt_cache.ttl` 認得的值。不認得的一律當沒有錨點，不猜。
+    /// 〔實測 2026-12-26〕本機快取只看過 `"1h"`；〔文件說〕提示快取另有 `"5m"`。
+    static let promptCacheTTLs: [String: TimeInterval] = ["5m": 300, "1h": 3600]
+
+    /// 錨點可以比檔案時間晚多少：`expires_at` 進位到整秒的誤差。
+    static let anchorRounding: TimeInterval = 1
+
+    /// 年紀錨點：`expires_at − ttl`，也就是提示快取最後一次寫入或續期的時刻。
+    /// 欄位意義見 `StatusLinePayload.numbersAnchoredAt`。
+    ///
+    /// `expires_at` 是 epoch 秒的整數〔實測 2026-12-26〕。
+    static func anchor(from any: Any?, capturedAt: Date) -> Date? {
+        guard let dict = any as? [String: Any],
+              let seconds = (dict["expires_at"] as? NSNumber)?.doubleValue,
+              seconds.isFinite,
+              let ttl = (dict["ttl"] as? String).flatMap({ promptCacheTTLs[$0] }),
+              let expires = try? ResetTimestamp.parse(.epochSeconds(seconds))
+        else { return nil }
+        let anchor = expires.addingTimeInterval(-ttl)
+        // 數字不可能比寫下它的檔案還晚量到。晚超過 1 秒的 `expires_at` 是壞的
+        // （例如毫秒當成秒）：回 nil。夾到檔案時間的話它會變成「跟檔案一樣新」
+        // —— 正是這個欄位要避免的事。
+        // 1 秒以內是進位誤差，夾到檔案時間：`expires_at` 是從送出請求起算再進位到
+        // 整秒〔審查讀碼 Claude Code 2.1.331〕。
+        // 〔審查實測〕寫檔當下錨點與檔案時間最小差距 1.51 秒（24 分鐘內錨點移動
+        // 18 次，晚於檔案時間的 0 次）。
+        guard anchor.timeIntervalSince(capturedAt) <= anchorRounding else { return nil }
+        return min(anchor, capturedAt)
     }
 
     /// 窗口缺席代表「不知道」，永遠不是 0%。

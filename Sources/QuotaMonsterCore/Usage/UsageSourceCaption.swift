@@ -41,8 +41,9 @@ public enum UsageSourceCaption {
 
         switch source {
         case .statusLine:
-            // tee 的「舊」代表「你沒在用」，不代表數字不準。
-            return usage.freshness == .expired ? "\(age) · 已經一小時沒有 session 動過" : age
+            // ⚠️ 不宣稱原因。`.expired` 可能是「超過一小時」，也可能是「年紀不知道」
+            // （沒有錨點、沒有見證）—— 兩者都只說得出「沒看到一小時內的新讀數」。
+            return usage.freshness == .expired ? "\(age) · 沒看到一小時內的新讀數" : age
         case .claudeJSON:
             guard usage.freshness == .expired else { return "\(age) · 來自 ~/.claude.json" }
             // ⚠️ tee 明明一秒前才寫過檔，卻說「沒裝 statusline tee」是最糟的謊：

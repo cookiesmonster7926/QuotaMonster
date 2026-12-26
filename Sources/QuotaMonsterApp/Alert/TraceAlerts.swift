@@ -32,6 +32,8 @@ enum TraceAlerts {
         let usageReader = ClaudeJSONUsageReader()
         let statusLineReader = StatusLineCacheReader()
         let history = UsageHistory()
+        // 這支一拍接一拍地跑，跟 app 一樣看得到「數字在變」。
+        var witness = ReadingWitness()
 
         var engine = NotificationEngine()
         var lastStatuses: [String: String] = [:]
@@ -52,6 +54,7 @@ enum TraceAlerts {
             let claudeJSON = home.appendingPathComponent(".claude.json")
             let fromJSON = try? usageReader.read(claudeJSON, now: now, expectedAccount: nil)
             let usage = UsageSourceSelector.pick(claudeJSON: fromJSON, statusLine: payloads,
+                                                 witnessed: witness.observe(payloads),
                                                  now: now)?.snapshot
 
             let raw = registry.read(directory: home.appendingPathComponent(".claude/sessions"))

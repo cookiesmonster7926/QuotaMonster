@@ -37,9 +37,10 @@ QuotaMonster 把這三件事收成一個選單列圖示：還剩多少、誰在�
   <img src="docs/images/panel-full.png" width="420" alt="面板">
 </div>
 
-> 上面那張圖是 `--render-panel` 產出來的。⚠️ 它是**接**出來的：SwiftUI 的
-> `ImageRenderer` 畫不出 `ScrollView`，所以 session 列另外渲染再接回中段的空白帶。
-> 沒有任何內容被蓋住，但它不是一張截圖。
+> 上面那張圖是舊版面（session 清單還沒分區）用 `--render-panel` 產出來的。⚠️ 它是**接**出來的：
+> SwiftUI 的 `ImageRenderer` 畫不出 `ScrollView`，當時 session 列另外渲染再接回中段的空白帶。
+> 沒有任何內容被蓋住，但它不是一張截圖。現在的清單分「需要你／執行中／閒置」三區，
+> `--render-panel` 也直接畫出面板剛打開時的那一框。
 
 ---
 
@@ -51,6 +52,7 @@ QuotaMonster 把這三件事收成一個選單列圖示：還剩多少、誰在�
 |---|---|
 | **外弧** | 5 小時窗口還剩多少 |
 | **內弧** | 7 天窗口還剩多少 |
+| **只有一條弧** | 讀不到任何 5 小時窗口的帳號：7 天畫在外弧，面板也不畫 5 小時那一欄 |
 | **顏色** | 藍 = 寬裕（>50%）、綠 = 偏緊（>20%）、紅 = 快沒了 |
 | **單色不上色** | **讀數不可信**（沒有讀數，或已過期）。對不知道的值塗綠色是說謊 |
 | **底部那排點** | 幾個 agent 在跑（4 個以上合併成一條橫槓） |
@@ -152,7 +154,15 @@ release 頁面，要不要裝還是你決定。
 
 〔實測〕`git grep -nE "URLSession|URLRequest|NWConnection|socket\(" -- Sources/`
 只命中 `ReleaseChecker.swift` 一個檔案（0.3.0 以前是零命中）。
-其餘它只讀本機檔案、只寫自己的快取。完整清單見 [SECURITY.md](.github/SECURITY.md)。
+其餘它讀本機檔案、只寫自己的資料夾；裝了 Rex 的話另外定時問本機的 Rex（見下）。
+完整清單見 [SECURITY.md](.github/SECURITY.md)。
+
+**Rex（預設開）**：如果你用 Rex 終端機，app 開著時約每 3 秒執行一次 `rex`（唯讀腳本，
+`--autostart=false` 不替你啟動 server），讀每個 pane 裡的 Claude 是在工作、做完了還是在等你。
+只呼叫四個讀取類 API（`server.status`、`session.attach_all`、`session.list_blocks`、
+`com.superlogical.terminal.program_status`），不讀畫面內容、分頁標題或訊息，不連網；
+原始輸出短暫寫在 `~/Library/Application Support/QuotaMonster/rex/`，讀完就刪。
+沒裝 Rex 就一次都不執行；不想要的話偏好設定 →「讀取 Rex 的 session 狀態」→ 關。
 
 **遠端機器（預設關）**：如果你用 [herdr](https://herdr.dev) 連著其他電腦，偏好設定裡可以打開
 「顯示 herdr 連著的遠端機器」，面板會多一區，每台機器一行計數，有 session 在等你回覆時把它列出來。

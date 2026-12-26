@@ -63,9 +63,17 @@ public struct UsageOutlook: Equatable, Sendable {
 
     // ── 建構 ───────────────────────────────────────────────────
 
+    /// ⚠️ **兩個時間是兩件事。** 投射回答「那個百分比被量到時，均速是多少」；
+    /// 燒量回答「最近燒多快」，它的「最近」要對著現在算。把 `measuredAt` 當成現在用的話，
+    /// 閒置時讀數的時間停住、最後一點跟著停住，`UsageBurn.maximumGap` 永遠問不出「太舊」。
+    ///
     /// - Parameter measuredAt: `snapshot.fetchedAt`，不是 `Date()`。見 `UsageProjection`。
+    ///   只給投射用。
+    /// - Parameter now: 真正的現在（面板是 `DataStore.lastRefresh`）。只給燒量用。
+    ///   刻意不給預設值：漏接是編譯錯誤。
     public static func fiveHour(_ window: UsageWindow?, freshness: Freshness,
-                                measuredAt: Date, samples: [UsageSample]) -> UsageOutlook? {
+                                measuredAt: Date, now: Date,
+                                samples: [UsageSample]) -> UsageOutlook? {
         // 過期就什麼都不說。與 `GlyphState.quotaTier` 同一條規則 ——
         // 對一個你自己都知道不可信的數字做預測，比不做更糟。
         guard freshness != .expired, let window, let resetsAt = window.resetsAt,
@@ -75,7 +83,7 @@ public struct UsageOutlook: Equatable, Sendable {
         else { return nil }
 
         let burn = UsageBurn.fiveHour(samples, windowStart: projection.windowStart,
-                                      now: measuredAt)
+                                      now: now)
         return UsageOutlook(projection: projection, burn: burn)
     }
 

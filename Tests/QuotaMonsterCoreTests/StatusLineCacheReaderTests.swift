@@ -157,6 +157,129 @@ struct StatusLineCacheReaderTests {
         #expect(abs(p.capturedAt.timeIntervalSince(Fixture.now) + 120) < 1)
     }
 
+    // ── 年紀錨點 ──────────────────────────────────────────────────
+
+    /// 拿 `live.json` 加上一段 `prompt_cache`，檔案時間設成 `age` 秒前。
+    /// 形狀〔實測 2026-12-26〕：`expires_at` 是 epoch 秒的整數、`ttl` 是字串；數值是編的。
+    func read(promptCache: Any?, age: TimeInterval = 30) throws -> StatusLinePayload {
+        let dir = try Fixture.statuslineDirectory([])
+        let src = try Fixture.url("statusline/live.json")
+        var obj = try JSONSerialization.jsonObject(with: Data(contentsOf: src)) as! [String: Any]
+        obj["prompt_cache"] = promptCache
+        let dst = dir.appendingPathComponent("anchor.json")
+        try JSONSerialization.data(withJSONObject: obj).write(to: dst)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Fixture.now.addingTimeInterval(-age)], ofItemAtPath: dst.path)
+        return try #require(reader.read(directory: dir, now: Fixture.now).first)
+    }
+
+    static let nowSeconds = 1_789_660_000
+
+    @Test("年紀錨點 = expires_at − ttl，兩種 ttl 都要認得")
+    func anchorIsExpiryMinusTTL() throws {
+        let hour = try read(promptCache: ["expires_at": Self.nowSeconds + 3000, "ttl": "1h"])
+        #expect(hour.numbersAnchoredAt == Fixture.now.addingTimeInterval(-600))
+
+        let five = try read(promptCache: ["expires_at": Self.nowSeconds + 100, "ttl": "5m"])
+        #expect(five.numbersAnchoredAt == Fixture.now.addingTimeInterval(-200))
+    }
+
+    // `expires_at` = now + 3600、ttl 1h → 錨點就是 now；檔案時間是 `age` 秒前。
+    // 晚超過 1 秒一律不收：數字不可能比寫下它的檔案還晚量到。
+    @Test("錨點晚於檔案時間超過 1 秒 → 這個時間戳是壞的，回 nil，不夾成「跟檔案一樣新」",
+          arguments: [TimeInterval(2), 120, 3601, 7200])
+    func anchorLaterThanTheFileIsUnknown(age: TimeInterval) throws {
+        let p = try read(promptCache: ["expires_at": Self.nowSeconds + 3600, "ttl": "1h"], age: age)
+        #expect(p.numbersAnchoredAt == nil)
+    }
+
+    // `expires_at` 進位到整秒，剛收到回應就寫檔的話，算出來的錨點可能比檔案晚不到 1 秒。
+    @Test("錨點晚於檔案時間不超過 1 秒 → 夾到檔案時間（整秒進位的誤差）")
+    func anchorWithinRoundingIsClampedToTheFileTime() throws {
+        let p = try read(promptCache: ["expires_at": Self.nowSeconds + 3600, "ttl": "1h"], age: 1)
+        #expect(p.numbersAnchoredAt == p.capturedAt)
+    }
+
+    @Test("錨點剛好等於檔案時間仍然算數")
+    func anchorAtCaptureTimeIsKept() throws {
+        let p = try read(promptCache: ["expires_at": Self.nowSeconds + 3600, "ttl": "1h"], age: 0)
+        #expect(p.numbersAnchoredAt == p.capturedAt)
+    }
+
+    @Test("prompt_cache 不在或欄位不全時錨點是 nil —— 不知道，不是檔案時間")
+    func incompletePromptCacheHasNoAnchor() throws {
+        let expires = Self.nowSeconds + 3000
+        let cases: [Any?] = [
+            nil,
+            NSNull(),
+            ["ttl": "1h"],
+            ["expires_at": expires],
+            ["expires_at": "\(expires)", "ttl": "1h"],
+            ["expires_at": expires, "ttl": "2w"],
+            ["expires_at": expires, "ttl": 3600],
+            // 毫秒被當成秒：夾到檔案時間的話它會變成「剛更新」。
+            ["expires_at": expires * 1000, "ttl": "1h"],
+        ]
+        for promptCache in cases {
+            let p = try read(promptCache: promptCache)
+            #expect(p.numbersAnchoredAt == nil, "\(String(describing: promptCache))")
+        }
+    }
+
+    // ── 「提過 five_hour」與「完全沒有」──────────────────────────
+
+    /// 拿 `live.json` 換掉 `five_hour`（nil ＝ 整個鍵拿掉），`seven_day` 照舊，
+    /// 另外補一段 10 分鐘前的 `prompt_cache`。
+    func read(fiveHour: Any?) throws -> StatusLinePayload {
+        let dir = try Fixture.statuslineDirectory([])
+        let src = try Fixture.url("statusline/live.json")
+        var obj = try JSONSerialization.jsonObject(with: Data(contentsOf: src)) as! [String: Any]
+        var limits = obj["rate_limits"] as! [String: Any]
+        limits["five_hour"] = fiveHour
+        obj["rate_limits"] = limits
+        obj["prompt_cache"] = ["expires_at": Self.nowSeconds + 3000, "ttl": "1h"]
+        let dst = dir.appendingPathComponent("five.json")
+        try JSONSerialization.data(withJSONObject: obj).write(to: dst)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Fixture.now.addingTimeInterval(-30)], ofItemAtPath: dst.path)
+        return try #require(reader.read(directory: dir, now: Fixture.now).first)
+    }
+
+    func hasNoFiveHourWindow(_ p: StatusLinePayload) throws -> Bool {
+        try #require(UsageSourceSelector.pick(
+            claudeJSON: nil, statusLine: [p], witnessed: [:],
+            now: Fixture.now)).snapshot.hasNoFiveHourWindow
+    }
+
+    @Test("窗口剛重置：檔案裡的 five_hour 過期了，不可以變成「這個帳號沒有 5 小時窗口」")
+    func lapsedFiveHourIsNotAMissingWindow() throws {
+        let p = try read(fiveHour: ["used_percentage": 80, "resets_at": Self.nowSeconds - 60])
+        #expect(p.fiveHour == nil)
+        #expect(p.fiveHourDropped)
+        #expect(try hasNoFiveHourWindow(p) == false)
+    }
+
+    @Test("five_hour 在但讀不懂（型別改了、null）也算提過")
+    func unreadableFiveHourIsStillMentioned() throws {
+        let cases: [Any] = [["used_percentage": "80"], NSNull()]
+        for five in cases {
+            let p = try read(fiveHour: five)
+            #expect(p.fiveHourDropped, "\(five)")
+            #expect(try hasNoFiveHourWindow(p) == false, "\(five)")
+        }
+    }
+
+    @Test("完全沒有 five_hour 的鍵、或讀得出來的，都不算被丟掉")
+    func absentOrLiveFiveHourIsNotDropped() throws {
+        let absent = try read(fiveHour: nil)
+        #expect(absent.fiveHourDropped == false)
+        #expect(try hasNoFiveHourWindow(absent))
+
+        let live = try read(fiveHour: ["used_percentage": 9, "resets_at": Self.nowSeconds + 7200])
+        #expect(live.fiveHour?.percent == 9)
+        #expect(live.fiveHourDropped == false)
+    }
+
     @Test("多個 session 各自是一筆，context 壓力不會互相汙染")
     func eachSessionIsItsOwnPayload() throws {
         let payloads = try read(["live", "other_session"])

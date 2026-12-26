@@ -8,6 +8,9 @@ import QuotaMonsterCore
 /// 需要 Accessibility 與 Screen Recording 兩個授權，而且**在三個真實 session 裡
 /// 有兩個仍然無效**（它們根本沒有 tty）。所以按鈕只做 app 層級的啟用，
 /// 面板上同時顯示 session 自己的名字（`usage-c9`），讓使用者知道該找哪個分頁。
+///
+/// Rex 的 session 是例外做法：它的父行程鏈上沒有任何 GUI app，所以照來源直接啟用 Rex
+/// （`SessionOrigin.activationBundleId`）。一樣只到 app，不切分頁。
 @MainActor
 enum SessionActivator {
 
@@ -16,13 +19,26 @@ enum SessionActivator {
     /// 叫到前面 —— 那不只是沒反應，是叫錯 app。
     @discardableResult
     static func activate(pid: Int32) -> Bool {
-        let resolver = OwningApplicationResolver(
-            parentOf: parentPid,
-            isApplication: Self.isApplication)
+        // 來源也在按下去的當下判。這裡只看行程鏈就夠：要啟用別的 app 的只有 Rex，
+        // 而 Rex 的 pane 底下的行程鏈一定走得到它的 server。
+        let evidence = hostEvidence(pid: pid, entrypoint: nil)
 
-        guard let owner = resolver.owningPid(of: pid),
-              let app = NSRunningApplication(processIdentifier: owner) else { return false }
+        // 做哪一件事由 Core 決定（`ActivationPlan`，有測試）；這裡只照做。
+        switch ActivationPlan.decide(evidence: evidence) {
+        case .bundle(let bundleId):
+            guard let app = NSRunningApplication
+                .runningApplications(withBundleIdentifier: bundleId).first else { return false }
+            return bringForward(app)
+        case .ancestorApp:
+            guard let owner = resolver.owningPid(of: pid),
+                  let app = NSRunningApplication(processIdentifier: owner) else { return false }
+            return bringForward(app)
+        case .nothing:
+            return false
+        }
+    }
 
+    private static func bringForward(_ app: NSRunningApplication) -> Bool {
         // macOS 14+ 的協作式轉移，比硬搶可靠。
         NSApp.yieldActivation(to: app)
         // `[]` 而不是 `.activateAllWindows`：前者把主視窗帶到前面，正是
@@ -33,6 +49,22 @@ enum SessionActivator {
         // 不要用 `app.isActive` 或 `frontmostApplication` 去驗證有沒有成功 ——
         // 兩者都是過期的快照，實測會騙人。真的需要確認就聽
         // `NSWorkspace.shared.notificationCenter` 的 didActivateApplication。
+    }
+
+    nonisolated private static var resolver: OwningApplicationResolver {
+        OwningApplicationResolver(parentOf: parentPid, isApplication: isApplication)
+    }
+
+    /// 判來源要的行程鏈證據。「跳過去」、`DataStore` 與 `--dump` 同一支。
+    nonisolated static func hostEvidence(pid: Int32, entrypoint: String?) -> HostEvidence {
+        HostEvidence.gather(pid: pid, entrypoint: entrypoint, resolver: resolver,
+                            pathOf: executablePath)
+    }
+
+    nonisolated static func executablePath(_ pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     /// 這個 pid 是不是一個 GUI app。

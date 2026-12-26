@@ -5,7 +5,8 @@ import QuotaMonsterCore
 /// 應用程式的單一資料來源。
 ///
 /// **零 token。** 額度與本機 session 全部是讀既有的檔案（例外都可以關掉：有沒有新版問 GitHub，
-/// 見 `ReleaseChecker`；遠端機器的 session 執行 herdr，見 `RemoteMonitor`，預設關）：
+/// 見 `ReleaseChecker`；遠端機器的 session 執行 herdr，見 `RemoteMonitor`，預設關；
+/// 裝了 Rex 就定時用唯讀腳本問本機的 Rex，見 `RexMonitor`，預設開、不連網）：
 /// 額度有兩個來源（見下），session 來自 `~/.claude/sessions/`，agent 樹來自
 /// `~/.claude/projects/<slug>/<sessionId>/subagents/`。
 ///
@@ -39,6 +40,13 @@ final class DataStore {
     private(set) var statusLinePayloadCount = 0
     private(set) var sessions: [LiveSession] = []
     private(set) var trees: [String: AgentTree] = [:]      // sessionId → tree
+    /// sessionId → 從哪裡開的，以及（在 Rex 裡的話）pane 的狀態與 id。
+    /// ⚠️ 面板只拿它畫來源標。BUSY／IDLE／等待只看註冊表，回覆標記只看 transcript
+    /// （理由見 `TurnHeadline.shown`）；pane 狀態目前只有 `--dump` 印得出來。
+    private(set) var placements: [String: SessionPlacement] = [:]
+    /// sessionId → 最後一則回覆的標記（`ReplyHeadline`），只看 transcript。
+    /// ⚠️ 忙碌中的也在裡面 —— 畫不畫由 `TurnHeadline.shown` 決定。
+    private(set) var headlines: [String: TurnHeadline] = [:]
     /// sessionId → 它剛剛講完的那一輪。見 `SessionFinish`。
     private(set) var finishes: [String: SessionFinish] = [:]
     private(set) var lastRefresh = Date.distantPast
@@ -86,6 +94,8 @@ final class DataStore {
     }
     private let usageReader = ClaudeJSONUsageReader()
     private let statusLineReader = StatusLineCacheReader()
+    /// 跨拍記住每個 session 的讀數。只活在記憶體裡，重開就從頭看起。
+    @ObservationIgnored private var witness = ReadingWitness()
     private let pruner = StatusLineCachePruner()
     private let history = UsageHistory()
 
@@ -329,6 +339,18 @@ final class DataStore {
         if case .available(_, let url) = status { updateURL = url } else { updateURL = nil }
     }
 
+    /// 塞一筆**合成**的額度讀數，只給 `--render-panel --demo-quota` 用。
+    /// 歷史取樣一起清掉 —— 這台機器真的取樣點不可以畫在合成的數字底下。
+    /// ⚠️ 合成的，不是真的 —— 診斷端會把這件事印出來（規矩 28）。
+    func seedSyntheticUsage(_ snapshot: UsageSnapshot) {
+        usage = snapshot
+        usageSource = .statusLine
+        statusLinePayloadCount = 1
+        recentSamples = []
+        weekSamples = []
+        watchMarks = []
+    }
+
     /// 合成的 session 與 agent 樹，只給 `--probe-panel-clamp` 用（造出「內容比螢幕高」）。
     ///
     /// ⚠️ 不是只塞一次：popover 展開時 `PanelView.task` 會呼叫 `refresh()`，
@@ -405,6 +427,61 @@ final class DataStore {
     /// 只給 `--render-panel --demo-remote` 用：塞一份**合成**的追蹤狀態（走同一個 `RemoteTracker`）。
     func seedSyntheticRemote(_ t: RemoteTracker) { remoteTracker = t }
 
+    // ── 來源與 Rex ─────────────────────────────────────────────
+
+    /// ⚠️ 只有真的 `start()` 過的 app 才有。診斷指令的來源判定只靠行程鏈與註冊表
+    /// （`--dump` 例外：它自己掃一次，走同一支 `RexMonitor.scan`）。
+    @ObservationIgnored private var rexMonitor: (any RexPolling)?
+    @ObservationIgnored private var origins = SessionOriginTracker()
+    /// 建掃描器的地方。測試換成替身（真的那一支會執行 `rex`）。
+    @ObservationIgnored var makeRexMonitor: @MainActor (URL) -> any RexPolling = { RexMonitor(home: $0) }
+
+    func origin(of sessionId: String) -> SessionOrigin { placements[sessionId]?.origin ?? .unknown }
+
+    /// 要不要問 Rex。預設開，見 `Preferences.readsRexStatus`。
+    var readsRexStatus: Bool { preferences.rexStatusOn }
+
+    func setReadsRexStatus(_ on: Bool) {
+        var p = preferences
+        p.readsRexStatus = on
+        setPreferences(p)
+        if on {
+            // 只有在跑的 app（有計時器）才啟動；診斷建的 DataStore 按了也不執行 rex。
+            if timer != nil { startRex() }
+        } else {
+            stopRex()
+            // pane 的證據跟著作廢，來源退回行程鏈與 entrypoint。
+            origins.scanningStopped()
+            updatePlacements()
+        }
+    }
+
+    private func startRex() {
+        guard rexMonitor == nil else { return }
+        let m = makeRexMonitor(home)
+        m.onOutcome = { [weak self] outcome in
+            guard let self else { return }
+            origins.scanned(outcome, pids: sessions.map(\.session.pid))
+            updatePlacements()
+        }
+        rexMonitor = m
+        m.start()
+    }
+
+    private func stopRex() {
+        rexMonitor?.onOutcome = nil
+        rexMonitor?.stop()
+        rexMonitor = nil
+    }
+
+    private func updatePlacements() {
+        let next = origins.placements(for: sessions) {
+            SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
+        }
+        // 3 秒一拍；沒變就不驚動畫面。
+        if next != placements { placements = next }
+    }
+
     /// 切換版面。⚠️ 走 `setPreferences` 所以會落地 —— 這是使用者直接下的指令。
     func setPanelStyle(_ s: PanelStyle) {
         var p = preferences
@@ -479,10 +556,13 @@ final class DataStore {
         // .common 模式，才不會在選單追蹤時停住。
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        // 放在第一次 `refresh()` 之後：掃描結果要對著活著的 session。
+        // 偏好關掉的話一次 `rex` 都不執行。
+        if readsRexStatus { startRex() }
     }
 
-    /// 結束 app 時呼叫。⚠️ 遠端也要停：在途的 herdr 收掉，不留子行程（code review）。
-    func stop() { timer?.invalidate(); timer = nil; stopRemote() }
+    /// 結束 app 時呼叫。⚠️ 遠端也要停：在途的 herdr 收掉，不留子行程（code review）。Rex 同理。
+    func stop() { timer?.invalidate(); timer = nil; stopRemote(); stopRex() }
 
     func attach(presenter: NotificationPresenting) { self.presenter = presenter }
 
@@ -552,7 +632,8 @@ final class DataStore {
         let fromClaudeJSON = try? usageReader.read(claudeJSON, now: now, expectedAccount: nil)
         scoped = try? usageReader.readScoped(claudeJSON, now: now)
         let picked = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                              statusLine: payloads, now: now)
+                                              statusLine: payloads,
+                                              witnessed: witness.observe(payloads), now: now)
         usage = picked?.snapshot
         usageSource = picked?.source
 
@@ -630,30 +711,29 @@ final class DataStore {
         // 完成偵測還要補讀，由下面的 `closeTick` 一起做。
         journals.sweep()
 
-        // 完成偵測要看哪些 transcript。沒開的話留空。
-        var completionPaths: [String: URL] = [:]
-        if detectsCompletions {
-            for s in sessions {
-                let id = s.session.sessionId
-                if let cached = transcriptPaths[id] {
-                    completionPaths[id] = cached
-                    continue
-                }
-                // ⚠️ 不可以用 `resolver.locate()` —— 它硬性要求 `<sessionId>/` 目錄存在，
-                // 而〔實測〕40 個 transcript 只有 15 個有那個兄弟目錄。
-                guard let url = resolver.transcript(sessionId: id, projectsRoot: projects)
-                else { continue }
-                transcriptPaths[id] = url
-                completionPaths[id] = url
+        // 每個活著的 session 的 transcript：回合起點（完成偵測）與回覆標記都看這一份名單。
+        // ⚠️ 不看 `detectsCompletions` —— `--render-panel` 也要畫得出回覆標記（規矩 28）。
+        var transcriptFiles: [String: URL] = [:]
+        for s in sessions {
+            let id = s.session.sessionId
+            if let cached = transcriptPaths[id] {
+                transcriptFiles[id] = cached
+                continue
             }
-            let alive = Set(sessions.map(\.session.sessionId))
-            transcriptPaths = transcriptPaths.filter { alive.contains($0.key) }
-            titles = titles.filter { alive.contains($0.key) }
+            // ⚠️ 不可以用 `resolver.locate()` —— 它硬性要求 `<sessionId>/` 目錄存在，
+            // 而〔實測〕40 個 transcript 只有 15 個有那個兄弟目錄。
+            guard let url = resolver.transcript(sessionId: id, projectsRoot: projects)
+            else { continue }
+            transcriptPaths[id] = url
+            transcriptFiles[id] = url
         }
+        let alive = Set(sessions.map(\.session.sessionId))
+        transcriptPaths = transcriptPaths.filter { alive.contains($0.key) }
+        titles = titles.filter { alive.contains($0.key) }
 
         // 回合起點從往前掃的游標拿（第三節第 33 條）。
         // ⚠️ 上面建樹那一段只餵得到有 `<sessionId>/` 兄弟目錄的 session，
-        // 其餘的在這裡補讀（有開完成偵測時）—— 否則它們的起點永遠是「整個沒看到」。
+        // 其餘的在這裡補讀 —— 否則它們的起點永遠是「整個沒看到」。
         // ⚠️ 代價：舊作法對這些 session 只在「安靜 → 又動起來」時讀一次 64KB 尾端；
         // 現在 app 啟動後的**第一拍**要把它們也整份解析一次（游標從 0 開始），
         // 而且它們的事實（含 toolUseIds）從此跟著常駐，直到 session 死掉。
@@ -663,18 +743,20 @@ final class DataStore {
         // 相減，各 6 次，load average 310–970〕20 個 session、補讀 2 份共 2.8 MB：
         // 中位多 0.1 秒（逐輪配對 0.01–0.36）。同樣條件下第一拍牆鐘的離散（5–35 秒）
         // 遠大於這個差，看不出來。數字在 docs/quotamonster.md 第五節；
-        // 要重量用 `--bench-refresh --with-completions`（不加旗標不會補讀）。
+        // 要重量用 `--bench-refresh`（回覆標記也要這次補讀，所以不加旗標一樣會補讀）。
         // 不改成「只跑 TurnOpener 的輕量讀取」：成本大頭是切行與 JSON 解析，
         // 少收 toolUseIds 省不到延遲。
-        // ⚠️ 不論有沒有開完成偵測，每拍都要呼叫一次 —— 死掉的 session 靠它放掉。
-        let openings = transcripts.closeTick(completion: completionPaths)
+        // ⚠️ 每拍都要呼叫一次 —— 死掉的 session 靠它放掉。
+        let openings = transcripts.closeTick(completion: transcriptFiles)
+        let marks = transcriptFiles.compactMapValues { transcripts.headline(of: $0) }
+        if marks != headlines { headlines = marks }
 
         // 完成偵測。**在通知之前**，因為選單列的 glyph 要讀 `finishes`。
         if detectsCompletions {
-            completionScan = CompletionScan(transcripts: completionPaths.count,
+            completionScan = CompletionScan(transcripts: transcriptFiles.count,
                                             backfilled: transcripts.backfilled)
             let out = completionTracker.update(
-                CompletionInput(transcripts: completionPaths, openings: openings), now: now)
+                CompletionInput(transcripts: transcriptFiles, openings: openings), now: now)
             for f in out.finishes { finishes[f.sessionId] = f }
             // ⚠️ 「又動起來了」的證據是 **transcript 的 mtime 前進**，不是
             // `session.isWorking` —— 註冊表的 status 是黏著的（回合結束後七分鐘
@@ -693,6 +775,7 @@ final class DataStore {
                                                          .map(\.session.sessionId)))
         }
 
+        updatePlacements()
         lastRefresh = now
     }
 }

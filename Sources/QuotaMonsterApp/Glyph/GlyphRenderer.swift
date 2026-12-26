@@ -54,6 +54,7 @@ enum GlyphRenderer {
         // ⚠️ 兩條弧**各自**上色 —— 見 `GlyphState.fiveHourTier` 的檔頭。
         let tints = (five: state.fiveHourTier.map { tierColour($0, onDark: onDark) },
                      seven: state.sevenDayTier.map { tierColour($0, onDark: onDark) })
+        // ⚠️ 哪個窗口畫在哪一圈由 `gaugeWindows`（Core）決定，這裡只照著畫。
         let img = NSImage(size: size, flipped: false) { _ in
             if state.isAlerting {
                 drawAlert(state, chevronOpacity: chevronOpacity)
@@ -86,10 +87,18 @@ enum GlyphRenderer {
         let dim = state.freshness == .expired ? base * 0.66 : base
         let lit = state.freshness == .expired ? 0.45 : 1.0
 
-        draw(band: GlyphGeometry.outerArc, remaining: state.fiveHourRemaining,
-             dim: dim, lit: lit, ink: ink, tint: tints.five)
-        draw(band: GlyphGeometry.innerArc, remaining: state.sevenDayRemaining,
-             dim: dim, lit: lit, ink: ink, tint: tints.seven)
+        // 由外到內。清單只有一個時 `zip` 就停在外弧，內弧整條不畫。
+        for (window, band) in zip(state.gaugeWindows,
+                                  [GlyphGeometry.outerArc, GlyphGeometry.innerArc]) {
+            switch window {
+            case .fiveHour:
+                draw(band: band, remaining: state.fiveHourRemaining,
+                     dim: dim, lit: lit, ink: ink, tint: tints.five)
+            case .sevenDay:
+                draw(band: band, remaining: state.sevenDayRemaining,
+                     dim: dim, lit: lit, ink: ink, tint: tints.seven)
+            }
+        }
     }
 
     private static func draw(band: GlyphGeometry.Band, remaining: Double?,

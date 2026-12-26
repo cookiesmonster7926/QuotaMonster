@@ -127,4 +127,9 @@ extension LineWatcher where Facts == TranscriptFacts {
     public func opening(of url: URL) -> TurnOpener.Answer? {
         knowledge[url]?.opener.answer
     }
+
+    /// `url` 最後一則回覆的標記。nil ＝ 沒讀到過，或最後一則不是那幾個固定句型。
+    public func headline(of url: URL) -> TurnHeadline? {
+        knowledge[url]?.reply.headline
+    }
 }

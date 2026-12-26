@@ -20,6 +20,8 @@ struct SimplePanelBody: View {
 
     @Bindable var store: DataStore
     let onDark: Bool
+    /// 與完整版面的三區同一份，兩頁的數字才對得上。
+    let counts: PanelSections
 
     /// 標記畫多大。⚠️ 這是版面常數不是門檻 —— 它唯一的影響是好不好看。
     private static let glyphSide: CGFloat = 132
@@ -37,12 +39,22 @@ struct SimplePanelBody: View {
                     // 〔code review 2026-09-23〕簡易頁把箭頭搬過來了卻沒搬這個出口，
                     // 於是 `BurnRefusal` 那八種具名拒絕在這一頁全部到不了畫面。
                     // 成本 0pt。
-                    readout("5 小時視窗 · 已用", store.usage?.fiveHour,
-                            store.glyph.fiveHourTier, caption: fiveHourCaption)
-                        .help(OutlookCaption.evidence(fiveHourOutlook))
-                    Rectangle().fill(.quaternary).frame(height: 0.5)
-                    readout("7 天 · 全模型 · 已用", store.usage?.sevenDay,
-                            store.glyph.sevenDayTier)
+                    // ⚠️ 畫哪幾格、哪一格在上面由 `QuotaBoard`（Core）決定。
+                    let board = store.quotaBoard
+                    ForEach(board.columns, id: \.self) { column in
+                        if column != board.primary {
+                            Rectangle().fill(.quaternary).frame(height: 0.5)
+                        }
+                        switch column {
+                        case .fiveHour:
+                            readout("5 小時視窗 · 已用", store.usage?.fiveHour,
+                                    store.glyph.fiveHourTier, caption: fiveHourCaption)
+                                .help(OutlookCaption.evidence(store.fiveHourOutlook))
+                        case .sevenDay:
+                            readout("7 天 · 全模型 · 已用", store.usage?.sevenDay,
+                                    store.glyph.sevenDayTier)
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -125,11 +137,10 @@ struct SimplePanelBody: View {
     }
 
     private var sessionLine: String {
-        var running = 0, idle = 0, waiting = 0
-        for s in store.sessions {
-            if s.needsHuman { waiting += 1 } else if s.isWorking { running += 1 } else { idle += 1 }
-        }
-        return "\(store.sessions.count) 個 session · \(running) 執行 · \(idle) 閒置 · \(waiting) 等待"
+        let running = counts.running.count, idle = counts.idle.count
+        let needsYou = counts.needsYou.count
+        return "\(running + idle + needsYou) 個 session · \(running) 執行 · \(idle) 閒置 · "
+            + "\(needsYou) 需要你"
     }
 
     private var agentLine: String {
@@ -149,17 +160,10 @@ struct SimplePanelBody: View {
     /// 說不出「燒多快」。而它**不需要那塊空白** —— 它是那個數字的投影，
     /// 接在那個數字的註腳後面才對；放到左邊去等於把投影和被投影的數字拆到兩欄。
     /// 字串由 Core 組（`OutlookCaption`，投射說不出話時一個位元組不差地退回倒數）。
-    /// ⚠️ 存成一個值，不是在 caption 裡即用即丟 —— `.help()` 也要吃它。
-    /// measuredAt 是讀數被抓下來的那一刻，不是現在。見 `UsageProjection`。
-    private var fiveHourOutlook: UsageOutlook? {
-        guard let u = store.usage else { return nil }
-        return UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
-                                     measuredAt: u.fetchedAt, samples: store.recentSamples)
-    }
-
+    /// 展望與完整版面讀同一個（`DataStore.fiveHourOutlook`），`.help()` 也吃它。
     private var fiveHourCaption: String {
         OutlookCaption.fiveHour(resetText: resetText(store.usage?.fiveHour),
-                                outlook: fiveHourOutlook)
+                                outlook: store.fiveHourOutlook)
     }
 
     private var freshnessText: String {

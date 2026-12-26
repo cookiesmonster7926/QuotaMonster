@@ -62,9 +62,8 @@ enum Dump {
         // ── 最後採用哪一個 ──────────────────────────────────────
         print(String(repeating: "·", count: 58))
         let pickedUsage = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                                  statusLine: payloads, now: now)
-        if let picked = pickedUsage ?? UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                                 statusLine: payloads, now: now) {
+                                                  statusLine: payloads, witnessed: [:], now: now)
+        if let picked = pickedUsage {
             let label = picked.source == .statusLine ? "statusline tee（來源 B）"
                                                      : "~/.claude.json（來源 A）"
             let age = Int(now.timeIntervalSince(picked.snapshot.fetchedAt))
@@ -83,11 +82,24 @@ enum Dump {
                 reason = "它比較新（\(age) 秒前）"
             }
             print("採用    \(label)，因為\(reason)")
-            print("        5 小時  \(describe(picked.snapshot.fiveHour, now: now))")
+            let noFiveHour = picked.snapshot.hasNoFiveHourWindow
+            print("        5 小時  " + (noFiveHour
+                  ? "—（看起來這個帳號沒有 5 小時窗口：有新讀數的 session 都沒有它）"
+                  : describe(picked.snapshot.fiveHour, now: now)))
             print("        7 天    \(describe(picked.snapshot.sevenDay, now: now))")
             print("        新鮮度  \(describe(picked.snapshot.freshness))")
+            // 依據的條件本身在 `UsageSourceSelector`（Core），這裡只是照著講。
+            print("        hasNoFiveHourWindow = \(noFiveHour)  ← "
+                  + (noFiveHour
+                     ? "挑中的讀數有錨點或見證且沒過期，剩下的 payload 與 ~/.claude.json 都沒提過 five_hour"
+                     : picked.snapshot.fiveHour != nil
+                       ? "有 5 小時的讀數"
+                       : "沒有 5 小時讀數，但條件不齊，不能斷定沒有這個窗口"))
+            print("        （這是一次性的讀取，沒有「看到數字在變」的證據，新鮮度可能比 app 裡保守）")
             print()
-            print("        ↑ 這兩個數字必須與你狀態列上的 5h/7d 相同。不同就是有 bug。")
+            print(noFiveHour
+                  ? "        ↑ 7 天這個數字必須與你狀態列上的 7d 相同。不同就是有 bug。"
+                  : "        ↑ 這兩個數字必須與你狀態列上的 5h/7d 相同。不同就是有 bug。")
         } else {
             print("採用    兩個來源都沒有可用讀數 —— 面板會顯示「—」而不是 0%")
         }
@@ -130,16 +142,18 @@ enum Dump {
         // 這一段存在的理由跟拒絕要具名是同一個：面板上「沒有箭頭」
         // 與「沒有投射」看起來都是一片安靜，只有這裡說得出為什麼。
         print(String(repeating: "·", count: 58))
-        if let u = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                            statusLine: payloads, now: now)?.snapshot {
+        if let u = pickedUsage?.snapshot {
             let five = UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
-                                             measuredAt: u.fetchedAt, samples: samples)
+                                             measuredAt: u.fetchedAt, now: now,
+                                             samples: samples)
             let seven = UsageOutlook.sevenDay(u.sevenDay, freshness: u.freshness,
                                               measuredAt: u.fetchedAt)
-            print("展望    5 小時  \(outlookLine(five))")
+            // 面板畫哪幾欄與這裡問同一支（`QuotaColumn.totals`）。
+            let columns = QuotaColumn.totals(for: u)
+            print("展望    5 小時  \(columns.contains(.fiveHour) ? outlookLine(five) : "—（面板不畫這一欄）")")
             print("        7 天    \(outlookLine(seven))")
             if let five {
-                print("        ↑ 面板第一欄的註腳就是這一句的短版。")
+                print("        ↑ 面板 5 小時那一欄的註腳就是這一句的短版。")
                 print("        \(OutlookCaption.evidence(five))")
             }
         } else {
@@ -179,13 +193,68 @@ enum Dump {
             shown[session.sessionId] ?? rawTitle(session)
         }
 
+        // 來源：與 app 同一條 —— `RexMonitor.scan` → `SessionOriginTracker` → 行程鏈證據。
+        // 畫的是使用者的偏好：關掉的話跟 app 一樣一次都不執行 rex。
+        let preferences = Preferences.load(Preferences.defaultURL(home: home)) ?? .empty
+        let rex = rexOutcome(preferences: preferences) {
+            RexMonitor.executable(home: home).map { RexMonitor.scan($0, home: home) }
+                ?? .missed(.notInstalled)
+        }
+        var origins = SessionOriginTracker()
+        if let rex { origins.scanned(rex, pids: live.map(\.session.pid)) }
+        let placements = origins.placements(for: live) {
+            SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
+        }
+
+        // 回覆第一行的標記：與 app 同一支（`TranscriptLedger` → `ReplyHeadline`）。
+        // ⚠️ 只印種類，不印文字 —— 那是回覆內容。
+        var ledger = TranscriptLedger()
+        let transcriptFiles = Dictionary(live.compactMap { s in
+            resolverForTitles.transcript(sessionId: s.session.sessionId,
+                                         projectsRoot: projectsForTitles)
+                .map { (s.session.sessionId, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        _ = ledger.closeTick(completion: transcriptFiles)
+        let headlines = transcriptFiles.compactMapValues { ledger.headline(of: $0) }
+        var headlineCounts: [String: Int] = [:]
+        var hidden = 0
+
         for s in live {
             let mark = s.needsHuman ? "⏸" : (s.isWorking ? "▶" : "·")
             let reason = s.waitingFor.map { "  ← \($0.rawValue)" } ?? ""
             let name = shownName(s.session)
+            let placement = placements[s.session.sessionId]
+            let pane = placement?.rexPane.map { " · \(describe($0.state))" } ?? ""
+            let headline = headlines[s.session.sessionId]
+            let kind = describe(headline?.kind)
+            headlineCounts[kind, default: 0] += 1
+            // 這裡沒有完成偵測（沒有完成標記），狀態只看註冊表。
+            let isHidden = headline != nil && TurnHeadline.shown(
+                headline, status: SessionRowStatus(session: s, finish: nil)) == nil
+            if isHidden { hidden += 1 }
             print("  \(mark) \(name.padded(14)) \(s.project.padded(22)) "
-                  + "pid \(s.session.pid)\(reason)")
+                  + "pid \(s.session.pid)  [\(describe(placement?.origin ?? .unknown))\(pane)]"
+                  + "  標題 \(kind)\(isHidden ? "（忙碌中，不畫）" : "")\(reason)")
         }
+        print("標題     " + ["decide", "look", "noNeed", "—"].map {
+            "\($0) \(headlineCounts[$0, default: 0])"
+        }.joined(separator: " · ") + "（其中 \(hidden) 個忙碌中、不畫）")
+        switch rex {
+        case nil:
+            print("Rex      Rex 掃描已在偏好設定關閉（沒有 pane 狀態；標成 Rex 的只靠父行程鏈）")
+        case .missed(let why):
+            print("Rex      這次掃不到：\(describe(why))"
+                  + "（沒有 pane 狀態；標成 Rex 的只靠父行程鏈，**不代表**其他的不在 Rex）")
+        case .scanned(let scan):
+            let matched = placements.values.filter { $0.rexPane != nil }.count
+            let partial = scan.isComplete ? "" : "（掃描不完整，失敗的呼叫 "
+                + "\(scan.failedCalls.map(String.init) ?? "—")、丟掉的 block \(scan.skippedBlocks)）"
+            print("Rex      掃到 \(scan.blocks.count) 個 block，對得上 \(matched) 個活的 session\(partial)")
+        }
+        let kinds: [SessionOrigin] = [.rex, .herdr, .desktopApp, .terminal, .unknown]
+        print("來源     " + kinds.map { kind in
+            "\(describe(kind)) \(placements.values.filter { $0.origin == kind }.count)"
+        }.joined(separator: " · "))
         // ── 每日長條圖 ──────────────────────────────────────────
         // ⚠️ 面板上那七根看起來一樣的「很矮」與「不知道」差很多，
         // 而圖上分不出一根 3% 與一根 0%。這裡印出數字。
@@ -275,6 +344,53 @@ enum Dump {
         print(String(repeating: "─", count: 58))
     }
 
+    /// 這次要不要掃 Rex。nil ＝ 使用者在偏好設定關掉了（**不是**掃不到）。
+    static func rexOutcome(preferences: Preferences,
+                           scan: () -> RexScanOutcome) -> RexScanOutcome? {
+        preferences.rexStatusOn ? scan() : nil
+    }
+
+    /// 面板的短標不畫終端機與不知道（`SessionOrigin.shortLabel`）；診斷要分得出來。
+    static func describe(_ origin: SessionOrigin) -> String {
+        switch origin {
+        case .terminal: return "終端機"
+        case .unknown:  return "來源不明"
+        default:        return origin.shortLabel
+        }
+    }
+
+    static func describe(_ kind: TurnHeadline.Kind?) -> String {
+        switch kind {
+        case .decide: return "decide"
+        case .look:   return "look"
+        case .noNeed: return "noNeed"
+        case nil:     return "—"
+        }
+    }
+
+    static func describe(_ state: RexState) -> String {
+        switch state {
+        case .working: return "working"
+        case .done:    return "done"
+        case .idle:    return "idle"
+        case .error:   return "error"
+        case .blocked(.permission): return "blocked(permission)"
+        case .blocked(.question):   return "blocked(question)"
+        case .blocked(.unknown):    return "blocked(不知道)"
+        case .unknown: return "unknown"
+        }
+    }
+
+    static func describe(_ miss: RexMiss) -> String {
+        switch miss {
+        case .notInstalled:    return "找不到 rex"
+        case .launchFailed:    return "rex 跑不起來"
+        case .timedOut:        return "超過 \(Int(RexCommand.timeout)) 秒被收掉"
+        case .failed(let code): return "rex 回 exit \(code.map { "\($0)" } ?? "—")（4 ＝ 連不上 server）"
+        case .unreadable:      return "讀不懂 rex 的輸出"
+        }
+    }
+
     static func describe(_ r: AgentRunState) -> String {
         switch r {
         case .running: return "執行中"
@@ -304,9 +420,11 @@ enum Dump {
 
     static func describeContext(_ p: StatusLinePayload) -> String {
         guard let used = p.contextUsedPercent else { return "context —（尚無讀數）" }
-        // 與面板同一支（`ContextGauge.windowLabel`），不是第二份寫法（規矩 48）。
-        let size = p.contextWindowSize.map(ContextGauge.windowLabel) ?? "?"
-        let tokens = p.totalInputTokens.map { " · \($0 / 1000)k tokens" } ?? ""
+        // 與面板同一支（`ContextGauge`），不是第二份寫法（規矩 48）。
+        // 門檻只影響顏色，這裡只拿文字。
+        let gauge = ContextGauge(p, thresholds: .standard)
+        let size = gauge?.windowLabel ?? "?"
+        let tokens = gauge?.tokenLabel.map { " · \($0) tokens" } ?? ""
         return "context \(used)% of \(size)\(tokens)"
     }
 
