@@ -101,7 +101,7 @@ final class DataStore {
     private var presenter: NotificationPresenting?
     private let resolver = SessionDirectoryResolver()
     private let treeBuilder = AgentTreeBuilder()
-    /// 母 transcript 的增量游標 + 累積的事實。
+    /// 母 transcript 的增量游標 + 累積的事實，加上「這一拍要留哪些」（`TranscriptLedger`）。
     ///
     /// ⚠️ **只活在行程記憶體裡，不落地。** 「讀到哪裡了」是一個**抑制方向**的
     /// 觀測值（offset 之前的記錄不會再被讀到），而規矩 20 說可以寫到磁碟的
@@ -110,7 +110,7 @@ final class DataStore {
     ///
     /// 代價：app 每次啟動要把每個活著的 session 的 transcript 重掃一次。
     /// 〔實測〕那是 `--bench-refresh` 的「第一拍」，之後每拍接近零。
-    private var transcripts = TranscriptWatcher()
+    private var transcripts = TranscriptLedger()
     /// workflow 的 `journal.jsonl` 的增量游標 + 累積的事實。
     ///
     /// 與 `transcripts` 同一套機器、同一條「只活在行程記憶體裡」的理由。
@@ -616,25 +616,23 @@ final class DataStore {
 
         let projects = home.appendingPathComponent(".claude/projects")
         var built: [String: AgentTree] = [:]
-        var watched: Set<URL> = []
         for s in sessions {
             guard let paths = resolver.locate(sessionId: s.session.sessionId,
                                               projectsRoot: projects) else { continue }
             built[s.session.sessionId] = treeBuilder.build(
                 paths: paths, sessionId: s.session.sessionId,
-                facts: transcripts.update(paths.transcript),
+                facts: transcripts.read(paths.transcript),
                 journals: &journals,
                 sessionStartedAt: s.session.startedAt, now: now)
-            watched.insert(paths.transcript)
         }
         trees = built
         // 這一拍建樹時沒有人問過的 journal 就放掉。`transcripts` 不在這裡清：
-        // 完成偵測還要補讀，清理排在它後面。
+        // 完成偵測還要補讀，由下面的 `closeTick` 一起做。
         journals.sweep()
 
-        // 完成偵測。**在通知之前**，因為選單列的 glyph 要讀 `finishes`。
+        // 完成偵測要看哪些 transcript。沒開的話留空。
+        var completionPaths: [String: URL] = [:]
         if detectsCompletions {
-            var completionPaths: [String: URL] = [:]
             for s in sessions {
                 let id = s.session.sessionId
                 if let cached = transcriptPaths[id] {
@@ -651,36 +649,30 @@ final class DataStore {
             let alive = Set(sessions.map(\.session.sessionId))
             transcriptPaths = transcriptPaths.filter { alive.contains($0.key) }
             titles = titles.filter { alive.contains($0.key) }
+        }
 
-            // 回合起點從往前掃的游標拿（第三節第 33 條）。
-            // ⚠️ 上面建樹那一段只餵得到有 `<sessionId>/` 兄弟目錄的 session，
-            // 其餘的在這裡補讀 —— 否則它們的起點永遠是「整個沒看到」。
-            // 已經讀過的這一拍不重讀（同一拍多一次 open 是白花的）。
-            // ⚠️ 代價：舊作法對這些 session 只在「安靜 → 又動起來」時讀一次 64KB 尾端；
-            // 現在 app 啟動後的**第一拍**要把它們也整份解析一次（游標從 0 開始），
-            // 而且它們的事實（含 toolUseIds）從此跟著常駐，直到 session 死掉
-            // （下面的 `keep(only:)`）。與上面 `transcripts` 註解裡那個「第一拍補課」是
-            // 同一種成本，只是多涵蓋了沒有兄弟目錄的 session。只付一次。
-            // 〔代理量測，`--bench-refresh 2` 有與沒有 `--with-completions` 的整個行程 CPU 秒數
-            // 相減，各 6 次，load average 310–970〕20 個 session、補讀 2 份共 2.8 MB：
-            // 中位多 0.1 秒（逐輪配對 0.01–0.36）。同樣條件下第一拍牆鐘的離散（5–35 秒）
-            // 遠大於這個差，看不出來。數字在 docs/quotamonster.md 第五節；
-            // 要重量用 `--bench-refresh --with-completions`（不加旗標不會走到這裡）。
-            // 不改成「只跑 TurnOpener 的輕量讀取」：成本大頭是切行與 JSON 解析，
-            // 少收 toolUseIds 省不到延遲。
-            var openings: [String: TurnOpener.Answer] = [:]
-            var backfilled: [URL] = []
-            for (id, url) in completionPaths {
-                if !watched.contains(url) {
-                    _ = transcripts.update(url)
-                    watched.insert(url)
-                    backfilled.append(url)
-                }
-                openings[id] = transcripts.opening(of: url)
-            }
+        // 回合起點從往前掃的游標拿（第三節第 33 條）。
+        // ⚠️ 上面建樹那一段只餵得到有 `<sessionId>/` 兄弟目錄的 session，
+        // 其餘的在這裡補讀（有開完成偵測時）—— 否則它們的起點永遠是「整個沒看到」。
+        // ⚠️ 代價：舊作法對這些 session 只在「安靜 → 又動起來」時讀一次 64KB 尾端；
+        // 現在 app 啟動後的**第一拍**要把它們也整份解析一次（游標從 0 開始），
+        // 而且它們的事實（含 toolUseIds）從此跟著常駐，直到 session 死掉。
+        // 與上面 `transcripts` 註解裡那個「第一拍補課」是
+        // 同一種成本，只是多涵蓋了沒有兄弟目錄的 session。只付一次。
+        // 〔代理量測，`--bench-refresh 2` 有與沒有 `--with-completions` 的整個行程 CPU 秒數
+        // 相減，各 6 次，load average 310–970〕20 個 session、補讀 2 份共 2.8 MB：
+        // 中位多 0.1 秒（逐輪配對 0.01–0.36）。同樣條件下第一拍牆鐘的離散（5–35 秒）
+        // 遠大於這個差，看不出來。數字在 docs/quotamonster.md 第五節；
+        // 要重量用 `--bench-refresh --with-completions`（不加旗標不會補讀）。
+        // 不改成「只跑 TurnOpener 的輕量讀取」：成本大頭是切行與 JSON 解析，
+        // 少收 toolUseIds 省不到延遲。
+        // ⚠️ 不論有沒有開完成偵測，每拍都要呼叫一次 —— 死掉的 session 靠它放掉。
+        let openings = transcripts.closeTick(completion: completionPaths)
+
+        // 完成偵測。**在通知之前**，因為選單列的 glyph 要讀 `finishes`。
+        if detectsCompletions {
             completionScan = CompletionScan(transcripts: completionPaths.count,
-                                            backfilled: backfilled)
-
+                                            backfilled: transcripts.backfilled)
             let out = completionTracker.update(
                 CompletionInput(transcripts: completionPaths, openings: openings), now: now)
             for f in out.finishes { finishes[f.sessionId] = f }
@@ -689,10 +681,6 @@ final class DataStore {
             // 一直回報 shell），拿它當證據的話標記會在產生後的第一拍就被清掉。
             finishes = FinishCaption.prune(finishes, wrote: out.wrote, now: now)
         }
-        // session 死了就放掉它的事實 —— 一份 16.1MB transcript 的 toolUseIds
-        // 不是可以忽略的記憶體（規矩 42 的記憶體版本）。
-        // ⚠️ 要放在完成偵測**之後**：那一段補讀的 transcript 也在 `watched` 裡。
-        transcripts.keep(only: watched)
 
         // 通知在這裡驅動：這是這一拍裡 usage / sessions / trees 全部一致的第一個點。
         if deliversNotifications {
