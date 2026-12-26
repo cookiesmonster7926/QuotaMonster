@@ -19,6 +19,19 @@
   （herdr 給不出時間，畫了就是編的）。遠端的 session **不進選單列的計數、不跳通知**。
 - 新的診斷：`--probe-remote`（真的問一次 herdr）、`--render-panel --demo-remote <狀態>`。
 
+### 修正：第一次安裝 statusline tee
+
+`scripts/install_statusline_tee.sh` 有三種情況會把新使用者擋在門外，都修掉了：
+
+- `~/.claude/settings.json` 的內容是 `{}` 時，原本噴一串 Python traceback。現在照常安裝。
+- 沒有 `settings.json` 時，原本只印「找不到」就結束。現在新建一個只有狀態列那一段的檔
+  （預覽照樣先印、加 `--apply` 才寫）；`--uninstall` 會把它新建的那個檔拿掉。
+  ⚠️ 連 `~/.claude` 資料夾都沒有時仍然拒絕 —— 那是 Claude Code 還沒跑過。
+- 沒裝過就跑 `--uninstall`，原本也是 traceback。現在說「沒有東西要還原」。
+
+另外兩件：`"statusLine": null`、或 `settings.json` 最外層不是物件時，原本不是假裝安裝成功就是
+traceback，現在明確拒絕、不動檔；備份檔的權限原本固定是 0644，現在跟原檔一樣（原檔 0600，備份就是 0600）。
+
 ## [0.4.0] — 2026-09-23
 
 **這一版改變了這個 app 是什麼**，所以先講那件事。

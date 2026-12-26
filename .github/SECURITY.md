@@ -280,7 +280,7 @@ bash scripts/install_statusline_tee.sh --apply      # 真的裝
 bash scripts/install_statusline_tee.sh --uninstall --apply   # 還原
 ```
 
-〔讀碼 + 51 項 shell 測試，見 `scripts/test_install_statusline_tee.sh`〕：
+〔讀碼 + 126 項 shell 測試，見 `scripts/test_install_statusline_tee.sh`〕：
 
 - **只有 `statusLine.command` 這一個字串會變**，檔案其餘 byte 完全不動
   （包含縮排、註解風格、CRLF、`\uXXXX` 跳脫寫法）。
@@ -289,15 +289,27 @@ bash scripts/install_statusline_tee.sh --uninstall --apply   # 還原
 - **動手前一定留備份**：`~/.claude/settings.json.bak-<YYYYmmdd-HHMMSS>`，與原檔逐 byte 相同。
 - 你原本的命令字串原樣存進 `~/.claude/quotamonster-tee.original`，
   `--uninstall` 就是拿它**逐 byte 還原**。
-- **看不懂就拒絕，不猜**：沒有 `statusLine`、`type` 不是 `"command"`、
-  命令不是一個可執行檔、JSON 壞掉、或那個字串在檔案裡出現不只一次 ——
-  全部直接中止，不動任何 byte。
+- **看不懂就拒絕，不猜**：`type` 不是 `"command"`、`statusLine` 是 `null`、
+  命令不是一個可執行檔、JSON 壞掉或最外層不是物件、`settings.json` 的位置上不是一個檔案
+  （資料夾、或連到不存在的資料夾的 symlink）、或那個字串在檔案裡出現不只一次 ——
+  全部直接中止，不動任何 byte。連 `~/.claude` 這個資料夾都沒有時也中止，不幫你建。
+- **完全沒有 `statusLine` 時是從零建立一條**（不是拒絕；這一條原本寫反了）：
+  在檔案最前面插入一段，其餘 byte 不動；`quotamonster-tee.original` 存成空的，
+  `--uninstall` 把那一段原樣拿掉。
+- **連 `settings.json` 都沒有時會新建這個檔**，裡面只有 `statusLine` 一段（預覽會先印出來）。
+  這時沒有東西可以備份，所以不留備份；另外留一個空的記號檔
+  `~/.claude/quotamonster-tee.created-settings`。`--uninstall` 看到記號、而且拿掉
+  `statusLine` 之後檔案裡什麼都不剩時，**把這個檔刪掉**（回到原本沒有的狀態，
+  刪之前照樣留一份備份）；你之後在那一段**後面**加了別的設定的話，只拿掉 `statusLine`，檔留著。
+  ⚠️ 那一段本身被改過、或前面被插了別的設定時，它認不出自己插的東西，
+  會**拒絕動手**並請你自己把 `statusLine` 那一段刪掉 —— 不猜。
 - 檔案權限會**保留原本的**（〔實測 2026-09-21〕修掉過一個 bug：原本 0600 的
-  settings.json 裝完會變成 0644）。
+  settings.json 裝完會變成 0644）。備份檔也是同一個權限
+  （〔實測 2026-12-26〕又修掉一個：原本 0600 的檔，備份是 0644）。
 - `settings.json` 是 symlink（stow / chezmoi / yadm）時，讀寫都走 realpath，
   不會把你的 symlink 換成普通檔。
 - 它也會把 `quotamonster-tee.sh` 複製到 `~/.claude/` 底下（wrapper 本體），
-  `--uninstall` 會把它與 `.original` 一起移除。
+  `--uninstall` 會把它與 `.original`、`.created-settings` 一起移除。
 
 ### wrapper 執行時做什麼
 

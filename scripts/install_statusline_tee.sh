@@ -21,6 +21,10 @@
 #     沒有東西可以保留，就沒有東西會被猜壞；而 ~/.claude.json 的額度欄位
 #     已經不再更新，沒有 tee 就沒有額度數字，原本的拒絕等於把新使用者擋在門外。
 #     --uninstall 會把整段拿掉，回到原本的 byte。
+#   - **連 settings.json 都沒有時新建一個只有 statusLine 的**（2026-12-26 起，
+#     理由同上）；--uninstall 會把自己建的那個檔拿掉（之後在那一段後面加了別的
+#     設定就留著、只拿掉 statusLine；那一段被改到認不出來就拒絕，不猜）。
+#     連 ~/.claude 資料夾都沒有時仍然拒絕。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -58,6 +62,11 @@ WRAPPER_SRC = os.path.join(ROOT, "scripts", "quotamonster-tee.sh")
 WRAPPER_DST = os.path.join(CLAUDE_DIR, "quotamonster-tee.sh")
 ORIGINAL    = os.path.join(CLAUDE_DIR, "quotamonster-tee.original")
 MARKER      = "quotamonster-tee.sh"
+# 這個檔在＝settings.json 是這支腳本**新建**的（安裝前根本沒有那個檔）。
+# --uninstall 靠它分辨「原本沒有檔」與「原本是空物件」：前者把檔拿掉，後者留一個 {}。
+CREATED     = os.path.join(CLAUDE_DIR, "quotamonster-tee.created-settings")
+# 新建時當成「原本的內容」的那個字串。新建出來的檔＝對它做 insert_status_line。
+BLANK       = "{}\n"
 
 
 def die(msg):
@@ -92,20 +101,45 @@ def expand(cmd):
     return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
 
 
-def read_settings():
+def read_settings(missing_ok=False):
+    """回 (raw, data)。檔案不存在時 raw 是 None —— 「沒有這個檔」，與「檔案是
+    空物件」不同，呼叫端要分開處理：`missing_ok`（安裝）回 (None, {})，
+    否則（解除）回 (None, None)。"""
     if not os.path.isfile(SETTINGS_REAL):
-        die("找不到 %s —— 這台機器沒有使用者層級的 Claude Code 設定？" % SETTINGS)
+        if not os.path.isdir(CLAUDE_DIR):
+            die("找不到 %s 這個資料夾 —— Claude Code 還沒在這台機器上跑過？\n"
+                "  先開一次 Claude Code，再回來跑這支腳本。" % CLAUDE_DIR)
+        # ⚠️ 「不是一個檔」不等於「沒有這個檔」。那個位置上有別的東西（資料夾），
+        # 或它是一條連到不存在的資料夾的 symlink，新建都寫不進去 ——
+        # 而且會寫到一半才失敗（wrapper 與記號檔已經落地）。先在這裡擋掉。
+        if os.path.exists(SETTINGS_REAL):
+            die("%s 不是一個檔案。不認得的形狀，不動。" % SETTINGS)
+        if not os.path.isdir(os.path.dirname(SETTINGS_REAL)):
+            die("%s 是一條連到 %s 的連結，但那個資料夾不存在。不動它，先自己看一眼。"
+                % (SETTINGS, SETTINGS_REAL))
+        if missing_ok:
+            return None, {}
+        return None, None
     # newline="" 關掉 universal newline 轉換。少了它，CRLF 的 settings.json
     # 讀進來就變成 LF，「逐 byte 相同的備份」根本不是逐 byte 相同。
-    raw = open(SETTINGS_REAL, encoding="utf-8", newline="").read()
     try:
+        raw = open(SETTINGS_REAL, encoding="utf-8", newline="").read()
         data = json.loads(raw)
     except Exception as e:
         die("%s 不是合法的 JSON（%s）。不動它，先自己看一眼。" % (SETTINGS, e))
+    if not isinstance(data, dict):
+        die("%s 最外層不是一個物件（是 %s）。不認得的形狀，不動。"
+            % (SETTINGS, type(data).__name__))
     return raw, data
 
 
 def current_command(data):
+    # ⚠️ 「沒有這個鍵」與「鍵在、值是 null」要分開。後者若當成沒有、再插一段進去，
+    # 檔案裡會有兩個 statusLine，JSON 解析取後面那個（null）—— tee 沒接上，
+    # 卻印「已建立」。〔審查實測 2026-12-26〕
+    if "statusLine" in data and data["statusLine"] is None:
+        die("statusLine 是 null。不認得的形狀，不動。\n"
+            "  把 settings.json 裡那一行刪掉再回來，就會從零建立一條。")
     sl = data.get("statusLine")
     if sl is None:
         # ⚠️ 這裡原本直接 die（「沒有原本的腳本就沒有東西可以包」）。
@@ -211,6 +245,12 @@ def write_atomically(path, text):
     os.replace(tmp, path)
 
 
+STATUS_LINE_BLOCK = ('\n  "statusLine": {\n'
+                     '    "type": "command",\n'
+                     '    "command": %s\n'
+                     '  }')
+
+
 def insert_status_line(raw, new_cmd):
     """在沒有 statusLine 的 settings.json 裡**插入**一個，其餘 byte 一個都不動。
 
@@ -218,12 +258,14 @@ def insert_status_line(raw, new_cmd):
     尾端換行全部換掉，而這支腳本的整個賣點就是「只動該動的那一段」。
     JSON 的鍵沒有順序，所以插在最前面與插在最後面等價；插在最前面
     不必處理「前一個鍵要不要補逗號」。
+
+    ⚠️ 但**後面**有沒有鍵要處理：空物件（`{}`）後面沒有東西，接逗號就是不合法的
+    JSON。〔實測 2026-12-26〕settings.json 是 `{}` 的人裝的時候看到的是下面那行
+    自我斷言丟出來的 traceback。空物件改接換行。
     """
     i = raw.index("{")
-    block = ('\n  "statusLine": {\n'
-             '    "type": "command",\n'
-             '    "command": %s\n'
-             '  },' % json.dumps(new_cmd))
+    tail = "\n" if json.loads(raw) == {} else ","
+    block = STATUS_LINE_BLOCK % json.dumps(new_cmd) + tail
     out = raw[:i + 1] + block + raw[i + 1:]
     json.loads(out)              # 自我斷言：插出來的東西必須仍然是合法 JSON
     return out
@@ -240,33 +282,58 @@ def remove_status_line(raw):
     """
     i = raw.index("{")
     for cmd in (shell_quote(WRAPPER_DST), WRAPPER_DST):
-        block = ('\n  "statusLine": {\n'
-                 '    "type": "command",\n'
-                 '    "command": %s\n'
-                 '  },' % json.dumps(cmd))
-        if raw[i + 1:i + 1 + len(block)] == block:
+        # 兩種結尾都要認：後面有別的鍵時接的是逗號，原本是空物件時接的是換行
+        # （見 insert_status_line）。同一個位置不會同時是兩者，所以不會認錯。
+        for tail in (",", "\n"):
+            block = STATUS_LINE_BLOCK % json.dumps(cmd) + tail
+            if raw[i + 1:i + 1 + len(block)] != block:
+                continue
             out = raw[:i + 1] + raw[i + 1 + len(block):]
-            json.loads(out)      # 自我斷言：拿掉之後仍然是合法 JSON
+            try:
+                json.loads(out)  # 自我斷言：拿掉之後仍然是合法 JSON
+            except ValueError:
+                continue         # 例如後面的鍵用逗號開頭的排版接上來（`\n  ,"x": 1`）
             return out
     return None
 
 
+def forget_created():
+    """這次安裝面對的是一個**本來就在**的 settings.json → 上一次留下的「新建」記號作廢。
+
+    記號可能過期：上次新建之後，使用者自己把 statusLine 拿掉、留下一個 `{}`，
+    那次的 --uninstall 沒有東西要還原，記號就留在那裡。不清掉的話，這次的
+    --uninstall 會把使用者的 `{}` 當成自己建的檔刪掉。
+    """
+    if os.path.exists(CREATED):
+        os.remove(CREATED)
+
+
 def backup(raw):
     dst = "%s.bak-%s" % (SETTINGS, time.strftime("%Y%m%d-%H%M%S"))
-    with open(dst, "w", encoding="utf-8", newline="") as f:
+    # ⚠️ 備份與原檔同一份內容（可能有 env），權限也要跟原檔一樣。
+    # 〔審查實測 2026-12-26〕原本 0600 的 settings.json，備份是 0644。
+    # 用 os.open 帶 mode 建檔：先建再 chmod 會有一瞬間是寬的。
+    mode = os.stat(SETTINGS_REAL).st_mode & 0o7777
+    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
         f.write(raw)
+    os.chmod(dst, mode)                  # 同名備份已經在的話，O_CREAT 的 mode 不生效
     return dst
 
 
 # ── install ──────────────────────────────────────────────────────
 def install():
-    raw, data = read_settings()
+    raw, data = read_settings(missing_ok=True)
+    creating = raw is None               # 連 settings.json 都沒有 → 新建
     cmd = current_command(data)
 
     if cmd is None:
         # 從零建立。內層留空 → wrapper 自己印一行最小狀態列（見它的第 3 段）。
         new_cmd = shell_quote(WRAPPER_DST)
-        out = insert_status_line(raw, new_cmd)
+        out = insert_status_line(BLANK if creating else raw, new_cmd)
+        if creating:
+            raw = ""                     # diff 從「什麼都沒有」畫起
+            print("▸ 找不到 %s，所以會**新建**這個檔，裡面只有狀態列這一段。" % SETTINGS)
         print("▸ 你還沒有設定過狀態列，所以這次是**從零建立**一條。")
         print("▸ 會安裝：%s" % WRAPPER_DST)
         print("▸ 沒有內層腳本 —— wrapper 會自己印出「模型 · ctx · 5h · 7d」。")
@@ -278,14 +345,20 @@ def install():
         if MODE != "apply":
             print("（這是預覽。確認沒問題後加 --apply 才會真的改。）")
             return 0
-        bak = backup(raw)
+        # 新建時沒有東西可以備份 —— 不留一份空的假備份（「沒有」不是「空的」）。
+        bak = None if creating else backup(raw)
         install_wrapper()
         # ⚠️ ORIGINAL 寫成空字串：--uninstall 才知道「原本什麼都沒有」，
         # 要把整個 statusLine 拿掉而不是還原成某個命令。
         with open(ORIGINAL, "w", encoding="utf-8") as f:
             f.write("")
+        if creating:
+            with open(CREATED, "w", encoding="utf-8") as f:
+                f.write("")
+        else:
+            forget_created()
         write_atomically(SETTINGS_REAL, out)
-        print("✓ 備份：%s" % bak)
+        print("✓ 備份：%s" % bak if bak else "✓ 新建了 %s（原本沒有，所以沒有備份）" % SETTINGS)
         print("✓ 已建立狀態列並接上 tee。下一次 Claude Code 渲染狀態列就會生效。")
         return 0
 
@@ -334,15 +407,25 @@ def install():
 # ── uninstall ────────────────────────────────────────────────────
 def uninstall():
     raw, data = read_settings()
+    if raw is None:
+        print("✓ 沒有 %s，沒有東西要還原" % SETTINGS)
+        return 0
     cmd = current_command(data)
 
-    if MARKER not in cmd:
+    # cmd 是 None ＝ 根本沒有 statusLine（沒裝過）。None 不能拿來做 `in`。
+    if cmd is None or MARKER not in cmd:
         print("✓ statusLine.command 本來就沒有經過 tee，沒有東西要還原")
         return 0
 
+    # 這個檔是安裝時新建的 → 沒有備份可以指給使用者（新建時沒有東西可以備份）。
+    # 這時唯一誠實的指示是「自己把那一段刪掉」。
+    created = os.path.isfile(CREATED)
+    by_hand = ("請自己把 %s 裡 \"statusLine\" 那一段刪掉（這個檔是安裝時新建的，沒有備份）。"
+               % SETTINGS if created else
+               "請自己從 %s.bak-* 裡挑一份回復。" % SETTINGS)
+
     if not os.path.isfile(ORIGINAL):
-        die("找不到 %s，無法逐 byte 還原原本的命令。\n"
-            "  請自己從 %s.bak-* 裡挑一份回復。" % (ORIGINAL, SETTINGS))
+        die("找不到 %s，無法逐 byte 還原原本的命令。\n  %s" % (ORIGINAL, by_hand))
     old_cmd = open(ORIGINAL, encoding="utf-8").read()
 
     if old_cmd == "":
@@ -351,7 +434,7 @@ def uninstall():
         out = remove_status_line(raw)
         if out is None:
             die("這是一個由 tee 從零建立的 statusLine，但它已經被改過，\n"
-                "  沒辦法原樣拿掉。請自己從 %s.bak-* 裡挑一份回復。" % SETTINGS)
+                "  沒辦法原樣拿掉。%s" % by_hand)
     else:
         out = swap_command(raw, cmd, old_cmd)
     show_diff(raw, out)
@@ -362,8 +445,15 @@ def uninstall():
         return 0
 
     bak = backup(raw)
-    write_atomically(SETTINGS_REAL, out)
-    for p in (WRAPPER_DST, ORIGINAL):
+    # 這個檔是安裝時新建的、而且拿掉 statusLine 之後什麼都不剩 → 把檔拿掉，
+    # 回到「沒有這個檔」。之後被加了別的設定就只拿掉 statusLine，檔留著。
+    # 「什麼都不剩」看內容不看 byte：存檔時少了結尾換行也算。
+    if created and json.loads(out) == {}:
+        os.remove(SETTINGS_REAL)
+        print("✓ %s 是安裝時新建的，已經拿掉。" % SETTINGS)
+    else:
+        write_atomically(SETTINGS_REAL, out)
+    for p in (WRAPPER_DST, ORIGINAL, CREATED):
         if os.path.exists(p):
             os.remove(p)
 
