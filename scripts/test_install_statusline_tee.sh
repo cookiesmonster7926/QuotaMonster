@@ -242,9 +242,217 @@ set +e; QM_CLAUDE_DIR="$R3" "$INSTALLER" --apply > "$WORK/r3.out" 2>&1; R3RC=$?;
 assert "settings.json 不是合法 JSON 時拒絕" "[[ ${R3RC} -ne 0 ]]"
 assert "壞 JSON 不會被改寫" "cmp -s '$WORK/r3.before' '$R3/settings.json'"
 
+# ── 第一次使用者：沒有 settings.json、或它是空物件 ────────────────
+# ⚠️ 「settings.json 不存在時拒絕」原本釘在這裡，2026-12-26 刻意改掉。
+#    〔實測 2026-12-26，乾淨環境走一次第一次使用者的路徑〕沒有這個檔時只印
+#    「找不到」就結束，沒有下一步；內容是 `{}` 時插出尾端逗號，使用者看到
+#    Python traceback。兩種都把新使用者擋在門外，理由與上面「從零建立」相同：
+#    沒有東西可以保留，就沒有東西會被猜壞。
+#    仍然拒絕的：連 ~/.claude 這個資料夾都沒有（那是 Claude Code 沒跑過，
+#    幫忙建資料夾才是猜）。
+echo "▸ 第一次使用者"
+
+is_tee_json() {   # $1 = settings.json：合法 JSON，而且 statusLine 走 tee
+  python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+sl = d['statusLine']
+sys.exit(0 if sl['type'] == 'command' and 'quotamonster-tee.sh' in sl['command'] else 1)
+" "$1" 2>/dev/null
+}
+
 R4="$WORK/no-settings"; rm -rf "$R4"; mkdir -p "$R4"
+set +e; QM_CLAUDE_DIR="$R4" "$INSTALLER" > "$WORK/r4.dry.out" 2>&1; R4DRY=$?; set -e
+assert "沒有 settings.json：預覽離開碼 0" "[[ ${R4DRY} -eq 0 ]]"
+assert "沒有 settings.json：預覽不建立任何檔案" "[[ -z \$(ls -A '$R4') ]]"
+assert "沒有 settings.json：預覽說得出會新建這個檔" "grep -q '新建' '$WORK/r4.dry.out'"
 set +e; QM_CLAUDE_DIR="$R4" "$INSTALLER" --apply > "$WORK/r4.out" 2>&1; R4RC=$?; set -e
-assert "settings.json 不存在時拒絕" "[[ ${R4RC} -ne 0 ]]"
+assert "沒有 settings.json：--apply 離開碼 0" "[[ ${R4RC} -eq 0 ]]"
+assert "沒有 settings.json：建出來的檔是合法 JSON 且走 tee" "is_tee_json '$R4/settings.json'"
+assert "沒有 settings.json：wrapper 裝上了" "[[ -x '$R4/quotamonster-tee.sh' ]]"
+assert "沒有 settings.json：不留下假的備份（沒有東西可以備份）" \
+  "[[ -z \$(find '$R4' -name 'settings.json.bak-*' -print -quit) ]]"
+set +e; QM_CLAUDE_DIR="$R4" "$INSTALLER" --apply > "$WORK/r4.again.out" 2>&1; R4AGAIN=$?; set -e
+assert "沒有 settings.json：再裝一次不會再包一層" \
+  "[[ ${R4AGAIN} -eq 0 && \$(grep -c 'quotamonster-tee.sh' '$R4/settings.json') -eq 1 ]]"
+set +e; QM_CLAUDE_DIR="$R4" "$INSTALLER" --uninstall --apply > "$WORK/r4.un.out" 2>&1; R4UN=$?; set -e
+assert "沒有 settings.json：--uninstall 離開碼 0" "[[ ${R4UN} -eq 0 ]]"
+assert "沒有 settings.json：--uninstall 把自己建的檔拿掉（回到「沒有這個檔」，不是留一個空的）" \
+  "[[ ! -e '$R4/settings.json' ]]"
+assert "沒有 settings.json：--uninstall 之後只剩那份解除前的備份" \
+  "[[ -z \$(ls -A '$R4' | grep -v '^settings.json.bak-') ]]"
+
+# 自己建的檔，使用者之後又加了別的設定 → 解除安裝只拿掉 statusLine，檔要留著。
+R4B="$WORK/no-settings-then-edited"; rm -rf "$R4B"; mkdir -p "$R4B"
+QM_CLAUDE_DIR="$R4B" "$INSTALLER" --apply > "$WORK/r4b.out" 2>&1
+python3 - "$R4B/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["model"] = "sonnet"
+open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+set +e; QM_CLAUDE_DIR="$R4B" "$INSTALLER" --uninstall --apply > "$WORK/r4b.un.out" 2>&1; R4BUN=$?; set -e
+assert "自己建的檔被加了別的設定：--uninstall 離開碼 0" "[[ ${R4BUN} -eq 0 ]]"
+assert "自己建的檔被加了別的設定：檔留著、別的設定還在、statusLine 拿掉" \
+  "python3 -c \"import json,sys;d=json.load(open('$R4B/settings.json'));sys.exit(0 if d=={'model':'sonnet'} else 1)\""
+
+R4C="$WORK/no-claude-dir"; rm -rf "$R4C"
+set +e; QM_CLAUDE_DIR="$R4C" "$INSTALLER" --apply > "$WORK/r4c.out" 2>&1; R4CRC=$?; set -e
+assert "連 ~/.claude 資料夾都沒有時拒絕" "[[ ${R4CRC} -ne 0 ]]"
+assert "連資料夾都沒有時不幫忙建" "[[ ! -e '$R4C' ]]"
+assert "連資料夾都沒有時不噴 traceback" "! grep -q 'Traceback' '$WORK/r4c.out'"
+# 這時要說得出下一步（先開一次 Claude Code），不是只說某條路徑不存在。
+assert "連資料夾都沒有時說得出下一步" "grep -q '先開一次 Claude Code' '$WORK/r4c.out'"
+
+# 沒裝過（根本沒有 statusLine）就跑 --uninstall：〔實測 2026-12-26〕原本拿 None 做
+# `in` 判斷，丟 TypeError。要的是一句「沒有東西要還原」。
+R4D="$WORK/uninstall-without-statusline"; rm -rf "$R4D"; mkdir -p "$R4D"
+printf '{\n  "model": "sonnet"\n}\n' > "$R4D/settings.json"
+cp "$R4D/settings.json" "$WORK/r4d.before"
+set +e; QM_CLAUDE_DIR="$R4D" "$INSTALLER" --uninstall --apply > "$WORK/r4d.out" 2>&1; R4DRC=$?; set -e
+assert "沒有 statusLine 時 --uninstall 離開碼 0、不噴 traceback" \
+  "[[ ${R4DRC} -eq 0 ]] && ! grep -q 'Traceback' '$WORK/r4d.out'"
+assert "沒有 statusLine 時 --uninstall 不動 settings.json、不留備份" \
+  "cmp -s '$WORK/r4d.before' '$R4D/settings.json' && [[ -z \$(find '$R4D' -name 'settings.json.bak-*' -print -quit) ]]"
+
+# 過期的「新建」記號：上一次是新建的，之後使用者自己把 statusLine 拿掉、留下一個 {}。
+# 這次安裝面對的是**使用者的** {}，解除安裝要還原成它，不可以因為舊記號把檔刪掉。
+R4E="$WORK/stale-created-marker"; rm -rf "$R4E"; mkdir -p "$R4E"
+printf '{}\n' > "$R4E/settings.json"; : > "$R4E/quotamonster-tee.created-settings"
+cp "$R4E/settings.json" "$WORK/r4e.before"
+QM_CLAUDE_DIR="$R4E" "$INSTALLER" --apply > "$WORK/r4e.out" 2>&1
+set +e; QM_CLAUDE_DIR="$R4E" "$INSTALLER" --uninstall --apply > "$WORK/r4e.un.out" 2>&1; R4EUN=$?; set -e
+assert "過期的新建記號：--uninstall 還原成使用者原本的 {}，不刪檔" \
+  "[[ ${R4EUN} -eq 0 ]] && cmp -s '$WORK/r4e.before' '$R4E/settings.json'"
+
+# ── 獨立審查（2026-12-26）抓到的：新建與刪檔那條路的邊界 ────────────
+echo "▸ 新建與刪檔的邊界"
+
+# settings.json 的位置上有東西、但不是一個讀得到的檔 → 不是「沒有這個檔」，要拒絕。
+# 第一版把 `not isfile` 當成「沒有」，結果寫到一半才失敗，留下半套安裝。
+V1="$WORK/dangling-no-parent"; rm -rf "$V1"; mkdir -p "$V1"
+ln -s "$WORK/no-such-dir/s.json" "$V1/settings.json"
+set +e; QM_CLAUDE_DIR="$V1" "$INSTALLER" --apply > "$WORK/v1.out" 2>&1; V1RC=$?; set -e
+assert "懸空 symlink、目標的資料夾也不在：拒絕、不噴 traceback" \
+  "[[ ${V1RC} -ne 0 ]] && ! grep -q 'Traceback' '$WORK/v1.out'"
+assert "懸空 symlink、目標的資料夾也不在：什麼都沒寫（只剩那個連結）" \
+  "[[ \"\$(ls -A '$V1')\" == 'settings.json' && -L '$V1/settings.json' ]]"
+
+V2="$WORK/settings-is-dir"; rm -rf "$V2"; mkdir -p "$V2/settings.json"
+set +e; QM_CLAUDE_DIR="$V2" "$INSTALLER" --apply > "$WORK/v2.out" 2>&1; V2RC=$?; set -e
+assert "settings.json 是資料夾：拒絕、不噴 traceback" \
+  "[[ ${V2RC} -ne 0 ]] && ! grep -q 'Traceback' '$WORK/v2.out'"
+assert "settings.json 是資料夾：什麼都沒寫" "[[ \"\$(ls -A '$V2')\" == 'settings.json' ]]"
+
+# 懸空 symlink 但目標的資料夾在（dotfiles 還沒放那個檔）：新建寫到目標，
+# 解除刪的是**目標**，連結要留著 —— 回到原本的樣子。
+V3="$WORK/dangling-with-parent"; rm -rf "$V3" "$WORK/dotfiles"; mkdir -p "$V3" "$WORK/dotfiles"
+ln -s "$WORK/dotfiles/s.json" "$V3/settings.json"
+QM_CLAUDE_DIR="$V3" "$INSTALLER" --apply > "$WORK/v3.out" 2>&1
+assert "懸空 symlink、資料夾在：新建寫到連結的目標，連結還是連結" \
+  "[[ -L '$V3/settings.json' ]] && is_tee_json '$WORK/dotfiles/s.json'"
+QM_CLAUDE_DIR="$V3" "$INSTALLER" --uninstall --apply > "$WORK/v3.un.out" 2>&1
+assert "懸空 symlink、資料夾在：解除刪的是目標，連結留著" \
+  "[[ -L '$V3/settings.json' && ! -e '$WORK/dotfiles/s.json' ]]"
+
+# 解除安裝的預覽：這條路會刪檔，不帶 --apply 一個 byte 都不可以動。
+V4="$WORK/uninstall-preview"; rm -rf "$V4"; mkdir -p "$V4"
+QM_CLAUDE_DIR="$V4" "$INSTALLER" --apply > "$WORK/v4.out" 2>&1
+cp "$V4/settings.json" "$WORK/v4.before"; ls -A "$V4" > "$WORK/v4.ls.before"
+set +e; QM_CLAUDE_DIR="$V4" "$INSTALLER" --uninstall > "$WORK/v4.un.out" 2>&1; V4RC=$?; set -e
+ls -A "$V4" > "$WORK/v4.ls.after"
+assert "解除安裝的預覽：離開碼 0，檔案清單與 settings.json 都沒變" \
+  "[[ ${V4RC} -eq 0 ]] && cmp -s '$WORK/v4.ls.before' '$WORK/v4.ls.after' && cmp -s '$WORK/v4.before' '$V4/settings.json'"
+# 刪檔之前要先留備份，而且備份是刪掉的那份內容。
+QM_CLAUDE_DIR="$V4" "$INSTALLER" --uninstall --apply > "$WORK/v4.un2.out" 2>&1
+assert "刪掉自己建的檔之前留了備份，內容與被刪的那份相同" \
+  "cmp -s '$WORK/v4.before' \"\$(find '$V4' -name 'settings.json.bak-*' -print -quit)\""
+
+# 存檔時把結尾換行去掉（很多編輯器會）：拿掉之後仍然「什麼都不剩」，照樣刪檔。
+V5="$WORK/created-no-trailing-newline"; rm -rf "$V5"; mkdir -p "$V5"
+QM_CLAUDE_DIR="$V5" "$INSTALLER" --apply > "$WORK/v5.out" 2>&1
+printf '%s' "$(cat "$V5/settings.json")" > "$V5/settings.json"
+QM_CLAUDE_DIR="$V5" "$INSTALLER" --uninstall --apply > "$WORK/v5.un.out" 2>&1
+assert "新建的檔少了結尾換行：解除仍然把它拿掉" "[[ ! -e '$V5/settings.json' ]]"
+
+# 新建的檔被改成拿不掉的樣子：拒絕是對的，但不可以叫人去找一份不存在的備份
+# （新建時沒有東西可以備份）。兩種寫法：鍵加在 statusLine 上面、逗號開頭的排版。
+V6N=0
+for edit in above leading-comma; do
+  V6N=$((V6N + 1))
+  V6="$WORK/created-then-${edit}"; rm -rf "$V6"; mkdir -p "$V6"
+  QM_CLAUDE_DIR="$V6" "$INSTALLER" --apply > "$WORK/v6.${V6N}.out" 2>&1
+  python3 - "$V6/settings.json" "$edit" <<'PY'
+import sys
+p, edit = sys.argv[1], sys.argv[2]
+raw = open(p).read()
+if edit == "above":
+    raw = raw.replace('{\n  "statusLine"', '{\n  "model": "x",\n  "statusLine"', 1)
+else:
+    raw = raw.replace('\n  }\n}', '\n  }\n  ,"model": "x"\n}', 1)
+open(p, "w").write(raw)
+PY
+  cp "$V6/settings.json" "$WORK/v6.${V6N}.before"
+  set +e; QM_CLAUDE_DIR="$V6" "$INSTALLER" --uninstall --apply > "$WORK/v6.${V6N}.un.out" 2>&1; V6RC=$?; set -e
+  assert "新建的檔被改過（${edit}）：拒絕、不噴 traceback、不動檔" \
+    "[[ ${V6RC} -ne 0 ]] && ! grep -q 'Traceback' '$WORK/v6.${V6N}.un.out' && cmp -s '$WORK/v6.${V6N}.before' '$V6/settings.json'"
+  assert "新建的檔被改過（${edit}）：不叫人去找不存在的備份，改說自己刪那一段" \
+    "! grep -q 'bak-' '$WORK/v6.${V6N}.un.out' && grep -q '自己' '$WORK/v6.${V6N}.un.out'"
+done
+
+# 沒有檔就跑解除：與「有檔但沒裝過」同一句話、同一個離開碼。
+V7="$WORK/uninstall-no-file"; rm -rf "$V7"; mkdir -p "$V7"
+set +e; QM_CLAUDE_DIR="$V7" "$INSTALLER" --uninstall --apply > "$WORK/v7.out" 2>&1; V7RC=$?; set -e
+assert "沒有 settings.json 就跑 --uninstall：離開碼 0、說沒有東西要還原、不建檔" \
+  "[[ ${V7RC} -eq 0 && -z \$(ls -A '$V7') ]] && grep -q '沒有東西要還原' '$WORK/v7.out'"
+
+# `"statusLine": null` 不是「沒有 statusLine」：插一段進去會變成兩個同名的鍵，
+# 後面的 null 生效，tee 根本沒接上，卻印「已建立」。看不懂 → 拒絕。
+V8="$WORK/statusline-null"; rm -rf "$V8"; mkdir -p "$V8"
+printf '{\n  "statusLine": null,\n  "model": "x"\n}\n' > "$V8/settings.json"
+cp "$V8/settings.json" "$WORK/v8.before"
+set +e; QM_CLAUDE_DIR="$V8" "$INSTALLER" --apply > "$WORK/v8.out" 2>&1; V8RC=$?; set -e
+assert "statusLine 是 null：拒絕、不動檔" \
+  "[[ ${V8RC} -ne 0 ]] && ! grep -q 'Traceback' '$WORK/v8.out' && cmp -s '$WORK/v8.before' '$V8/settings.json'"
+
+# 合法 JSON 但不是物件、或根本不是 UTF-8：拒絕，不是 traceback。
+V9N=0
+for body in '[]' 'null' '"x"' '\377\376'; do
+  V9N=$((V9N + 1))
+  V9="$WORK/not-object-${V9N}"; rm -rf "$V9"; mkdir -p "$V9"
+  printf "$body" > "$V9/settings.json"; cp "$V9/settings.json" "$WORK/v9.${V9N}.before"
+  for action in "--apply" "--uninstall --apply"; do
+    set +e; QM_CLAUDE_DIR="$V9" "$INSTALLER" $action > "$WORK/v9.out" 2>&1; V9RC=$?; set -e
+    assert "settings.json 是第 ${V9N} 種怪內容（${action}）：拒絕、不噴 traceback、不動檔" \
+      "[[ ${V9RC} -ne 0 ]] && ! grep -q 'Traceback' '$WORK/v9.out' && cmp -s '$WORK/v9.${V9N}.before' '$V9/settings.json'"
+  done
+done
+
+# 備份檔的權限：0600 的 settings.json（裡面可能有 env）備份不可以是 0644。
+V10="$WORK/backup-perm"; rm -rf "$V10"; mkdir -p "$V10"
+printf '{\n  "model": "x"\n}\n' > "$V10/settings.json"; chmod 0600 "$V10/settings.json"
+( umask 022; QM_CLAUDE_DIR="$V10" "$INSTALLER" --apply > "$WORK/v10.out" 2>&1 )
+assert "0600 的 settings.json 的備份也是 0600" \
+  "[[ \"\$(stat -f '%Lp' \"\$(find '$V10' -name 'settings.json.bak-*' -print -quit)\")\" == '600' ]]"
+
+# 空物件的幾種寫法：插入 statusLine 不可以留下尾端逗號。
+EMPTY_N=0
+for empty in '{}' '{}\n' '{\n}\n' '{ }\n' '{\r\n}\r\n'; do
+  EMPTY_N=$((EMPTY_N + 1))
+  E="$WORK/empty-${EMPTY_N}"; rm -rf "$E"; mkdir -p "$E"
+  printf "$empty" > "$E/settings.json"
+  cp "$E/settings.json" "$WORK/empty-${EMPTY_N}.before"
+  set +e; QM_CLAUDE_DIR="$E" "$INSTALLER" --apply > "$WORK/empty-${EMPTY_N}.out" 2>&1; ERC=$?; set -e
+  assert "空物件 ${empty}：--apply 離開碼 0" "[[ ${ERC} -eq 0 ]]"
+  assert "空物件 ${empty}：不噴 traceback" "! grep -q 'Traceback' '$WORK/empty-${EMPTY_N}.out'"
+  assert "空物件 ${empty}：結果是合法 JSON 且走 tee" "is_tee_json '$E/settings.json'"
+  assert "空物件 ${empty}：備份與原檔逐 byte 相同" \
+    "cmp -s '$WORK/empty-${EMPTY_N}.before' \"\$(find '$E' -name 'settings.json.bak-*' -print -quit)\""
+  set +e; QM_CLAUDE_DIR="$E" "$INSTALLER" --uninstall --apply > "$WORK/empty-${EMPTY_N}.un.out" 2>&1; EUN=$?; set -e
+  assert "空物件 ${empty}：--uninstall 還原成原本的 byte" \
+    "[[ ${EUN} -eq 0 ]] && cmp -s '$WORK/empty-${EMPTY_N}.before' '$E/settings.json'"
+done
 
 # ── code review 補的：會弄壞使用者設定的幾種形狀 ─────────────────
 echo "▸ 不會弄壞的形狀"

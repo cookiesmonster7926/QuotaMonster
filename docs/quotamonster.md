@@ -226,6 +226,18 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   「原本沒有」與「原本是空的」是兩件事；後者會留下一個 command 是 `""` 的
   statusLine，Claude Code 拿空命令去跑，狀態列整條變空白。
   記號是 `quotamonster-tee.original` 裡的空字串。
+- ⚠️ **「後面有沒有鍵」要處理，「前面」不用。** 插入的那一段原本固定以逗號結尾，
+  `settings.json` 是 `{}` 的人會插出尾端逗號，看到的是自我斷言丟的 Python traceback；
+  連 `settings.json` 都沒有的人只看到「找不到」就結束。
+  〔實測 2026-12-26，乾淨環境走第一次使用者的路徑才抓到；兩個都從「從零建立」那天就在〕
+  現在：空物件改接換行；沒有檔就新建一個只有 `statusLine` 的，
+  記號是 `quotamonster-tee.created-settings`，`--uninstall` 看到它、而且拿掉之後什麼都不剩時
+  **把檔拿掉**（「沒有這個檔」與「檔是 `{}`」也是兩件事）。連 `~/.claude` 資料夾都沒有時仍然拒絕。
+- ⚠️ **`not isfile` 不是「沒有這個檔」。** 第一版拿它當新建的條件，`settings.json` 是資料夾、
+  或是連到不存在資料夾的 symlink 時，wrapper 與記號檔寫完才在寫設定那一步失敗，留下半套安裝
+  〔獨立審查實測 2026-12-26〕。同一輪審查抓到的還有：`"statusLine": null` 被當成沒有
+  （插出兩個同名的鍵，tee 沒接上卻印「已建立」）、記號會過期（要在面對既有檔的安裝時作廢）、
+  拒絕時叫人去找一份新建時根本沒留的備份。**會刪檔的路徑寫完就找人照使用者的操作順序走一遍。**
 
 **35. 註冊表的 `name` 只有在 `nameSource != "derived"` 時才是使用者看過的名字。
 `derived` 是 Claude Code 從 cwd 湊的佔位名，顯示它等於顯示一個使用者不認得的字串。**
@@ -857,7 +869,7 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 
 **10. 安裝腳本對看不懂的設定一律拒絕，不猜；預設只印 diff，要 `--apply` 才動手，而且安裝前先把 diff 拿給使用者看（使用者定的規則，不是建議）。只改 `statusLine.command` 一個字串，其餘 byte 完全不動。**
 
-- **為什麼**：沒有 statusLine、`type` 不是 "command"、command 不是字串、command 不是可執行檔、JSON 壞掉、或檔案裡找到多處相同字面量 —— 全部 die，不動任何 byte。可逐 byte 還原是這個 Stage 的招牌承諾之一：備份走 `settings.json.bak-<timestamp>`，原本的命令字串原樣存進 `quotamonster-tee.original`。
+- **為什麼**：~~沒有 statusLine~~（2026-09-21 起改成從零建立；連 `settings.json` 都沒有時 2026-12-26 起改成新建，見規矩 34）、`statusLine` 是 null、最外層不是物件、`type` 不是 "command"、command 不是字串、command 不是可執行檔、JSON 壞掉、或檔案裡找到多處相同字面量 —— 全部 die，不動任何 byte。可逐 byte 還原是這個 Stage 的招牌承諾之一：備份走 `settings.json.bak-<timestamp>`，原本的命令字串原樣存進 `quotamonster-tee.original`。
 - **證據**：scripts/install_statusline_tee.sh:7、15-19、104-115、130-143、169-173、191-217；docs/build-log.md:486、705-718
 
 **11. `SoundBudget.remaining(at:)` 刻意不是 `mutating`，而且就地算、不回傳 `stamps.count`；`consumeIfPossible` 刻意不拆成 `hasRoom` + `consume`；`Audibility` 刻意不進 `dedupKey`；`Presence` 的三個參數、`NotificationInput.presence`、`BatchAlert.audibility` 三處刻意不給預設值。**
