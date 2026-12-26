@@ -16,6 +16,9 @@ public struct TranscriptLedger: Sendable {
     private var watcher = TranscriptWatcher()
     /// 上一次 `closeTick` 之後讀過的那些。
     private var readThisTick: Set<URL> = []
+    /// 最近一次 `closeTick` 自己補讀的那些（`read` 沒讀到的）。
+    /// 給 `--bench-refresh --with-completions` 報「第一拍另外補讀幾份」用。
+    public private(set) var backfilled: [URL] = []
 
     public init() {}
 
@@ -41,9 +44,13 @@ public struct TranscriptLedger: Sendable {
     ///   （整個沒看到），不是「沒有真人訊息」。
     public mutating func closeTick(completion paths: [String: URL]) -> [String: TurnOpener.Answer] {
         var openings: [String: TurnOpener.Answer] = [:]
+        backfilled = []
         for (id, url) in paths {
             // 同一拍多一次 open 是白花的。
-            if !readThisTick.contains(url) { _ = read(url) }
+            if !readThisTick.contains(url) {
+                _ = read(url)
+                backfilled.append(url)
+            }
             openings[id] = watcher.opening(of: url)
         }
         watcher.keep(only: readThisTick)
