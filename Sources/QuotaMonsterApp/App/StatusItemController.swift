@@ -272,7 +272,43 @@ final class StatusItemController {
             return PanelRowSummary(s, finish: store.finishes[id],
                                    headline: store.headlines[id], idleSeconds: nil)
         }
-        return GlyphTooltip.text(state, repliesToRead: GlyphTooltip.repliesToRead(rows))
+        let replies = GlyphTooltip.repliesToRead(rows)
+        guard let accounts = store.accountBoard?.accounts, accounts.count > 1 else {
+            return GlyphTooltip.text(state, repliesToRead: replies)
+        }
+        // 兩個以上帳號：每個一行，session 的那幾段自己一行。
+        let activity = GlyphState(fiveHourRemaining: nil, sevenDayRemaining: nil,
+                                  runningAgents: state.runningAgents,
+                                  blockedSessions: state.blockedSessions,
+                                  exhausted: false, freshness: .live)
+        return (accounts.map(accountLine) + [GlyphTooltip.text(activity, repliesToRead: replies)])
+            .joined(separator: "\n")
+    }
+
+    /// 一個帳號一行：「名稱：5 小時剩 x% · 7 天剩 y%」。缺的畫「—」，不是 0。
+    private static func accountLine(_ account: AccountUsage) -> String {
+        let numbered = account.drawnRows.filter { $0.percent != nil }
+        guard !numbered.isEmpty else {
+            let why = account.failure.map(AccountUsageCaption.text(for:)) ?? "沒有讀數"
+            return "\(account.name)：\(why)"
+        }
+        let allExpired = numbered.allSatisfy { $0.freshness == .expired }
+        let parts = account.drawnRows.map { row -> String in
+            let label: String
+            switch row.kind {
+            case .fiveHour:          label = "5 小時"
+            case .sevenDay:          label = "7 天"
+            case .scoped(let name):  label = (name ?? "分模型") + " "
+            case .unknown(let kind): label = kind + " "
+            }
+            guard let percent = row.percent else {
+                return "\(label.trimmingCharacters(in: .whitespaces)) —"
+            }
+            let old = !allExpired && row.freshness == .expired ? "（已過期）" : ""
+            return "\(label)剩 \(max(0, 100 - percent))%\(old)"
+        }
+        return "\(account.name)：\(parts.joined(separator: " · "))"
+            + (allExpired ? "（讀數已過期）" : "")
     }
 
     // ── 只給 `--probe-panel-clamp` ──────────────────────────────

@@ -90,6 +90,7 @@ struct DataStoreNeedsYouTests {
         defer { try? FileManager.default.removeItem(at: h) }
         let made = Made()
         let store = DataStore(home: h)
+        store.makeUsageReportMonitor = { _ in DataStoreAccountsTests.FakeReports() }   // 不執行 claude
         store.makeRexMonitor = { _ in
             let m = FakeMonitor()
             made.monitors.append(m)

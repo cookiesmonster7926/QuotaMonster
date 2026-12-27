@@ -99,6 +99,7 @@ struct RexMonitorPollTests {
         let m = monitor(h, scans: scans)
         let store = DataStore(home: h)
         store.makeRexMonitor = { _ in m }
+        store.makeUsageReportMonitor = { _ in DataStoreAccountsTests.FakeReports() }   // 不執行 claude
         store.start()
         defer { store.stop(); m.stop() }
         try await waitUntil { scans.value >= 2 }

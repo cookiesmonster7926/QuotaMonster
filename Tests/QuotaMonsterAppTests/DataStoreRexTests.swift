@@ -33,6 +33,7 @@ struct DataStoreRexTests {
 
     private func store(_ home: URL, _ made: Made) -> DataStore {
         let s = DataStore(home: home)
+        s.makeUsageReportMonitor = { _ in DataStoreAccountsTests.FakeReports() }   // 不執行 claude
         s.makeRexMonitor = { _ in
             let m = FakeMonitor()
             made.monitors.append(m)

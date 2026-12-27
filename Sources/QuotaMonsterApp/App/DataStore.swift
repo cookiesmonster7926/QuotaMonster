@@ -4,25 +4,27 @@ import QuotaMonsterCore
 
 /// 應用程式的單一資料來源。
 ///
-/// **零 token。** 額度與本機 session 全部是讀既有的檔案（例外都可以關掉：有沒有新版問 GitHub，
+/// **零 token。** 本機 session 全部是讀既有的檔案（例外都可以關掉：有沒有新版問 GitHub，
 /// 見 `ReleaseChecker`；遠端機器的 session 執行 herdr，見 `RemoteMonitor`，預設關；
-/// 裝了 Rex 就定時用唯讀腳本問本機的 Rex，見 `RexMonitor`，預設開、不連網）：
-/// 額度有兩個來源（見下），session 來自 `~/.claude/sessions/`，agent 樹來自
+/// 裝了 Rex 就定時用唯讀腳本問本機的 Rex，見 `RexMonitor`，預設開、不連網；
+/// 每 5 分鐘替每個帳號執行一次 `claude` 的 `/usage`，見 `UsageReportMonitor`，預設開、
+/// 由 `claude` 連到 Anthropic）。session 來自 `~/.claude/sessions/`，agent 樹來自
 /// `~/.claude/projects/<slug>/<sessionId>/subagents/`。
 ///
-/// 額度的兩個來源：
-///   1. `~/.claude.json` 的 `cachedUsageUtilization` —— Claude Code 自己維護，
-///      但實測可以整整 16 小時不更新，而且已經重置的窗口還留在裡面
+/// 額度每個帳號一份（`AccountBoard`），來源：
+///   1. 官方 `/usage` 報表 —— 唯一有分模型列的地方
 ///   2. statusline tee 的快取 —— 跟著 API 回應走，秒級，而且是**唯一**
-///      拿得到每個 session 的 context 壓力的地方
+///      拿得到每個 session 的 context 壓力的地方。歸給寫它的那個 session 的帳號
+///   3. `~/.claude.json` 的 `cachedUsageUtilization` —— 實測已經不再更新
 ///
-/// 兩者由 `UsageSourceSelector` 挑一個，**不做欄位層級的合併**（理由見該型別）。
+/// 整份取一邊，**不做欄位層級的合併**（理由見 `UsageSourceSelector`、`AccountUsage`）。
 @MainActor
 @Observable
 final class DataStore {
 
+    /// 預設帳號（`AccountBoard.historyAccount`）的兩個總量窗口。
     private(set) var usage: UsageSnapshot?
-    /// 這筆 `usage` 是從哪裡來的。UI 要據此說明它為什麼新、或為什麼舊。
+    /// 這筆 `usage` 是從哪裡來的。UI 要據此說明它為什麼新、或為什麼舊。nil 也包括「來自報表」。
     private(set) var usageSource: UsageSource?
     /// sessionId → 該 session 最後一次 statusLine payload。context 壓力從這裡來。
     private(set) var statusLine: [String: StatusLinePayload] = [:]
@@ -75,7 +77,9 @@ final class DataStore {
     var runningAgents: Int { trees.values.reduce(0) { $0 + $1.runningAgentCount } }
     var summary: SessionSummary { SessionSummary(sessions) }
     var glyph: GlyphState {
-        GlyphState.from(usage: usage, sessions: sessions, runningAgents: runningAgents,
+        // 圖示畫最緊的帳號；`usage` 是預設帳號的。只有一個帳號時兩者是同一份。
+        GlyphState.from(usage: accountBoard.map { $0.tightest.snapshot } ?? usage,
+                        sessions: sessions, runningAgents: runningAgents,
                         thresholds: quotaThresholds)
             // ⚠️ `now` 用 `lastRefresh` 而不是 `Date()` —— 面板那一列也用它，
             // 兩邊必須對著同一個「現在」，否則鮮度線與選單列會各自衰退。
@@ -297,7 +301,8 @@ final class DataStore {
 
     // ── 有沒有新版 ─────────────────────────────────────────────
 
-    /// ⚠️ 整個 app 唯一會連網的東西。見 `ReleaseChecker` 的檔頭。
+    /// ⚠️ app 自己唯一會連網的東西。見 `ReleaseChecker` 的檔頭。
+    /// 另外額度報表會執行 `claude`，由它連到 Anthropic（`usageReportOn`，預設開）。
     @ObservationIgnored private let updates: ReleaseChecker
     @ObservationIgnored private var updateTimer: Timer?
     /// 面板上那一行（nil ＝ 不說話）。Observable 要看得到它變，所以另外存一份。
@@ -353,12 +358,17 @@ final class DataStore {
         recentSamples = []
         weekSamples = []
         watchMarks = []
+        // 這台機器真的帳號資料不可以蓋在合成的數字上。
+        accountBoard = nil
+        sessionAccounts = [:]
     }
 
-    /// 合成的多帳號額度，只給離屏渲染與接線測試用。
+    /// 合成的多帳號額度，只給離屏渲染與接線測試用。之後的 `refresh()` 不會蓋掉它。
     func seedSyntheticAccounts(_ board: AccountBoard, sessionAccounts: [String: String]) {
+        syntheticAccounts = true
         accountBoard = board
         self.sessionAccounts = sessionAccounts
+        followHistoryAccount(board)
     }
 
     /// 合成的 session 與 agent 樹，只給 `--probe-panel-clamp` 用（造出「內容比螢幕高」）。
@@ -436,6 +446,139 @@ final class DataStore {
 
     /// 只給 `--render-panel --demo-remote` 用：塞一份**合成**的追蹤狀態（走同一個 `RemoteTracker`）。
     func seedSyntheticRemote(_ t: RemoteTracker) { remoteTracker = t }
+
+    // ── 多帳號額度 ─────────────────────────────────────────────
+
+    /// 現在。只有接線測試換掉它（通知要跨過合併視窗、帳號清單要到期）。
+    @ObservationIgnored var clock: () -> Date = { Date() }
+    /// 建報表監視器的地方。測試換成替身（真的那一支會執行 `claude`）。
+    @ObservationIgnored var makeUsageReportMonitor: @MainActor (URL) -> any UsageReportPolling
+        = { UsageReportMonitor(home: $0) }
+    /// 找帳號（讀 `.claude.json`）。結果留 `UsageReportMonitor.discoveryInterval`。
+    @ObservationIgnored var discoverAccounts: (URL) -> [ClaudeAccount]
+        = { UsageReportMonitor.accounts(home: $0) }
+    /// session → 設定目錄。測試換掉它，才不讀測試行程自己的環境。
+    @ObservationIgnored var accountResolver = SessionAccountResolver()
+
+    /// ⚠️ 只有真的 `start()` 過、而且偏好沒關掉的 app 才有。診斷指令與離屏渲染不執行 `claude`。
+    @ObservationIgnored private var usageReportMonitor: (any UsageReportPolling)?
+    /// 最近一次拿到的報表。監視器停掉就清空。
+    @ObservationIgnored private var reports = UsageReportTracker()
+    @ObservationIgnored private var accounts: [ClaudeAccount] = []
+    @ObservationIgnored private var accountsFoundAt: Date?
+    /// 時間序列在每個窗口裡收過的最高值。歷史帳號換了就重來。
+    @ObservationIgnored private var historyWater: (account: String, water: WindowHighWater)?
+    @ObservationIgnored private var syntheticAccounts = false
+
+    private func syncUsageReportMonitor() {
+        // `timer` 有值 ＝ 真的在跑。
+        if timer != nil, preferences.usageReportOn { startUsageReports() } else { stopUsageReports() }
+    }
+
+    private func startUsageReports() {
+        guard usageReportMonitor == nil else { return }
+        let m = makeUsageReportMonitor(home)
+        m.onChange = { [weak self] _, tracker in self?.reports = tracker }
+        usageReportMonitor = m
+        m.start()
+    }
+
+    private func stopUsageReports() {
+        usageReportMonitor?.onChange = nil
+        usageReportMonitor?.stop()
+        usageReportMonitor = nil
+        reports = UsageReportTracker()
+    }
+
+    /// 帳號額度與 session 歸屬的組法。app、`--dump`、`--trace-alerts` 同一支。
+    nonisolated static func accountState(
+        accounts: [ClaudeAccount], sessions: [LiveSession],
+        origin: (ClaudeSession) -> SessionOrigin, resolver: inout SessionAccountResolver,
+        statusLine: [StatusLinePayload], witnessed: [String: Date], claudeJSON: UsageSnapshot?,
+        reports: UsageReportTracker, nicknames: [String: String], now: Date
+    ) -> (board: AccountBoard, sessionAccounts: [String: String]) {
+        let dirs = resolver.resolve(sessions, origin: origin)
+        let board = AccountBoard(accounts: accounts, sessionDirs: dirs, statusLine: statusLine,
+                                 witnessed: witnessed, claudeJSON: claudeJSON, reports: reports,
+                                 nicknames: nicknames, now: now)
+        // 「哪個資料夾是哪個帳號」只有 `AccountUsageAttribution` 一處知道：拿每個判得出目錄的
+        // session 當一份空的 payload 問它。判不出的不給它 —— 單帳號時它會把全部收走。
+        let probes = dirs.filter { $0.value != .unknown }.map {
+            StatusLinePayload(sessionId: $0.key, capturedAt: now,
+                              numbersAnchoredAt: nil, fiveHourDropped: false)
+        }
+        var ids: [String: String] = [:]
+        for (account, mine) in AccountUsageAttribution.assign(
+            accounts: board.accounts.map(\.account), sessionDirs: dirs, statusLine: probes) {
+            for case let session? in mine.map(\.sessionId) { ids[session] = account }
+        }
+        return (board, ids)
+    }
+
+    /// 門檻通知每個帳號各自判斷；兩個以上帳號才帶名字。
+    nonisolated static func quotaReadings(_ board: AccountBoard) -> [QuotaReading] {
+        let named = board.accounts.count > 1
+        return board.accounts.map {
+            QuotaReading(key: $0.id, accountName: named ? $0.name : nil, usage: $0.snapshot)
+        }
+    }
+
+    private func updateAccounts(statusLine payloads: [StatusLinePayload], witnessed: [String: Date],
+                                claudeJSON: UsageSnapshot?, now: Date) {
+        if accountsFoundAt.map({ now.timeIntervalSince($0) >= UsageReportMonitor.discoveryInterval })
+            ?? true {
+            var found = discoverAccounts(home)
+            // 找過的預設帳號這次沒看到，不是它不在了的證據（設定檔可能剛好讀不到）。拿掉它的話，
+            // 另一個帳號會頂上來變成歷史帳號，數字寫進同一份歷史就分不開了。
+            // 代價：真的登出之後，那一列會留到 app 重開。
+            if let known = accounts.first(where: { $0.configDir == nil }),
+               !found.contains(where: { $0.configDir == nil }) {
+                found.insert(known, at: 0)
+            }
+            accounts = found
+            accountsFoundAt = now
+        }
+        let placed = placements
+        let state = Self.accountState(
+            accounts: accounts, sessions: sessions,
+            origin: { placed[$0.sessionId]?.origin ?? .unknown }, resolver: &accountResolver,
+            statusLine: payloads, witnessed: witnessed, claudeJSON: claudeJSON,
+            reports: reports, nicknames: preferences.accountNicknames ?? [:], now: now)
+        if state.board != accountBoard { accountBoard = state.board }
+        if state.sessionAccounts != sessionAccounts { sessionAccounts = state.sessionAccounts }
+        followHistoryAccount(state.board)
+    }
+
+    /// `usage`／`usageSource` 是歷史帳號（預設帳號）的那一份：歷史、每日圖、預測、心跳都跟著它。
+    private func followHistoryAccount(_ board: AccountBoard) {
+        usage = board.historyAccount.snapshot
+        switch board.historyAccount.snapshotSource {
+        case .statusLine: usageSource = .statusLine
+        case .claudeJSON: usageSource = .claudeJSON
+        // 報表沒有自己的 `UsageSource`：註腳只寫年齡，不冒充另外兩個。
+        case .report, nil: usageSource = nil
+        }
+    }
+
+    /// 時間序列只收歷史帳號的、來自狀態列或報表的讀數；同一個窗口裡往回掉的不收
+    /// （關掉 session 會退回比較舊的報表值）。
+    private func recordSample(now: Date) {
+        guard recordsHistory, let account = accountBoard?.historyAccount,
+              account.snapshotSource == .statusLine || account.snapshotSource == .report,
+              let snapshot = account.snapshot, let sample = UsageSample(snapshot, at: now)
+        else { return }
+        var water = historyWater.flatMap { $0.account == account.id ? $0.water : nil }
+            ?? WindowHighWater()
+        guard !water.isRollback(snapshot) else { return }
+        water.record(snapshot)
+        historyWater = (account.id, water)
+        // 數字沒變就不寫 —— 三秒輪詢一天會問兩萬多次。
+        guard UsageHistory.shouldRecord(sample, previous: lastRecorded),
+              history.append(sample, to: historyFile) else { return }
+        lastRecorded = sample
+        recentSamples.append(sample)
+        weekSamples.append(sample)
+    }
 
     // ── 來源與 Rex ─────────────────────────────────────────────
 
@@ -569,10 +712,13 @@ final class DataStore {
         // 放在第一次 `refresh()` 之後：掃描結果要對著活著的 session。
         // 偏好關掉的話一次 `rex` 都不執行。
         if readsRexStatus { startRex() }
+        // 偏好關掉的話一次 `claude` 都不執行。
+        syncUsageReportMonitor()
     }
 
-    /// 結束 app 時呼叫。⚠️ 遠端也要停：在途的 herdr 收掉，不留子行程（code review）。Rex 同理。
-    func stop() { timer?.invalidate(); timer = nil; stopRemote(); stopRex() }
+    /// 結束 app 時呼叫。⚠️ 遠端也要停：在途的 herdr 收掉，不留子行程（code review）。
+    /// Rex 與 `claude` 同理。
+    func stop() { timer?.invalidate(); timer = nil; stopRemote(); stopRex(); stopUsageReports() }
 
     func attach(presenter: NotificationPresenting) { self.presenter = presenter }
 
@@ -612,9 +758,16 @@ final class DataStore {
     ///   只有離線渲染（`--render-panel --chart …`）用得到 ——
     ///   一個診斷指令不可以改掉使用者真正的設定檔。
     func setPreferences(_ p: Preferences, persist: Bool = true) {
+        let before = preferences
         preferences = p.sanitised()
         if persist { Preferences.save(preferences, to: preferencesFile) }
         applyPreferences()
+        guard before.usageReportOn != preferences.usageReportOn
+                || before.accountNicknames != preferences.accountNicknames else { return }
+        // 關掉要立刻停、收掉在途的 `claude`。
+        syncUsageReportMonitor()
+        // 畫面上的帳號列不等下一拍。
+        if timer != nil { refresh() }
     }
 
     /// 把偏好推到那些「不是每次繪製都會去問」的地方。
@@ -630,7 +783,7 @@ final class DataStore {
     }
 
     func refresh() {
-        let now = Date()
+        let now = clock()
 
         // 過期的窗口在這裡就會被丟掉，所以「有值」一律代表「還在這個窗口裡」。
         let payloads = statusLineReader.read(directory: statusLineCache, now: now)
@@ -641,14 +794,24 @@ final class DataStore {
         let claudeJSON = home.appendingPathComponent(".claude.json")
         let fromClaudeJSON = try? usageReader.read(claudeJSON, now: now, expectedAccount: nil)
         scoped = try? usageReader.readScoped(claudeJSON, now: now)
-        let picked = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                              statusLine: payloads,
-                                              witnessed: witness.observe(payloads), now: now)
-        usage = picked?.snapshot
-        usageSource = picked?.source
+        let witnessed = witness.observe(payloads)
+
+        // session 要在額度之前：狀態列的數字歸給哪個帳號，看寫它的那個 session 還活著沒有。
+        if let synthetic = syntheticSessions {
+            sessions = synthetic.sessions
+        } else {
+            let raw = registry.read(directory: home.appendingPathComponent(".claude/sessions"))
+            sessions = SessionStateResolver().resolve(raw)
+            // 帳號歸屬要知道哪些是桌面 App，來源先算。
+            updatePlacements()
+        }
+        if !syntheticAccounts {
+            updateAccounts(statusLine: payloads, witnessed: witnessed,
+                           claudeJSON: fromClaudeJSON, now: now)
+        }
 
         // 時間序列：磁碟上沒有別的地方記錄額度隨時間的變化，長條圖與燒量速率
-        // 都要靠自己累積。數字沒變就不寫 —— 三秒輪詢一天會問兩萬多次。
+        // 都要靠自己累積。
         if !samplesSeeded {
             samplesSeeded = true
             // ⚠️ 只讀一次檔案，兩個視窗各自過濾 —— 讀兩次等於把成本翻倍。
@@ -658,15 +821,7 @@ final class DataStore {
             watchMarks = watchLog.read(watchLogFile)
         }
 
-        if recordsHistory,
-           let sample = UsageSample(usage, at: now),
-           UsageHistory.shouldRecord(sample, previous: lastRecorded) {
-            if history.append(sample, to: historyFile) {
-                lastRecorded = sample
-                recentSamples.append(sample)
-                weekSamples.append(sample)
-            }
-        }
+        recordSample(now: now)
 
         if now.timeIntervalSince(lastPrune) > Self.pruneInterval {
             pruner.prune(directory: statusLineCache, now: now)
@@ -696,14 +851,10 @@ final class DataStore {
         }
 
         if let synthetic = syntheticSessions {
-            sessions = synthetic.sessions
             trees = synthetic.trees
             lastRefresh = now
             return
         }
-
-        let raw = registry.read(directory: home.appendingPathComponent(".claude/sessions"))
-        sessions = SessionStateResolver().resolve(raw)
 
         let projects = home.appendingPathComponent(".claude/projects")
         var built: [String: AgentTree] = [:]
@@ -776,7 +927,8 @@ final class DataStore {
 
         // 通知在這裡驅動：這是這一拍裡 usage / sessions / trees 全部一致的第一個點。
         if deliversNotifications {
-            let input = NotificationInput(sessions: sessions, trees: trees, usage: usage,
+            let input = NotificationInput(sessions: sessions, trees: trees,
+                                          quotas: accountBoard.map(Self.quotaReadings) ?? [],
                                           presence: ScreenPresence.snapshot())
             notifier.update(input, now: now)
             for event in notifier.flush(now: now) { presenter?.present(event) }
@@ -785,7 +937,6 @@ final class DataStore {
                                                          .map(\.session.sessionId)))
         }
 
-        updatePlacements()
         lastRefresh = now
     }
 }
