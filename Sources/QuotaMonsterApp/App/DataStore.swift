@@ -6,6 +6,7 @@ import QuotaMonsterCore
 ///
 /// **零 token。** 本機 session 全部是讀既有的檔案（例外都可以關掉：有沒有新版問 GitHub，
 /// 見 `ReleaseChecker`；遠端機器的 session 執行 herdr，見 `RemoteMonitor`，預設關；
+/// 使用者勾了的電腦經 `rex -S` 連過去問，見 `RexHostsMonitor`，沒勾的一次都不連；
 /// 裝了 Rex 就定時用唯讀腳本問本機的 Rex，見 `RexMonitor`，預設開、不連網；
 /// 每 5 分鐘替每個帳號執行一次 `claude` 的 `/usage`，見 `UsageReportMonitor`，預設開、
 /// 由 `claude` 連到 Anthropic）。session 來自 `~/.claude/sessions/`，agent 樹來自
@@ -44,7 +45,10 @@ final class DataStore {
     /// （例如 session 還沒發出第一個 API 呼叫）。少了它，面板會在 tee 明明
     /// 一秒前才寫過檔的時候說「沒裝 statusline tee」。
     private(set) var statusLinePayloadCount = 0
+    /// 本機**要列出來、計數、通知**的 session。這台 Mac 沒勾時是空的。
     private(set) var sessions: [LiveSession] = []
+    /// 註冊表裡全部活著的本機 session。帳號歸屬與來源判定看這一份 —— 不受「這台有沒有勾」影響。
+    @ObservationIgnored private var localSessions: [LiveSession] = []
     private(set) var trees: [String: AgentTree] = [:]      // sessionId → tree
     /// sessionId → 從哪裡開的，以及（在 Rex 裡的話）pane 的狀態與 id。
     /// ⚠️ 面板只拿它畫來源標。BUSY／IDLE／等待只看註冊表，回覆標記只看 transcript
@@ -383,6 +387,7 @@ final class DataStore {
                                                         trees: [String: AgentTree])?
     func seedSyntheticSessions(_ sessions: [LiveSession], trees: [String: AgentTree]) {
         syntheticSessions = (sessions, trees)
+        localSessions = sessions
         self.sessions = sessions
         self.trees = trees
     }
@@ -431,9 +436,11 @@ final class DataStore {
 
     private func startRemote() {
         guard remoteMonitor == nil else { return }
-        let m = RemoteMonitor(home: home)
+        let m = makeRemoteMonitor(home)
         m.onChange = { [weak self] t in self?.remoteTracker = t }
         remoteMonitor = m
+        // ⚠️ 要在 `start()` 之前：取消勾選的那幾台一次都不讀。
+        m.hide(preferences.hiddenMachineKeys)
         m.start()
     }
 
@@ -446,6 +453,53 @@ final class DataStore {
 
     /// 只給 `--render-panel --demo-remote` 用：塞一份**合成**的追蹤狀態（走同一個 `RemoteTracker`）。
     func seedSyntheticRemote(_ t: RemoteTracker) { remoteTracker = t }
+
+    // ── 多台電腦 ───────────────────────────────────────────────
+
+    @ObservationIgnored var makeRexHostsMonitor: @MainActor (URL) -> RexHostsMonitor
+        = { RexHostsMonitor(home: $0) }
+    @ObservationIgnored var makeRemoteMonitor: @MainActor (URL) -> RemoteMonitor
+        = { RemoteMonitor(home: $0) }
+    @ObservationIgnored private var rexHostsMonitor: RexHostsMonitor?
+    /// 勾選的 Rex 主機目前讀到什麼。nil ＝ 沒在讀（沒 `start()`、或 Rex 偏好關掉）。
+    private(set) var rexHosts: RexHostsTracker?
+
+    /// 勾選清單、別台電腦的 session、讀不到的那幾台。面板與偏好照它畫。
+    var machineBoard: MachineBoard {
+        MachineBoard(preferences: preferences, rex: rexHosts, herdr: remoteTracker,
+                     local: MachineCounts(SessionSummary(sessions)), now: lastRefresh)
+    }
+
+    /// 表頭與選單列的計數：勾選的電腦加起來。
+    var sessionCounts: MachineCounts {
+        MachineCounts(SessionSummary(sessions)) + machineBoard.remoteCounts
+    }
+
+    /// 勾或取消一台。合成一筆的（同一個 `host_id`）每個 key 一起改。
+    func setMachine(_ choice: MachineChoice, shown: Bool) {
+        var p = preferences
+        for key in choice.keys { p.setMachine(key, shown: shown) }
+        setPreferences(p)
+    }
+
+    /// 只給離屏渲染用：塞一份**合成**的 Rex 主機狀態。
+    func seedSyntheticRexHosts(_ t: RexHostsTracker) { rexHosts = t }
+
+    private func startRexHosts() {
+        guard rexHostsMonitor == nil else { return }
+        let m = makeRexHostsMonitor(home)
+        m.onChange = { [weak self] t in self?.rexHosts = t }
+        rexHostsMonitor = m
+        m.setPreferences(preferences)
+        m.start()
+    }
+
+    private func stopRexHosts() {
+        rexHostsMonitor?.onChange = nil
+        rexHostsMonitor?.stop()
+        rexHostsMonitor = nil
+        rexHosts = nil
+    }
 
     // ── 多帳號額度 ─────────────────────────────────────────────
 
@@ -540,7 +594,7 @@ final class DataStore {
         }
         let placed = placements
         let state = Self.accountState(
-            accounts: accounts, sessions: sessions,
+            accounts: accounts, sessions: localSessions,
             origin: { placed[$0.sessionId]?.origin ?? .unknown }, resolver: &accountResolver,
             statusLine: payloads, witnessed: witnessed, claudeJSON: claudeJSON,
             reports: reports, nicknames: preferences.accountNicknames ?? [:], now: now)
@@ -610,11 +664,16 @@ final class DataStore {
     }
 
     private func startRex() {
+        startRexHosts()
         guard rexMonitor == nil else { return }
         let m = makeRexMonitor(home)
         m.onOutcome = { [weak self] outcome in
             guard let self else { return }
-            origins.scanned(outcome, pids: sessions.map(\.session.pid))
+            // 勾到的主機如果回報同一個 host_id，就是這台，不重複算。
+            if case .scanned(let scan) = outcome, let id = scan.hostId, !id.isEmpty {
+                rexHostsMonitor?.setLocalHostId(id)
+            }
+            origins.scanned(outcome, pids: localSessions.map(\.session.pid))
             updatePlacements()
         }
         rexMonitor = m
@@ -622,13 +681,14 @@ final class DataStore {
     }
 
     private func stopRex() {
+        stopRexHosts()
         rexMonitor?.onOutcome = nil
         rexMonitor?.stop()
         rexMonitor = nil
     }
 
     private func updatePlacements() {
-        let next = origins.placements(for: sessions) {
+        let next = origins.placements(for: localSessions) {
             SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
         }
         // 3 秒一拍；沒變就不驚動畫面。
@@ -762,6 +822,12 @@ final class DataStore {
         preferences = p.sanitised()
         if persist { Preferences.save(preferences, to: preferencesFile) }
         applyPreferences()
+        if before.shownMachines != preferences.shownMachines {
+            // 取消勾選的立刻停、收掉在途的行程；畫面不等下一拍。
+            rexHostsMonitor?.setPreferences(preferences)
+            remoteMonitor?.hide(preferences.hiddenMachineKeys)
+            if timer != nil { refresh() }
+        }
         guard before.usageReportOn != preferences.usageReportOn
                 || before.accountNicknames != preferences.accountNicknames else { return }
         // 關掉要立刻停、收掉在途的 `claude`。
@@ -798,13 +864,15 @@ final class DataStore {
 
         // session 要在額度之前：狀態列的數字歸給哪個帳號，看寫它的那個 session 還活著沒有。
         if let synthetic = syntheticSessions {
-            sessions = synthetic.sessions
+            localSessions = synthetic.sessions
         } else {
             let raw = registry.read(directory: home.appendingPathComponent(".claude/sessions"))
-            sessions = SessionStateResolver().resolve(raw)
+            localSessions = SessionStateResolver().resolve(raw)
             // 帳號歸屬要知道哪些是桌面 App，來源先算。
             updatePlacements()
         }
+        // 這台沒勾：下面的樹、完成偵測、通知全部當作本機沒有 session。帳號歸屬照算。
+        sessions = preferences.showsThisMac ? localSessions : []
         if !syntheticAccounts {
             updateAccounts(statusLine: payloads, witnessed: witnessed,
                            claudeJSON: fromClaudeJSON, now: now)
@@ -851,7 +919,7 @@ final class DataStore {
         }
 
         if let synthetic = syntheticSessions {
-            trees = synthetic.trees
+            trees = preferences.showsThisMac ? synthetic.trees : [:]
             lastRefresh = now
             return
         }
@@ -924,6 +992,8 @@ final class DataStore {
             // 一直回報 shell），拿它當證據的話標記會在產生後的第一拍就被清掉。
             finishes = FinishCaption.prune(finishes, wrote: out.wrote, now: now)
         }
+        // `prune` 不清「整個沒看到」的 session，取消勾選這台時要自己清。
+        if !preferences.showsThisMac, !finishes.isEmpty { finishes = [:] }
 
         // 通知在這裡驅動：這是這一拍裡 usage / sessions / trees 全部一致的第一個點。
         if deliversNotifications {
@@ -931,7 +1001,11 @@ final class DataStore {
                                           quotas: accountBoard.map(Self.quotaReadings) ?? [],
                                           presence: ScreenPresence.snapshot())
             notifier.update(input, now: now)
-            for event in notifier.flush(now: now) { presenter?.present(event) }
+            for event in notifier.flush(now: now) {
+                // 這台沒勾：還在合併視窗裡的那一則也不送。額度通知不受影響。
+                if case .quotaTier = event {} else if !preferences.showsThisMac { continue }
+                presenter?.present(event)
+            }
             // 已經不在等的，浮窗要立刻收掉。
             presenter?.resolve(stillWaiting: Set(sessions.filter(\.needsHuman)
                                                          .map(\.session.sessionId)))

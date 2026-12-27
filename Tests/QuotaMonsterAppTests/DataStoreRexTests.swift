@@ -39,6 +39,7 @@ struct DataStoreRexTests {
             made.monitors.append(m)
             return m
         }
+        s.makeRexHostsMonitor = { RexHostsMonitor(home: $0, find: { _ in nil }) }   // 不執行 rex
         return s
     }
 

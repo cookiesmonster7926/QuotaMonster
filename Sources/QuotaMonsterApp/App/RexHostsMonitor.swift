@@ -11,7 +11,7 @@ import QuotaMonsterCore
 ///   照 `RexMonitor.runBlocking` 寫 0600 的暫存檔、跑完就刪
 /// - 「讀取 Rex 的 session 狀態」關掉時任何 `rex` 都不執行
 ///
-/// ⚠️ 還沒有接到 `DataStore`。
+/// 只有真的 `start()` 過的 `DataStore` 會建它（與 `RexMonitor` 同時建、同時收）。
 @MainActor
 final class RexHostsMonitor {
 

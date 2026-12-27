@@ -83,9 +83,17 @@ extension Preferences {
 
     /// 這台要不要出現（面板與選單列同一個答案）。**預設只定義在這裡**（規矩 2）。
     public func showsMachine(_ m: MachineEntry) -> Bool {
+        if m.isThisMac { return showsThisMac }
         if let explicit = shownMachines?[m.key] { return explicit }
-        if m.isThisMac { return true }
         return remoteSessionsOn && m.herdrId != nil
+    }
+
+    /// 這台 Mac 的 session 要不要列、要不要計數、要不要通知。額度不受它影響。
+    public var showsThisMac: Bool { shownMachines?[MachineCatalog.thisMacKey] ?? true }
+
+    /// 明確取消勾選的 —— herdr 不讀、不畫它們。
+    public var hiddenMachineKeys: Set<String> {
+        Set((shownMachines ?? [:]).filter { !$0.value }.keys)
     }
 
     /// 要不要用 `rex -S` 去連它。⚠️ **只有明確勾過、而且有 https 位址的**：因為舊行為而看得到的

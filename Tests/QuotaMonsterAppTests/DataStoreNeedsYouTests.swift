@@ -96,6 +96,7 @@ struct DataStoreNeedsYouTests {
             made.monitors.append(m)
             return m
         }
+        store.makeRexHostsMonitor = { RexHostsMonitor(home: $0, find: { _ in nil }) }   // 不執行 rex
         store.start()
         defer { store.stop() }
         let monitor = try #require(made.monitors.first)

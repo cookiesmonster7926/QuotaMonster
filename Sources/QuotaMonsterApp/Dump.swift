@@ -76,6 +76,22 @@ enum Dump {
         let placements = origins.placements(for: live) {
             SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
         }
+        // ── 電腦 ───────────────────────────────────────────────
+        // 遠端的狀態與計數只有執行中的 app 有：這裡不連任何一台。
+        let hosts = hostList(preferences: preferences) {
+            RexMonitor.executable(home: home).flatMap {
+                try? RexHosts.read(RexMonitor.runBlocking($0, RexCommand.hostsArguments, home: home,
+                                                          timeout: RexCommand.timeout)).get()
+            }
+        }
+        print(String(repeating: "·", count: 58))
+        print("電腦    顯示哪幾台（遠端不連，狀態與計數以執行中的 app 為準）")
+        for line in machineLines(preferences: preferences, hosts: hosts,
+                                 local: MachineCounts(SessionSummary(live))) {
+            print("        \(line)")
+        }
+        if preferences.rexStatusOn, hosts == nil { print("        （讀不到 Rex 的主機清單）") }
+
         // 與 app 同一支。⚠️ 沒有報表：問報表要執行 `claude`，診斷不執行。
         var accountResolver = SessionAccountResolver()
         let (board, sessionAccounts) = DataStore.accountState(
@@ -357,6 +373,41 @@ enum Dump {
             }
         }
         print(String(repeating: "─", count: 58))
+    }
+
+    /// 主機清單是本機指令（`rex hosts`，不連任何機器）。Rex 偏好關掉就一次都不執行。
+    static func hostList(preferences: Preferences, read: () -> RexHosts?) -> RexHosts? {
+        preferences.rexStatusOn ? read() : nil
+    }
+
+    /// 每台電腦一行。⚠️ 不連任何遠端、不印標題。
+    static func machineLines(preferences: Preferences, hosts: RexHosts?,
+                             local: MachineCounts) -> [String] {
+        var tracker = RexHostsTracker()
+        tracker.select(preferences.tickedMachineKeys)
+        if let hosts {
+            tracker.listStarted(now: Date())
+            tracker.listRead(.success(hosts), now: Date())
+        }
+        let board = MachineBoard(preferences: preferences, rex: tracker, herdr: nil,
+                                 local: local, now: Date())
+        var lines = board.choices.map { c -> String in
+            if c.isThisMac {
+                let head = "這台 Mac\(c.name.map { "（\($0)）" } ?? "")  "
+                guard let n = c.counts else { return head + "沒勾 · 不列、不計數" }
+                return head + "顯示 · \(n.sessions) 個：\(n.needsYou) 等你、\(n.running) 執行、\(n.idle) 閒置"
+            }
+            let head = "\(c.name ?? c.id)  "
+            switch c.state {
+            case .unsupported(let why): return head + "不支援：\(why)"
+            case .off:                  return head + "沒勾"
+            default:                    return head + "勾了 · 沒有連（--dump 不連任何機器）· 計數 —"
+            }
+        }
+        let listed = Set(board.choices.flatMap(\.keys))
+        lines += preferences.tickedMachineKeys.subtracting(listed).sorted()
+            .map { "\($0)  勾了 · 這次的清單裡沒有" }
+        return lines
     }
 
     /// 這次要不要掃 Rex。nil ＝ 使用者在偏好設定關掉了（**不是**掃不到）。

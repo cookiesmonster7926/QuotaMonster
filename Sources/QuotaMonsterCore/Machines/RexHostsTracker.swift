@@ -146,6 +146,7 @@ public struct RexHostsTracker: Sendable {
         case .success(let scan):
             s.sessions = scan.sessions
             s.hostId = scan.hostId
+            if let id = scan.hostId { knownHostIds[key] = id }
             s.lastOkAt = now
             s.failure = nil
             s.failures = 0
@@ -155,6 +156,18 @@ public struct RexHostsTracker: Sendable {
         }
         states[key] = s
     }
+
+    /// 勾選的每一台，不併重複的。併不併、留哪一個讀數由 `MachineBoard` 決定。
+    var readingsByKey: [String: RexHostReading] {
+        Dictionary(wanted.map { w in
+            let s = states[w.key]
+            return (w.key, RexHostReading(key: w.key, label: w.label, sessions: s?.sessions,
+                                          lastOkAt: s?.lastOkAt, failure: s?.failure))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// key → 掃到過的 `host_id`。取消勾選之後仍記得（只在記憶體）。
+    private(set) var knownHostIds: [String: String] = [:]
 
     /// 勾選的每一台（清單裡有的、連得了的），還沒掃過的也在裡面。
     ///

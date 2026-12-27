@@ -70,7 +70,7 @@ public struct RemoteTracker: Sendable {
     /// 照機器清單的順序。
     private(set) var machines: [Machine] = []
     /// 機器清單：nil ＝ 還沒讀過；讀過的話最近一次是成功還是失敗。
-    private var listState: Result<Void, HerdrFailure>?
+    private(set) var listState: Result<Void, HerdrFailure>?
     private var listEverRead = false
     /// 機器清單最後一次讀成功的時刻。
     private var listLastOkAt: Date?
@@ -80,6 +80,25 @@ public struct RemoteTracker: Sendable {
     public init() {}
 
     public var machineIds: [String] { machines.map(\.info.id) }
+
+    /// 使用者取消勾選的（`MachineCatalog.key`）：不讀、不畫。
+    public private(set) var hiddenKeys: Set<String> = []
+
+    /// 取消勾選的那幾台，讀到的東西一起丟掉 —— 勾回來時不可以把舊資料當現在。
+    public mutating func hide(_ keys: Set<String>) {
+        hiddenKeys = keys
+        for i in machines.indices where isHidden(machines[i]) {
+            machines[i].rows = nil
+            machines[i].lastOkAt = nil
+            machines[i].failure = nil
+            machines[i].failures = 0
+            machines[i].lastStartedAt = nil
+        }
+    }
+
+    private func isHidden(_ m: Machine) -> Bool {
+        hiddenKeys.contains(MachineCatalog.key(label: m.info.label))
+    }
 
     // MARK: - 讀到東西
 
@@ -109,6 +128,8 @@ public struct RemoteTracker: Sendable {
         // 清單外的 id（讀的時候那台還在、讀完已經被移掉）：不收。
         guard let i = machines.firstIndex(where: { $0.info.id == machineId }) else { return }
         machines[i].inFlight = false
+        // 在途中途被取消勾選：不收。
+        guard !isHidden(machines[i]) else { return }
         switch r {
         case .success(let rows):
             machines[i].rows = rows
@@ -137,7 +158,7 @@ public struct RemoteTracker: Sendable {
     /// 該讀的機器：沒在讀、而且離上次**開始**讀已經過了一個間隔（連續失敗時退避）。
     public func dueMachines(now: Date) -> [String] {
         machines.filter { m in
-            guard !m.inFlight else { return false }
+            guard !m.inFlight, !isHidden(m) else { return false }
             guard let started = m.lastStartedAt else { return true }
             return now.timeIntervalSince(started) >= Self.interval(failures: m.failures)
         }.map(\.info.id)
@@ -175,7 +196,9 @@ public struct RemoteTracker: Sendable {
             // 讀過的機器照留（沒看到 ≠ 不在了），但說出清單是什麼時候讀到的 —— 不可以讓「清單已經幾小時沒更新」無聲
             listNote = "機器清單 \(RemoteWords.ago(now.timeIntervalSince(ok)))讀到 · 之後\(RemoteWords.reason(f))"
         }
-        return .machines(machines.map { card($0, now: now) }, listNote: listNote)
+        let shown = machines.filter { !isHidden($0) }
+        if shown.isEmpty { return .hidden }
+        return .machines(shown.map { card($0, now: now) }, listNote: listNote)
     }
 
     private func card(_ m: Machine, now: Date) -> RemoteCard {

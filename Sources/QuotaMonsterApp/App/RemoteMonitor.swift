@@ -20,7 +20,35 @@ final class RemoteMonitor {
     /// 每拍多久看一次哪些到期。實際讀的間隔由 `RemoteTracker` 決定（10 秒、退避到 60 秒）。
     static let tick: TimeInterval = 2
 
-    init(home: URL) { self.home = home }
+    /// 找執行檔與執行一次。測試換成替身 —— 才不會真的執行 `herdr`。
+    typealias Find = @Sendable (URL) -> URL?
+    typealias Run = @Sendable (URL, [String], URL, RunningProcesses) async -> HerdrRun
+
+    private let find: Find
+    private let execute: Run
+
+    init(home: URL, find: Find? = nil, run: Run? = nil) {
+        self.home = home
+        // ⚠️ 不靠 PATH：GUI app 的 PATH 沒有 ~/.local/bin。
+        self.find = find ?? { home in
+            HerdrCommand.candidatePaths(home: home)
+                .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        }
+        self.execute = run ?? { await RemoteMonitor.run($0, $1, home: $2, running: $3) }
+    }
+
+    /// 使用者取消勾選的機器：不讀、不畫。
+    func hide(_ keys: Set<String>) {
+        tracker.hide(keys)
+        onChange?(tracker)
+    }
+
+    /// 從頭來的追蹤狀態，勾選留著。
+    private func freshTracker() -> RemoteTracker {
+        var t = RemoteTracker()
+        t.hide(tracker.hiddenKeys)
+        return t
+    }
 
     func start() {
         guard timer == nil else { return }
@@ -41,7 +69,7 @@ final class RemoteMonitor {
         timer?.invalidate()
         timer = nil
         running.terminateAll()
-        tracker = RemoteTracker()
+        tracker = freshTracker()
         generation += 1
         reportedMissing = false
         onChange?(tracker)
@@ -52,16 +80,10 @@ final class RemoteMonitor {
     /// 在途的 herdr 行程，`stop()` 時收掉。
     private let running = RunningProcesses()
 
-    /// 第一個存在而且可執行的候選路徑。⚠️ 不靠 PATH：GUI app 的 PATH 沒有 ~/.local/bin。
-    private var executable: URL? {
-        HerdrCommand.candidatePaths(home: home)
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
-
     /// 這一拍該讀的都啟動，**不等它們**。
     func poll() {
         let now = Date()
-        guard let exe = executable else {
+        guard let exe = find(home) else {
             // 沒裝 herdr：整區不畫（`RemoteView.hidden`）。每拍都看一次（只是三次 stat），
             // 裝了就接得上；但同一件事只通知一次，面板不必每 2 秒重畫。
             if !reportedMissing {
@@ -74,15 +96,15 @@ final class RemoteMonitor {
         if reportedMissing {
             // 剛裝好：從頭來，機器清單馬上讀
             reportedMissing = false
-            tracker = RemoteTracker()
+            tracker = freshTracker()
         }
         let gen = generation
         if tracker.machineListDue(now: now) {
             tracker.machineListStarted(now: now)
             Task {
-                let run = await Self.run(exe, HerdrCommand.machineList, home: home, running: running)
+                let result = await execute(exe, HerdrCommand.machineList, home, running)
                 guard gen == generation else { return }
-                tracker.machinesRead(HerdrOutput.machines(run), now: Date())
+                tracker.machinesRead(HerdrOutput.machines(result), now: Date())
                 onChange?(tracker)
                 // 清單剛讀到：新的機器不等下一拍
                 pollMachines(exe, gen: gen)
@@ -99,9 +121,9 @@ final class RemoteMonitor {
             guard let argv = HerdrCommand.agentList(machineId: id) else { continue }
             tracker.agentsStarted(machineId: id, now: now)
             Task {
-                let run = await Self.run(exe, argv, home: home, running: running)
+                let result = await execute(exe, argv, home, running)
                 guard gen == generation else { return }
-                tracker.agentsRead(machineId: id, HerdrOutput.agents(run), now: Date())
+                tracker.agentsRead(machineId: id, HerdrOutput.agents(result), now: Date())
                 onChange?(tracker)
             }
         }
