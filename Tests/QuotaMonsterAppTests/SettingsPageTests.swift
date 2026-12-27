@@ -182,9 +182,11 @@ struct SettingsPageTests {
         Set(Mirror(reflecting: Preferences()).children.compactMap(\.label))
     }
 
-    /// 兩個一起寫的那一組（見 `setQuota`）。
+    /// 兩個一起寫的那一組（見 `setQuota`、`setMachine`）。
     func expected(_ field: String) -> Set<String> {
-        field.hasPrefix("quota") ? ["quotaCritical", "quotaTight"] : [field]
+        if field.hasPrefix("quota") { return ["quotaCritical", "quotaTight"] }
+        // 勾別台電腦會順便記下它的名字。
+        return field == "shownMachines" ? ["shownMachines", "machineNames"] : [field]
     }
 
     /// 把畫面上每一顆 `pref.*` 按一次；回傳改得到的欄位。
@@ -238,7 +240,8 @@ struct SettingsPageTests {
         let store = try store(), calls = Calls()
         let host = Host(quick(store, calls))
         defer { host.close() }
-        #expect(try pressEverything(host, store) == ["panelStyle", "shownMachines", "alertSound"])
+        #expect(try pressEverything(host, store)
+                == ["panelStyle", "shownMachines", "machineNames", "alertSound"])
         #expect(host.textFields.isEmpty)
         #expect(calls.played > 0)
     }
@@ -252,7 +255,7 @@ struct SettingsPageTests {
     }
 
     @Test("兩邊寫同一個值：一邊按了，另一邊已經開著的畫面跟著變",
-          arguments: ["pref.panelStyle.next", "pref.alertSound.next", "pref.shownMachines.lab-box"])
+          arguments: ["pref.panelStyle.next", "pref.alertSound.next", "pref.shownMachines.rex:demo-2"])
     func theTwoViewsStayInSync(id: String) throws {
         for fromQuick in [true, false] {
             let store = try store(), calls = Calls()

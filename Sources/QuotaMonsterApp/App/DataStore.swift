@@ -478,10 +478,10 @@ final class DataStore {
         MachineCounts(SessionSummary(sessions)) + machineBoard.remoteCounts
     }
 
-    /// 勾或取消一台。合成一筆的（同一個 `host_id`）每個 key 一起改。
+    /// 勾或取消一台。併成一列的每個 key 一起改，順便記下各自的名字（只給顯示用）。
     func setMachine(_ choice: MachineChoice, shown: Bool) {
         var p = preferences
-        for key in choice.keys { p.setMachine(key, shown: shown) }
+        for key in choice.keys { p.setMachine(key, shown: shown, name: choice.keyNames[key]) }
         setPreferences(p)
     }
 

@@ -404,9 +404,10 @@ enum Dump {
             default:                    return head + "勾了 · 沒有連（--dump 不連任何機器）· 計數 —"
             }
         }
-        let listed = Set(board.choices.flatMap(\.keys))
-        lines += preferences.tickedMachineKeys.subtracting(listed).sorted()
-            .map { "\($0)  勾了 · 這次的清單裡沒有" }
+        // 這裡沒有讀 herdr，所以 `missing` 只有 Rex 的；herdr 勾的另外說。
+        lines += board.missing.map { "\($0.name ?? $0.id)  勾了 · 這次的清單裡沒有" }
+        lines += preferences.tickedMachineKeys.filter { $0.hasPrefix(MachineCatalog.herdrPrefix) }
+            .sorted().map { "\(preferences.machineNames?[$0] ?? $0)  勾了 · --dump 不讀 herdr" }
         return lines
     }
 

@@ -35,7 +35,12 @@ enum DemoMachines {
         let ticked = ["offline", "loading", "long"].contains(state) ? [first, second] : [first]
 
         var p = store.preferences
-        for name in ticked { p.setMachine(MachineCatalog.key(label: name), shown: true) }
+        // 合成清單裡這兩台的 id 固定是 demo-1、demo-2。
+        let ids = [first: "demo-1", second: "demo-2"]
+        for name in ticked {
+            guard let id = ids[name] else { continue }
+            p.setMachine(MachineCatalog.rexKey(id), shown: true, name: name)
+        }
         if state == "off" { p.setMachine(MachineCatalog.thisMacKey, shown: false) }
         store.setPreferences(p, persist: false)
 
@@ -51,19 +56,20 @@ enum DemoMachines {
             homeLabel: long ? "MAC-HOME-STUDIO-UPSTAIRS" : mac,
             hosts: [host("demo-1", first), host("demo-2", second), host("demo-3", "SPARE-BOX"),
                     host("demo-4", "SSH-ONLY-HOST", sshOnly: true)])), now: ago(600))
-        func scan(_ label: String, at: Date, _ result: Result<RexRemoteScan, RexMiss>) {
-            let token = t.scanStarted(label, now: at)
-            t.scanned(label, token: token, result, now: at)
+        func scan(_ id: String, at: Date, _ result: Result<RexRemoteScan, RexMiss>) {
+            let key = MachineCatalog.rexKey(id)
+            let token = t.scanStarted(key, now: at)
+            t.scanned(key, token: token, result, now: at)
         }
-        scan(first, at: ago(3), .success(RexRemoteScan(hostId: "demo-host-1",
+        scan("demo-1", at: ago(3),.success(RexRemoteScan(hostId: "demo-host-1",
                                                        sessions: sessions ?? self.sessions())))
         if state == "offline" {
-            scan(second, at: ago(240), .success(RexRemoteScan(hostId: "demo-host-2",
-                                                              sessions: self.sessions())))
-            scan(second, at: ago(5), .failure(.timedOut))
+            scan("demo-2", at: ago(240), .success(RexRemoteScan(hostId: "demo-host-2",
+                                                                sessions: self.sessions())))
+            scan("demo-2", at: ago(5), .failure(.timedOut))
         }
         if long {
-            scan(second, at: ago(3), .success(RexRemoteScan(
+            scan("demo-2", at: ago(3),.success(RexRemoteScan(
                 hostId: "demo-host-2",
                 sessions: [RemoteSession(title: "示範：一個非常非常長的分頁標題，長到一定要被截掉才放得下",
                                          project: nil, status: .working)])))

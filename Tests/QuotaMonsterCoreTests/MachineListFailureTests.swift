@@ -8,17 +8,20 @@ struct MachineListFailureTests {
 
     private static let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
+    /// `ticks` 寫名字；`host(_:)` 的 id 就是名字，key 是 `rex:<名字>`，記下的名字是它。
     private static func prefs(_ ticks: [String: Bool], herdr: Bool = false,
                               rexOn: Bool = true) -> Preferences {
         var p = Preferences.empty
-        for (k, v) in ticks { p.setMachine(k, shown: v) }
+        for (k, v) in ticks {
+            p.setMachine(k.isEmpty ? k : MachineCatalog.rexKey(k), shown: v, name: k)
+        }
         if herdr { p.showsRemoteSessions = true }
         if !rexOn { p.readsRexStatus = false }
         return p
     }
 
     private static func host(_ label: String) -> RexHost {
-        RexHost(id: label, label: label,
+        RexHost(id: label.lowercased(), label: label,
                 httpsAddress: "https://\(label.lowercased()).example.invalid")
     }
 
@@ -49,7 +52,7 @@ struct MachineListFailureTests {
         let b = Self.board(p, rex: Self.rex(p, [.failure(.timedOut)]))
         let c = try #require(b.missing.first)
         #expect(b.missing.count == 1)
-        #expect(c.keys == ["win-desktop"])
+        #expect(c.keys == ["rex:win-desktop"])
         #expect(c.name == "win-desktop")
         #expect(c.isShown && !c.isThisMac)
         #expect(c.counts == nil)
@@ -79,7 +82,7 @@ struct MachineListFailureTests {
     func severalShareOneLine() {
         let p = Self.prefs(["win-desktop": true, "lab-box": true])
         let b = Self.board(p, rex: Self.rex(p, [.failure(.timedOut)]))
-        #expect(b.missing.map(\.id) == ["lab-box", "win-desktop"])
+        #expect(b.missing.map(\.id) == ["rex:lab-box", "rex:win-desktop"])
         #expect(b.offline.map(\.name) == ["2 台電腦"])
     }
 
@@ -110,22 +113,33 @@ struct MachineListFailureTests {
         for results in [[Self.list("WIN-DESKTOP")],
                         [Self.list("WIN-DESKTOP"), .failure(.timedOut)]] {
             let b = Self.board(p, rex: Self.rex(p, results))
-            #expect(b.missing.map(\.id) == ["gone-box"])
+            #expect(b.missing.map(\.id) == ["rex:gone-box"])
             #expect(b.missing.map(\.state) == [.notListed])
             #expect(b.offline.map(\.name) == ["gone-box"])
             #expect(b.offline.map(\.caption) == ["清單裡沒有"])
-            #expect(b.choices.map(\.id) == ["", "win-desktop"])
+            #expect(b.choices.map(\.id) == ["", "rex:win-desktop"])
         }
     }
 
-    @Test("勾過的名字其實是這台 Mac：不說它不見了")
+    @Test("看不到的那台跟清單上的另一台同名：名字帶 id 碼，看得出不是同一台")
+    func missingNamesakeIsMarked() {
+        var p = Preferences.empty
+        p.setMachine("rex:old-0001", shown: true, name: "WIN-DESKTOP")
+        let b = Self.board(p, rex: Self.rex(p, [Self.list("WIN-DESKTOP")]))
+        #expect(b.choices.last?.name == "WIN-DESKTOP")
+        #expect(b.choices.last?.isShown == false)
+        #expect(b.missing.map(\.name) == ["WIN-DESKTOP（0001）"])
+        #expect(b.offline.map(\.name) == ["WIN-DESKTOP（0001）"])
+    }
+
+    @Test("併進這台 Mac、或就是這台 Mac 的那幾個 id：不說它不見了")
     func thisMacIsNotMissing() {
         var t = RexHostsTracker()
-        t.localHostId = "MAC-AGAIN"
+        t.localHostId = "mac-again"
         let p = Self.prefs(["mac-home": true, "mac-again": true])
         t.select(p.tickedMachineKeys)
         t.listStarted(now: Self.t0)
-        t.listRead(Self.list("MAC-AGAIN"), now: Self.t0)
+        t.listRead(Self.list("MAC-AGAIN", "MAC-HOME"), now: Self.t0)
         let b = Self.board(p, rex: t)
         #expect(b.missing.isEmpty)
         #expect(b.offline.isEmpty)
@@ -151,16 +165,35 @@ struct MachineListFailureTests {
         return t
     }
 
-    @Test("herdr 認得的那台不算不見；herdr 的清單還沒讀完時不下結論")
-    func herdrKnowsIt() {
-        let p = Self.prefs(["lab-box": true], herdr: true)
+    @Test("herdr 勾的看 herdr 的清單：認得就不算不見；沒讀完、沒開、讀不到時不下結論")
+    func herdrKeysUseTheHerdrList() {
+        var p = Preferences.empty
+        p.showsRemoteSessions = true
+        p.setMachine("herdr:m0", shown: true, name: "LAB-BOX")
         let failed = Self.rex(p, [.failure(.notInstalled)])
         #expect(Self.board(p, rex: failed, herdr: Self.herdrList("LAB-BOX")).missing.isEmpty)
         let pending = Self.board(p, rex: failed, herdr: RemoteTracker())
         #expect(pending.missing.map(\.state) == [.loading])
         #expect(pending.offline.isEmpty)
-        let other = Self.board(p, rex: failed, herdr: Self.herdrList("OTHER-BOX"))
-        #expect(other.missing.map(\.state) == [.noList("沒裝 Rex")])
+        let gone = Self.board(p, rex: failed, herdr: Self.herdrList())
+        #expect(gone.missing.map(\.state) == [.notListed])
+        #expect(gone.offline.map(\.name) == ["LAB-BOX"])
+        #expect(gone.offline.map(\.caption) == ["清單裡沒有"])
+        // 沒開 herdr、沒裝、server 沒在跑而且清單從沒讀到過：不列。
+        #expect(Self.board(p, rex: failed).missing.isEmpty)
+        for miss in [HerdrFailure.notInstalled, .serverNotRunning] {
+            var down = RemoteTracker()
+            down.machinesRead(.failure(miss), now: Self.t0)
+            #expect(Self.board(p, rex: failed, herdr: down).missing.isEmpty)
+        }
+    }
+
+    @Test("Rex 勾的看 Rex 的清單：herdr 有同名的也不算看到了它")
+    func rexKeysUseTheRexList() {
+        let p = Self.prefs(["lab-box": true], herdr: true)
+        let b = Self.board(p, rex: Self.rex(p, [.failure(.notInstalled)]),
+                           herdr: Self.herdrList("LAB-BOX"))
+        #expect(b.missing.map(\.state) == [.noList("沒裝 Rex")])
     }
 
     @Test("一次都沒讀到的那台，herdr 說得出原因就用它的")

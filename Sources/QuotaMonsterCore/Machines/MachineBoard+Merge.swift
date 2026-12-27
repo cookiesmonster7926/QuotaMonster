@@ -15,24 +15,12 @@ extension MachineBoard {
         default: break
         }
         let entries = MachineCatalog.merge(rex: rex?.hosts, herdr: herdrMachines.map(\.info))
-
-        // 同一個 `host_id`（清單給的、或掃到過的）併成一組。
-        var groups: [(entries: [MachineEntry], ids: Set<String>)] = []
-        for entry in entries where !entry.isThisMac {
-            let ids = Set([entry.rexHostId, rex?.knownHostIds[entry.key]].compactMap { $0 })
-            if let i = groups.firstIndex(where: { !$0.ids.isDisjoint(with: ids) }) {
-                groups[i].entries.append(entry)
-                groups[i].ids.formUnion(ids)
-            } else {
-                groups.append(([entry], ids))
-            }
-        }
-        // 就是這台 Mac 的另一個登記：本機已經算過了。
-        if let mine = rex?.localHostId { groups.removeAll { $0.ids.contains(mine) } }
+        let groups = Self.groups(entries, rex: rex)
+        let names = Self.distinct(groups.map { Self.lead($0) }.map { ($0.name ?? $0.key, $0.key) })
 
         let macShown = preferences.showsThisMac
         var choices = entries.filter(\.isThisMac).map { mac in
-            MachineChoice(id: mac.key, keys: [mac.key], name: mac.name, isThisMac: true,
+            MachineChoice(id: mac.key, keys: [mac.key], keyNames: [:], name: mac.name, isThisMac: true,
                           isShown: macShown, source: nil, state: .local,
                           counts: macShown ? local : nil)
         }
@@ -41,24 +29,30 @@ extension MachineBoard {
         var ordinals: [String: Int] = [:]
         let readings = rex?.readingsByKey ?? [:]
 
-        for group in groups {
-            let keys = group.entries.map(\.key)
-            let lead = group.entries.first { $0.rexAddress != nil } ?? group.entries[0]
-            let name = lead.name ?? lead.key
-            let explicit = keys.compactMap { preferences.shownMachines?[$0] }
-            // 勾任一筆等於勾這台。
-            let shown = explicit.contains(true)
-                || (!explicit.contains(false) && group.entries.contains { preferences.showsMachine($0) })
+        for (group, name) in zip(groups, names) {
+            let keys = group.map(\.key)
+            let lead = Self.lead(group)
+            // 每個來源各看各的同意；只讀同意了的那幾條。有任何一條就算勾著。
+            let consented = group.filter(preferences.showsMachine)
+            let shown = !consented.isEmpty
+            // 只看得到同意了的那幾條裡有沒有路可走；沒勾的看整列。
+            let paths = shown ? consented : group
+            let refusal = paths.compactMap(\.rexUnsupportedReason).first ?? MachineCatalog.noHttpsReason
 
             var source: MachineSource?
             var state = MachineState.off
             var found: (sessions: [RemoteSession], at: Date)?
 
-            if !group.entries.contains(where: { $0.rexAddress != nil || $0.herdrId != nil }) {
-                state = .unsupported(lead.rexUnsupportedReason ?? MachineCatalog.noHttpsReason)
+            if !paths.contains(where: { $0.rexAddress != nil || $0.herdrId != nil }) {
+                state = .unsupported(refusal)
+                // 勾著卻連不了：說得出原因，不可以整台沒聲沒息。
+                if shown {
+                    offline.append(MachineNotice(id: lead.key, name: name, state: state, caption: refusal))
+                }
             } else if shown {
-                let viaRex = keys.compactMap { readings[$0] }
-                let viaHerdr = herdrMachines.filter { keys.contains(MachineCatalog.key(label: $0.info.label)) }
+                let viaRex = consented.compactMap { readings[$0.key] }
+                let herdrIds = Set(consented.compactMap(\.herdrId))
+                let viaHerdr = herdrMachines.filter { herdrIds.contains($0.info.id) }
                 let rexOk = viaRex.compactMap { r -> (sessions: [RemoteSession], at: Date)? in
                     guard r.failure == nil, let s = r.sessions, let at = r.lastOkAt else { return nil }
                     return (s, at)
@@ -88,9 +82,7 @@ extension MachineBoard {
                     } else {
                         state = .neverRead
                         // herdr 那邊說得出是逾時還是讀不懂；它整個沒在跑的那一句另外有一行。
-                        let why = herdrDown ? nil : viaHerdr.first {
-                            MachineCatalog.key(label: $0.info.label) == lead.key
-                        }?.failure
+                        let why = herdrDown ? nil : viaHerdr.compactMap(\.failure).first
                         offline.append(MachineNotice(
                             id: lead.key, name: name, state: state,
                             caption: "還沒讀到 · \(why.map(RemoteWords.reason) ?? "連不上")"))
@@ -113,47 +105,135 @@ extension MachineBoard {
                 rows += mine
                 counts = MachineCounts(mine)
             }
-            choices.append(MachineChoice(id: lead.key, keys: keys, name: name, isThisMac: false,
-                                         isShown: shown, source: source, state: state, counts: counts))
+            choices.append(MachineChoice(id: lead.key, keys: keys, keyNames: Self.keyNames(group),
+                                         name: name, isThisMac: false, isShown: shown,
+                                         source: source, state: state, counts: counts))
         }
+
         // ── 勾了、但沒有任何清單講得出它在哪 ──
-        // 這台 Mac 的名字不算（它併在第一筆裡）。
-        let home = rex?.hosts?.homeLabel.map { MachineCatalog.key(label: $0) }
-        let known = Set(entries.map(\.key) + [home].compactMap { $0 })
-        let gone: MachineState
-        if let herdr, herdr.listState == nil {
-            gone = .loading                       // herdr 的清單還沒讀完，可能在那裡
-        } else if !preferences.rexStatusOn {
-            gone = .noList("Rex 狀態讀取關著")
+        // 併進這台 Mac 的那幾個不算。Rex 的與 herdr 的各看自己的清單。
+        let known = Set(entries.map(\.key) + entries.flatMap(\.foldedKeys))
+        let rexGone: MachineState
+        if !preferences.rexStatusOn {
+            rexGone = .noList("Rex 狀態讀取關著")
         } else if rex?.hosts != nil {
-            gone = .notListed
+            rexGone = .notListed
         } else if let miss = rex?.listFailure {
-            gone = .noList(Self.listCaption(miss))
+            rexGone = .noList(Self.listCaption(miss))
         } else {
-            gone = .loading                       // 第一次還沒讀完
+            rexGone = .loading                    // 第一次還沒讀完
         }
-        let missing = preferences.tickedMachineKeys.subtracting(known).sorted().map { key in
-            MachineChoice(id: key, keys: [key], name: key, isThisMac: false, isShown: true,
-                          source: nil, state: gone, counts: nil)
+        let herdrGone = Self.herdrGone(herdr)
+        let lost = preferences.tickedMachineKeys.subtracting(known).sorted().compactMap {
+            key -> (key: String, state: MachineState, recorded: String?)? in
+            let state = key.hasPrefix(MachineCatalog.herdrPrefix) ? herdrGone : rexGone
+            return state.map { (key, $0, preferences.machineNames?[key]) }
         }
-        switch gone {
-        case .notListed:
-            offline += missing.map {
-                MachineNotice(id: $0.id, name: $0.id, state: gone, caption: "清單裡沒有")
-            }
-        case .noList(let why) where !missing.isEmpty:
-            let one = missing.count == 1
-            offline.append(MachineNotice(id: one ? missing[0].id : "rex-list",
-                                         name: one ? missing[0].id : "\(missing.count) 台電腦",
-                                         state: gone, caption: why))
-        default:
-            break
+        // 跟清單上的某一台同名時帶 id 碼，看得出不是那一台。
+        let lostNames = Self.distinct(
+            lost.map { ($0.recorded ?? MachineCatalog.sourceId($0.key) ?? $0.key, $0.key) },
+            taken: names)
+        let missing = zip(lost, lostNames).map { item, name in
+            MachineChoice(id: item.key, keys: [item.key],
+                          keyNames: item.recorded.map { [item.key: $0] } ?? [:],
+                          name: name, isThisMac: false, isShown: true,
+                          source: nil, state: item.state, counts: nil)
+        }
+        offline += missing.filter { $0.state == .notListed }.map {
+            MachineNotice(id: $0.id, name: $0.name ?? $0.id, state: .notListed, caption: "清單裡沒有")
+        }
+        // 清單讀不到的原因是同一個，合成一行。
+        let unread = missing.filter { if case .noList = $0.state { true } else { false } }
+        if let first = unread.first, case .noList(let why) = first.state {
+            let one = unread.count == 1
+            offline.append(MachineNotice(id: one ? first.id : "rex-list",
+                                         name: one ? first.name ?? first.id : "\(unread.count) 台電腦",
+                                         state: first.state, caption: why))
         }
 
         self.choices = choices
         self.missing = missing
         self.sessions = rows
         self.offline = offline
+    }
+
+    /// 畫面上哪幾筆併成一列。**只影響怎麼畫**，不影響哪一條路可以連。
+    ///
+    /// - Rex 的：`host_id`（清單給的、或掃到過的）相同的併在一起
+    /// - herdr 的：跟某一列 Rex 的同名（不分大小寫），而且兩邊都只有一台叫這個名字才併
+    private static func groups(_ entries: [MachineEntry], rex: RexHostsTracker?) -> [[MachineEntry]] {
+        var rexGroups: [(entries: [MachineEntry], ids: Set<String>)] = []
+        for entry in entries where !entry.isThisMac && entry.rexHostId != nil {
+            let ids = Set([entry.rexHostId, rex?.knownHostIds[entry.key]].compactMap { $0 })
+            if let i = rexGroups.firstIndex(where: { !$0.ids.isDisjoint(with: ids) }) {
+                rexGroups[i].entries.append(entry)
+                rexGroups[i].ids.formUnion(ids)
+            } else {
+                rexGroups.append(([entry], ids))
+            }
+        }
+        var groups = rexGroups.map(\.entries)
+        func named(_ entry: MachineEntry) -> String { MachineCatalog.nameKey(entry.name ?? "") }
+        let herdr = entries.filter { !$0.isThisMac && $0.herdrId != nil }
+        for entry in herdr {
+            let twins = herdr.filter { named($0) == named(entry) }.count
+            let matches = rexGroups.indices.filter { i in
+                rexGroups[i].entries.contains { named($0) == named(entry) }
+            }
+            if twins == 1, matches.count == 1 {
+                groups[matches[0]].append(entry)
+            } else {
+                groups.append([entry])
+            }
+        }
+        // 就是這台 Mac 的另一個登記：本機已經算過了。
+        if let mine = rex?.localHostId {
+            let aliases = rexGroups.indices.filter { rexGroups[$0].ids.contains(mine) }
+            for i in aliases.reversed() { groups.remove(at: i) }
+        }
+        return groups.sorted {
+            let a = lead($0), b = lead($1)
+            return (MachineCatalog.nameKey(a.name ?? ""), a.key) < (MachineCatalog.nameKey(b.name ?? ""), b.key)
+        }
+    }
+
+    /// 代表那一列的那一筆（名字、列的 id 都用它的）。跟目前讀哪一條路無關。
+    private static func lead(_ group: [MachineEntry]) -> MachineEntry {
+        group.first { $0.rexAddress != nil } ?? group[0]
+    }
+
+    private static func keyNames(_ group: [MachineEntry]) -> [String: String] {
+        Dictionary(group.compactMap { e in e.name.map { (e.key, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// 同名（不分大小寫）的幾個在名字後面加 id 末 4 碼；末 4 碼也撞就寫整個 id，再撞寫整個 key。
+    /// - Parameter taken: 已經在畫面上的名字，跟它們同名也要加。
+    private static func distinct(_ items: [(name: String, key: String)],
+                                 taken: [String] = []) -> [String] {
+        items.map { item in
+            let name = MachineCatalog.nameKey(item.name)
+            let twins = items.filter { MachineCatalog.nameKey($0.name) == name && $0.key != item.key }
+            guard !twins.isEmpty || taken.contains(where: { MachineCatalog.nameKey($0) == name }) else {
+                return item.name
+            }
+            let tails: [(String) -> String] = [
+                { String((MachineCatalog.sourceId($0) ?? $0).suffix(4)) },
+                { MachineCatalog.sourceId($0) ?? $0 },
+                { $0 },
+            ]
+            let tail = tails.first { tail in !twins.contains { tail($0.key) == tail(item.key) } } ?? tails[2]
+            let shown = HerdrOutput.clean(tail(item.key), max: HerdrOutput.maxText) ?? item.key
+            return "\(item.name)（\(shown)）"
+        }
+    }
+
+    /// herdr 那邊勾過、清單上看不到的是什麼狀況。nil ＝ 不下結論也不列：herdr 沒開、沒裝，
+    /// 或清單一次都沒讀成功（原因 `RemoteTracker.view` 另外有一行）。
+    private static func herdrGone(_ herdr: RemoteTracker?) -> MachineState? {
+        guard let herdr else { return nil }
+        if herdr.listState == nil { return .loading }
+        if case .failure(.notInstalled) = herdr.listState { return nil }
+        return herdr.listEverRead ? .notListed : nil
     }
 
     /// 電腦清單讀不到時的那一句。沒裝 Rex 是另一回事，分開講。

@@ -120,7 +120,7 @@ struct DataStoreMachinesTests {
 
     @Test("沒 start() 的 DataStore：不建、不執行任何 rex")
     func notStarted() throws {
-        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        let w = try World { $0.setMachine("rex:1", shown: true) }
         defer { w.cleanUp() }
         let s = w.store()
         s.refresh()
@@ -132,7 +132,7 @@ struct DataStoreMachinesTests {
 
     @Test("start()：勾的那台讀得到；取消勾選後不再 -S、列與計數消失；勾回來再讀")
     func tickAndUntick() async throws {
-        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        let w = try World { $0.setMachine("rex:1", shown: true) }
         defer { w.cleanUp() }
         let s = w.store()
         s.start()
@@ -147,7 +147,7 @@ struct DataStoreMachinesTests {
         w.hosts.first?.poll()
         try await waitUntil { w.fake.remoteScans == first + 1 }
 
-        s.setMachine(try choice(s, "win-desktop"), shown: false)
+        s.setMachine(try choice(s, "rex:1"), shown: false)
         #expect(s.machineBoard.sessions.isEmpty)
         #expect(s.sessionCounts == MachineCounts())
         let after = w.fake.remoteScans
@@ -155,15 +155,17 @@ struct DataStoreMachinesTests {
         w.hosts.first?.poll()
         try await Task.sleep(for: .milliseconds(100))
         #expect(w.fake.remoteScans == after)
-        #expect(Preferences.load(Preferences.defaultURL(home: w.home))?.shownMachines == ["win-desktop": false])
+        #expect(Preferences.load(Preferences.defaultURL(home: w.home))?.shownMachines == ["rex:1": false])
+        // 畫面上按的時候順便記下名字。
+        #expect(Preferences.load(Preferences.defaultURL(home: w.home))?.machineNames == ["rex:1": "WIN-DESKTOP"])
 
-        s.setMachine(try choice(s, "win-desktop"), shown: true)
+        s.setMachine(try choice(s, "rex:1"), shown: true)
         try await waitUntil { s.machineBoard.sessions.count == 1 }
     }
 
     @Test("start()：rex hosts 讀不到，勾的那台仍看得到原因，一次都不 -S")
     func listFailureReachesTheBoard() async throws {
-        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        let w = try World { $0.setMachine("rex:1", shown: true) }
         defer { w.cleanUp() }
         w.fake.hostsExit = 4
         let s = w.store()
@@ -171,13 +173,13 @@ struct DataStoreMachinesTests {
         defer { s.stop() }
         try await waitUntil { !s.machineBoard.offline.isEmpty }
         #expect(s.machineBoard.offline.map(\.caption) == ["讀不到 Rex 的電腦清單"])
-        #expect(s.machineBoard.missing.map(\.id) == ["win-desktop"])
+        #expect(s.machineBoard.missing.map(\.id) == ["rex:1"])
         #expect(w.fake.remoteScans == 0)
     }
 
     @Test("本機掃描的 host_id 交給遠端那邊：同一台不重複算")
     func localHostIdIsForwarded() async throws {
-        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        let w = try World { $0.setMachine("rex:1", shown: true) }
         defer { w.cleanUp() }
         let s = w.store()
         s.start()
@@ -191,7 +193,7 @@ struct DataStoreMachinesTests {
 
     @Test("Rex 偏好關掉：收掉、不再執行；stop() 之後遠端的東西清掉")
     func rexOffAndStop() async throws {
-        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        let w = try World { $0.setMachine("rex:1", shown: true) }
         defer { w.cleanUp() }
         let s = w.store()
         s.start()
@@ -216,7 +218,7 @@ struct DataStoreMachinesTests {
         s.start()
         defer { s.stop() }
         try await waitUntil { s.machineBoard.sessions.count == 1 }
-        s.setMachine(try choice(s, "lab-box"), shown: false)
+        s.setMachine(try choice(s, "herdr:m1"), shown: false)
         #expect(s.machineBoard.sessions.isEmpty)
         #expect(s.remoteView == .hidden)
         #expect(w.remotes.first?.tracker.dueMachines(now: .distantFuture) == [])
@@ -227,7 +229,7 @@ struct DataStoreMachinesTests {
         let w = try World {
             $0.showsRemoteSessions = true
             $0.readsRexStatus = false
-            $0.setMachine("lab-box", shown: false)
+            $0.setMachine("herdr:m1", shown: false)
         }
         defer { w.cleanUp() }
         let s = w.store()
@@ -295,7 +297,7 @@ struct DataStoreMachinesTests {
 
     @Test("遠端在等你不跳通知")
     func remoteNeverNotifies() async throws {
-        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        let w = try World { $0.setMachine("rex:1", shown: true) }
         defer { w.cleanUp() }
         let s = w.store()
         s.start()
@@ -309,7 +311,7 @@ struct DataStoreMachinesTests {
 
     @Test("遠端在等你要點亮選單列")
     func remoteWaitingLightsMenuBar() async throws {
-        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        let w = try World { $0.setMachine("rex:1", shown: true) }
         defer { w.cleanUp() }
         let s = w.store()
         s.start()
@@ -333,8 +335,9 @@ struct DataStoreMachinesTests {
     @Test("--dump 的電腦那幾行：有名字、狀態、計數，沒有標題")
     func dumpLines() {
         var p = Preferences.empty
-        p.setMachine("win-desktop", shown: true)
-        p.setMachine("gone-box", shown: true)
+        p.setMachine("rex:1", shown: true, name: "WIN-DESKTOP")
+        p.setMachine("rex:9", shown: true, name: "gone-box")
+        p.setMachine("herdr:m1", shown: true, name: "LAB-BOX")
         let hosts = RexHosts(homeLabel: "MAC-HOME", hosts: [
             RexHost(id: "1", label: "WIN-DESKTOP", httpsAddress: "https://win.example.invalid"),
             RexHost(id: "2", label: "SSH-BOX", httpsAddress: nil, sshOnly: true)])
@@ -345,6 +348,7 @@ struct DataStoreMachinesTests {
             "SSH-BOX  不支援：只能經 ssh 連線，這一版不支援",
             "WIN-DESKTOP  勾了 · 沒有連（--dump 不連任何機器）· 計數 —",
             "gone-box  勾了 · 這次的清單裡沒有",
+            "LAB-BOX  勾了 · --dump 不讀 herdr",
         ])
     }
 }

@@ -71,7 +71,7 @@ public struct RemoteTracker: Sendable {
     private(set) var machines: [Machine] = []
     /// 機器清單：nil ＝ 還沒讀過；讀過的話最近一次是成功還是失敗。
     private(set) var listState: Result<Void, HerdrFailure>?
-    private var listEverRead = false
+    private(set) var listEverRead = false
     /// 機器清單最後一次讀成功的時刻。
     private var listLastOkAt: Date?
     private var listStartedAt: Date?
@@ -81,7 +81,7 @@ public struct RemoteTracker: Sendable {
 
     public var machineIds: [String] { machines.map(\.info.id) }
 
-    /// 使用者取消勾選的（`MachineCatalog.key`）：不讀、不畫。
+    /// 使用者取消勾選的（`MachineCatalog.herdrKey`，認 id 不認名字）：不讀、不畫。
     public private(set) var hiddenKeys: Set<String> = []
 
     /// 取消勾選的那幾台，讀到的東西一起丟掉 —— 勾回來時不可以把舊資料當現在。
@@ -97,7 +97,7 @@ public struct RemoteTracker: Sendable {
     }
 
     private func isHidden(_ m: Machine) -> Bool {
-        hiddenKeys.contains(MachineCatalog.key(label: m.info.label))
+        hiddenKeys.contains(MachineCatalog.herdrKey(m.info.id))
     }
 
     // MARK: - 讀到東西

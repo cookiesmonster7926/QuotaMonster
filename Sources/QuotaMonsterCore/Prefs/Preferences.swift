@@ -183,6 +183,10 @@ public struct Preferences: Equatable, Sendable, Codable {
     /// —— 那是加這一格之前就看得到的，不可以因為升級而默默消失。
     public var shownMachines: [String: Bool]?
 
+    /// 勾或取消時那台叫什麼（key 同 `shownMachines`）。
+    /// ⚠️ **只拿來顯示**（清單裡沒有那台時），不參與任何判斷。
+    public var machineNames: [String: String]?
+
     public init(alertSound: AlertSoundChoice? = nil, morningHour: Int? = nil,
                 contextYellow: Int? = nil, contextRed: Int? = nil,
                 quotaCritical: Double? = nil, quotaTight: Double? = nil) {
@@ -211,6 +215,9 @@ public struct Preferences: Equatable, Sendable, Codable {
         // 空白的暱稱等於沒設；全部清掉就整格不寫。
         let nicknames = accountNicknames?.compactMapValues { AccountUsageName.nickname($0) }
         p.accountNicknames = nicknames?.isEmpty == false ? nicknames : nil
+        // 名字是別台機器給的字串，進檔前過一次。
+        let names = machineNames?.compactMapValues { HerdrOutput.clean($0, max: HerdrOutput.maxText) }
+        p.machineNames = names?.isEmpty == false ? names : nil
         let y = contextYellow.map { min(max($0, 1), 99) }
         let r = contextRed.map { min(max($0, 2), 100) }
         if let y, let r, y >= r {

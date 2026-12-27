@@ -88,7 +88,7 @@ struct PanelMachinesTests {
     func listed(_ result: Result<RexHosts, RexMiss>, ticked: Bool = true) -> DataStore {
         let s = store(nil)
         var p = s.preferences
-        p.setMachine("win-desktop", shown: ticked)
+        p.setMachine("rex:h-win", shown: ticked, name: "win-desktop")
         s.setPreferences(p, persist: false)
         var t = RexHostsTracker()
         t.select(p.tickedMachineKeys)
@@ -122,9 +122,9 @@ struct PanelMachinesTests {
         let s = listed(result)
         #expect(height(s) > height(listed(result, ticked: false)) + 8)
         clickColumn(MachineChecklist(store: s).frame(width: 344), x: 6, from: 2) {
-            s.preferences.shownMachines?["win-desktop"] == false
+            s.preferences.shownMachines?["rex:h-win"] == false
         }
-        #expect(s.preferences.shownMachines?["win-desktop"] == false)
+        #expect(s.preferences.shownMachines?["rex:h-win"] == false)
         #expect(s.machineBoard.missing.isEmpty)
     }
 
@@ -293,7 +293,7 @@ struct PanelMachinesTests {
         // 同一份資料，只把那台取消勾選：列一樣，只差那一行。
         let unticked = store("offline")
         var p = unticked.preferences
-        p.setMachine("lab-box", shown: false)
+        p.setMachine("rex:demo-2", shown: false)
         unticked.setPreferences(p, persist: false)
         #expect(unticked.machineBoard.sessions.count == offline.machineBoard.sessions.count)
         #expect(try differs(header(offline), header(unticked), height: 900))
@@ -364,8 +364,8 @@ struct PanelMachinesTests {
         // 清單順序：這台、lab-box、spare-box、ssh-only-host、win-desktop。一列一列往下點，
         // 每次跳過剛點到的那一格。
         var from: CGFloat = 2
-        for (key, expected) in [("", false), ("lab-box", true), ("spare-box", true),
-                                ("win-desktop", false)] {
+        for (key, expected) in [("", false), ("rex:demo-2", true), ("rex:demo-3", true),
+                                ("rex:demo-1", false)] {
             let before = s.preferences.shownMachines?[key]
             from = clickColumn(list, x: 6, from: from) {
                 s.preferences.shownMachines?[key] != before
@@ -373,11 +373,11 @@ struct PanelMachinesTests {
             #expect(s.preferences.shownMachines?[key] == expected, "\(key)")
         }
         // 不支援的那台夾在中間，一路點過去都沒寫東西。
-        #expect(s.preferences.shownMachines?["ssh-only-host"] == nil)
+        #expect(s.preferences.shownMachines?["rex:demo-4"] == nil)
 
         let again = store()
         clickColumn(MachineChecklist(store: again).frame(width: 344), x: 6, from: 2) { false }
-        #expect(again.preferences.shownMachines?["ssh-only-host"] == nil)
+        #expect(again.preferences.shownMachines?["rex:demo-4"] == nil)
     }
 
     @Test("偏好清單畫在偏好視窗裡")

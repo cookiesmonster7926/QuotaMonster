@@ -21,8 +21,9 @@ public struct RexHostReading: Equatable, Sendable {
 
 /// 這一拍該掃的一台。
 public struct RexHostTarget: Equatable, Sendable {
+    /// `MachineCatalog.rexKey`：認主機的 id。回報結果時帶回來。
     public let key: String
-    /// 清單裡的原樣標籤：回報結果時帶回來。
+    /// 清單裡的原樣標籤，只拿來顯示。
     public let label: String
     /// `-S` 要的 https 位址。
     public let address: String
@@ -43,6 +44,8 @@ public struct RexHostsTracker: Sendable {
     public static let listInterval: TimeInterval = 60
 
     private struct State: Sendable {
+        /// 這份狀態是連哪個位址讀的。清單裡的位址一換，整份丟掉。
+        let address: String
         var sessions: [RemoteSession]?
         /// 上一次讀到的那台的 `host_id`。讀失敗時留著。
         var hostId: String?
@@ -94,6 +97,7 @@ public struct RexHostsTracker: Sendable {
             hosts = new
             listFailure = nil
             forgetUnwanted()
+            forgetMovedHostIds()
         case .failure(let miss):
             listFailure = miss
         }
@@ -109,9 +113,18 @@ public struct RexHostsTracker: Sendable {
         }
     }
 
+    /// 不要的、以及位址變了的，狀態丟掉（在途那一次的號碼跟著作廢）。
     private mutating func forgetUnwanted() {
-        let keys = Set(wanted.map(\.key))
-        states = states.filter { keys.contains($0.key) }
+        let addresses = Dictionary(wanted.map { ($0.key, $0.address) }, uniquingKeysWith: { a, _ in a })
+        states = states.filter { addresses[$0.key] == $0.value.address }
+    }
+
+    /// `host_id` 是連某個位址問到的：那台的位址變了（或沒了），就不算數了。
+    private mutating func forgetMovedHostIds() {
+        let listed = Dictionary(MachineCatalog.merge(rex: hosts, herdr: []).compactMap { m in
+            m.rexAddress.map { (m.key, $0) }
+        }, uniquingKeysWith: { a, _ in a })
+        scannedHostIds = scannedHostIds.filter { listed[$0.key] == $0.value.address }
     }
 
     // MARK: - 每一台
@@ -127,26 +140,26 @@ public struct RexHostsTracker: Sendable {
     }
 
     /// - Returns: 這一次的號碼，回報結果時帶回來。
-    public mutating func scanStarted(_ label: String, now: Date) -> Int {
+    public mutating func scanStarted(_ key: String, now: Date) -> Int {
         lastToken += 1
-        var s = states[MachineCatalog.key(label: label)] ?? State()
+        guard let address = wanted.first(where: { $0.key == key })?.address else { return lastToken }
+        var s = states[key] ?? State(address: address)
         s.lastStartedAt = now
         s.token = lastToken
-        states[MachineCatalog.key(label: label)] = s
+        states[key] = s
         return lastToken
     }
 
-    /// 號碼對不上（中途取消勾選過）就整個丟掉。
-    public mutating func scanned(_ label: String, token: Int,
+    /// 號碼對不上（中途取消勾選過、或位址換了）就整個丟掉。
+    public mutating func scanned(_ key: String, token: Int,
                                  _ r: Result<RexRemoteScan, RexMiss>, now: Date) {
-        let key = MachineCatalog.key(label: label)
         guard var s = states[key], s.token == token else { return }
         s.token = nil
         switch r {
         case .success(let scan):
             s.sessions = scan.sessions
             s.hostId = scan.hostId
-            if let id = scan.hostId { knownHostIds[key] = id }
+            if let id = scan.hostId { scannedHostIds[key] = (s.address, id) }
             s.lastOkAt = now
             s.failure = nil
             s.failures = 0
@@ -166,8 +179,9 @@ public struct RexHostsTracker: Sendable {
         }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// key → 掃到過的 `host_id`。取消勾選之後仍記得（只在記憶體）。
-    private(set) var knownHostIds: [String: String] = [:]
+    /// key → 掃到過的 `host_id` 與當時的位址。取消勾選之後仍記得（只在記憶體）。
+    private var scannedHostIds: [String: (address: String, hostId: String)] = [:]
+    var knownHostIds: [String: String] { scannedHostIds.mapValues(\.hostId) }
 
     /// 勾選的每一台（清單裡有的、連得了的），還沒掃過的也在裡面。
     ///

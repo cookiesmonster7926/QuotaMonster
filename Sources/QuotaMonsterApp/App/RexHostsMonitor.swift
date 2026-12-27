@@ -115,12 +115,12 @@ final class RexHostsMonitor {
         for target in tracker.due(now: now()) {
             // tracker 只給驗證過的位址；這一行是「把字串交給另一個程式」的那一刻，再擋一次。
             guard let argv = RexCommand.remoteScanArguments(address: target.address) else { continue }
-            let label = target.label
-            let running = processes[target.key] ?? RunningProcesses()
-            processes[target.key] = running
-            let token = tracker.scanStarted(label, now: now())
+            let key = target.key
+            let running = processes[key] ?? RunningProcesses()
+            processes[key] = running
+            let token = tracker.scanStarted(key, now: now())
             dispatch(exe, argv, running, RexCommand.remoteTimeout) { monitor, result in
-                monitor.tracker.scanned(label, token: token, RexRemote.read(result), now: monitor.now())
+                monitor.tracker.scanned(key, token: token, RexRemote.read(result), now: monitor.now())
             }
         }
     }

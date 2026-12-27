@@ -196,15 +196,17 @@ struct MachineChecklist: View {
 
     private func row(_ choice: MachineChoice) -> some View {
         let refused = refusal(choice) != nil
+        // 只有「沒勾而且連不了」才停用：勾著的一定要取消得掉。
+        let locked = refused && !choice.isShown
         let name = choice.isThisMac ? "這台 Mac" : choice.name ?? choice.id
         return HStack(spacing: 8) {
             Button { store.setMachine(choice, shown: !choice.isShown) } label: {
                 Image(systemName: choice.isShown ? "checkmark.square" : "square")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(refused ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.primary))
+                    .foregroundStyle(locked ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.primary))
             }
             .buttonStyle(.plain)
-            .disabled(refused)
+            .disabled(locked)
             .accessibilityLabel(name)
             .accessibilityValue(choice.isShown ? "勾" : "沒勾")
             .accessibilityIdentifier("pref.shownMachines.\(choice.id)")

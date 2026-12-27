@@ -54,12 +54,14 @@ public struct MachineCounts: Equatable, Sendable {
     }
 }
 
-/// 勾選清單上的一台（同一個 `host_id` 的已經合成一筆）。
+/// 勾選清單上的一列（看得出是同一台電腦的幾個來源已經併在一起）。
 public struct MachineChoice: Identifiable, Equatable, Sendable {
     public let id: String
     /// 這一筆代表的每一個偏好 key。勾或取消要套到全部。
     public let keys: [String]
-    /// nil 只會發生在這台 Mac、而且 Rex 沒回報名字。
+    /// 每個 key 在它自己那個來源叫什麼 —— 勾的時候記下來（`Preferences.machineNames`）。
+    public let keyNames: [String: String]
+    /// nil 只會發生在這台 Mac、而且 Rex 沒回報名字。同名的幾列後面帶 id 末 4 碼。
     public let name: String?
     public let isThisMac: Bool
     public let isShown: Bool

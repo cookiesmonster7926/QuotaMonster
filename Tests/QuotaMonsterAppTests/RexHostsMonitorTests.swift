@@ -46,7 +46,9 @@ struct RexHostsMonitorTests {
 
     private func ticked(_ keys: String...) -> Preferences {
         var p = Preferences.empty
-        for k in keys { p.setMachine(k, shown: true) }
+        // 寫主機名，換成假清單裡那台的 key。
+        let ids = ["win-desktop": "rex:1", "lab-box": "rex:2", "ssh-box": "rex:3"]
+        for k in keys { p.setMachine(ids[k]!, shown: true) }
         return p
     }
 
