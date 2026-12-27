@@ -281,8 +281,7 @@ struct DataStoreMachinesTests {
         #expect(w.presenter.events.isEmpty)
     }
 
-    @Test("遠端在等你要點亮選單列",
-          .disabled("`glyph` 那一段 07b 同時在改；併入後接 `.adding(blockedSessions:)` 再打開"))
+    @Test("遠端在等你要點亮選單列")
     func remoteWaitingLightsMenuBar() async throws {
         let w = try World { $0.setMachine("win-desktop", shown: true) }
         defer { w.cleanUp() }

@@ -82,12 +82,7 @@ final class DataStore {
     var summary: SessionSummary { SessionSummary(sessions) }
     var glyph: GlyphState {
         // 圖示畫兩條弧最緊的帳號；`usage` 是預設帳號的。只有一個帳號時兩者是同一份。
-        GlyphState.from(usage: accountBoard.map { $0.iconAccount.snapshot } ?? usage,
-                        sessions: sessions, runningAgents: runningAgents,
-                        thresholds: quotaThresholds)
-            // ⚠️ `now` 用 `lastRefresh` 而不是 `Date()` —— 面板那一列也用它，
-            // 兩邊必須對著同一個「現在」，否則鮮度線與選單列會各自衰退。
-            .with(finishGlow: FinishGlow.menuBar(Array(finishes.values), now: lastRefresh))
+        glyph(for: accountBoard.map { $0.iconAccount.snapshot } ?? usage)
     }
 
     private let home: URL

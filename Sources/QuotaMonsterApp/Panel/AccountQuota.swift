@@ -199,10 +199,14 @@ extension DataStore {
         return AccountQuota(board: board, featured: featured, picked: state.pickedByUser)
     }
 
-    /// 用指定的讀數畫那顆標記；session、agent、完成標記與 `glyph` 同一份。
+    /// 用指定的讀數畫那顆標記。選單列的 `glyph` 也走這裡。
     func glyph(for usage: UsageSnapshot?) -> GlyphState {
         GlyphState.from(usage: usage, sessions: sessions, runningAgents: runningAgents,
                         thresholds: quotaThresholds)
+            // 勾選的別台電腦有 session 在等你，一樣要亮。
+            .adding(blockedSessions: machineBoard.remoteCounts.needsYou)
+            // ⚠️ `now` 用 `lastRefresh` 而不是 `Date()` —— 面板那一列也用它，
+            // 兩邊必須對著同一個「現在」，否則鮮度線與選單列會各自衰退。
             .with(finishGlow: FinishGlow.menuBar(Array(finishes.values), now: lastRefresh))
     }
 
