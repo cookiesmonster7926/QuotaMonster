@@ -355,6 +355,8 @@ struct DamagedPreferencesTests {
         bad[field] = [1, 2]
         var without = try object()
         without[field] = nil
+        // 勾選整格壞掉就不知道他取消過哪幾台：遠端一起當關，不連。
+        if field == "shownMachines" { without["showsRemoteSessions"] = false }
 
         let loaded = try #require(try load(bad), "整份被丟掉了")
         // 「解不開」＝「沒寫那一格」。
@@ -362,6 +364,15 @@ struct DamagedPreferencesTests {
         // 額度兩格是一組，少一格另一格本來就不收。
         let gone = field.hasPrefix("quota") ? ["quotaCritical", "quotaTight"] : [field]
         #expect(kept(loaded) == Set(Self.fields).subtracting(gone))
+    }
+
+    @Test("勾選壞一筆：那一筆當沒勾，取消過的照樣是取消")
+    func oneBadMachineKeepsTheOthersHidden() throws {
+        var bad = try object()
+        bad["shownMachines"] = ["herdr:m1": false, "rex:h1": true, "herdr:m2": "x"] as [String: Any]
+        let loaded = try #require(try load(bad))
+        #expect(loaded.shownMachines == ["herdr:m1": false, "rex:h1": true, "herdr:m2": false])
+        #expect(loaded.showsRemoteSessions == true)
     }
 
     @Test("認不得的列舉值（未來版本寫的）不會把關掉的連網開關打開")

@@ -76,7 +76,26 @@ struct QuotaSourceRuleTests {
         #expect(five(true, statusLine: [], claudeJSON: cached) == nil)
     }
 
-    @Test("第一份報表：拿到或沒裝 claude 就不等；其他失敗等重試，最多 90 秒；沒在問就不等")
+    @Test("快取是不是詢問自己造成的：詢問期間到問完後幾秒內是，更晚的不是")
+    func ownWriteBack() {
+        func at(_ s: TimeInterval) -> Date { now.addingTimeInterval(s) }
+        var tracker = UsageReportTracker()
+        #expect(tracker.state(a.id)?.wroteCache(at: now) != true)
+        _ = tracker.next(accounts: [a.id], now: now)
+        #expect(tracker.state(a.id)?.wroteCache(at: at(1)) == true)     // 還在問
+        #expect(tracker.state(a.id)?.wroteCache(at: at(-1)) == false)
+        tracker.finished(a.id, .success(UsageReport(rows: [])), now: at(5))
+        #expect(tracker.state(a.id)?.wroteCache(at: at(1)) == true)
+        #expect(tracker.state(a.id)?.wroteCache(at: at(9)) == true)
+        #expect(tracker.state(a.id)?.wroteCache(at: at(-60)) == true)   // 比報表舊，本來就輸
+        #expect(tracker.state(a.id)?.wroteCache(at: at(60)) == false)
+        // 下一次詢問失敗：不可以把中間那筆算成自己的。
+        _ = tracker.next(accounts: [a.id], now: at(305))
+        tracker.finished(a.id, .failure(.timedOut), now: at(335))
+        #expect(tracker.state(a.id)?.wroteCache(at: at(200)) == false)
+    }
+
+    @Test("第一份報表：拿到或沒裝 claude 就不等；失敗一次等重試、兩次不等；最多 180 秒；沒在問就不等")
     func firstReportWait() {
         func waits(_ state: UsageReportTracker.State?, since: Date?, after seconds: TimeInterval) -> Bool {
             AccountUsage.awaitsFirstReport(state, since: since, now: now.addingTimeInterval(seconds))
@@ -84,13 +103,16 @@ struct QuotaSourceRuleTests {
         var tracker = UsageReportTracker()
         _ = tracker.next(accounts: [a.id], now: now)
         #expect(waits(nil, since: now, after: 0))
-        #expect(waits(tracker.state(a.id), since: now, after: 89))
-        #expect(!waits(tracker.state(a.id), since: now, after: 90))
+        #expect(waits(tracker.state(a.id), since: now, after: 179))
+        #expect(!waits(tracker.state(a.id), since: now, after: 180))
         #expect(!waits(nil, since: nil, after: 0))
         var failed = tracker
         failed.finished(a.id, .failure(.timedOut), now: now)
-        #expect(waits(failed.state(a.id), since: now, after: 89))      // 60 秒後會重試
-        #expect(!waits(failed.state(a.id), since: now, after: 90))
+        #expect(waits(failed.state(a.id), since: now, after: 95))      // 60 秒後會重試
+        _ = failed.next(accounts: [a.id], now: now.addingTimeInterval(60))
+        #expect(waits(failed.state(a.id), since: now, after: 95))      // 重試還在跑
+        failed.finished(a.id, .failure(.timedOut), now: now.addingTimeInterval(90))
+        #expect(!waits(failed.state(a.id), since: now, after: 95))
         var missing = tracker
         missing.finished(a.id, .failure(.notInstalled), now: now)
         #expect(!waits(missing.state(a.id), since: now, after: 1))

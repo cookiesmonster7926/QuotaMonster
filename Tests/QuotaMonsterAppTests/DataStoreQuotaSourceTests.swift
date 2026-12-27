@@ -108,12 +108,26 @@ struct DataStoreQuotaSourceTests {
         store.start()
         defer { store.stop() }
         w.at(1000)
-        try w.anchored(Self.s1, five: 25, seven: 12, anchorAge: 300)
-        try w.claudeJSON(five: 90, seven: 80, fetchedAt: w.now.addingTimeInterval(-100))
+        try w.anchored(Self.s1, five: 25, seven: 12, anchorAge: 597)
+        try w.claudeJSON(five: 90, seven: 80, fetchedAt: w.now.addingTimeInterval(-596))
         w.report([(w.a, 20, 10)], age: 600)
         store.refresh()
         #expect(five(store) == [25])
         #expect(store.usageSource == .statusLine)
+    }
+
+    @Test("使用者自己打了 /usage：比報表晚很多的 ~/.claude.json 照常參加")
+    func muchNewerCacheStillCounts() throws {
+        let w = try World(accounts: 1)
+        defer { w.cleanUp() }
+        let store = w.store()
+        store.start()
+        defer { store.stop() }
+        w.at(3100)
+        try w.claudeJSON(five: 95, seven: 40, fetchedAt: w.now.addingTimeInterval(-60))
+        w.report([(w.a, 20, 10)], age: 3000)
+        store.refresh()
+        #expect(five(store) == [95])
     }
 
     @Test("報表超過一小時：~/.claude.json 照舊參加挑選")
@@ -241,17 +255,51 @@ struct DataStoreQuotaSourceTests {
         #expect(w.history() == ["85/45"])
     }
 
-    @Test("一直沒有結果：最多等 90 秒")
+    /// 每次詢問都逾時，直到第 `successAt` 次。照真的排程走，每 3 秒一拍。
+    @Test("第一次詢問逾時：等到重試的結果，歷史不往回掉、不重跳通知", arguments: [1, 2])
+    func timeoutWaitsForTheRetry(accounts: Int) throws {
+        let w = try World(accounts: accounts)
+        defer { w.cleanUp() }
+        try w.anchored(Self.s1, five: 60, seven: 30, anchorAge: 1200)
+        let (store, presenter) = start(w)
+        defer { store.stop() }
+        var tracker = UsageReportTracker()
+        var asked: [String: Int] = [:]
+        var running: (id: String, ends: TimeInterval)?
+        for second in stride(from: 0.0, through: 170, by: 1) {
+            w.at(second)
+            if let r = running, second >= r.ends {
+                let row = UsageReportRow(kind: .fiveHour, percent: 92,
+                                         resetsAt: w.base.addingTimeInterval(3600), isActive: false)
+                let week = UsageReportRow(kind: .sevenDay, percent: 45,
+                                          resetsAt: w.base.addingTimeInterval(3 * 86400), isActive: false)
+                tracker.finished(r.id, asked[r.id] == 1 ? .failure(.timedOut)
+                                    : .success(UsageReport(rows: [row, week])), now: w.now)
+                running = nil
+            }
+            if running == nil, let id = tracker.next(accounts: w.found.map(\.id), now: w.now) {
+                asked[id, default: 0] += 1
+                running = (id, second + (asked[id] == 1 ? UsageReportCommand.timeout : 5))
+            }
+            w.monitors.last?.onChange?(w.found, tracker)
+            if Int(second) % 3 == 0 { store.refresh() }
+        }
+        #expect(asked.values.allSatisfy { $0 >= 2 })
+        #expect(w.history() == ["92/45"])
+        #expect(presenter.events.isEmpty)
+    }
+
+    @Test("一直沒有結果：最多等 180 秒")
     func waitIsCapped() throws {
         let w = try World(accounts: 1)
         defer { w.cleanUp() }
         try w.anchored(Self.s1, five: 40, seven: 11, anchorAge: 10)
         let (store, _) = start(w)
         defer { store.stop() }
-        w.at(89)
+        w.at(179)
         store.refresh()
         #expect(w.history().isEmpty)
-        w.at(90)
+        w.at(180)
         store.refresh()
         #expect(w.history() == ["40/11"])
     }

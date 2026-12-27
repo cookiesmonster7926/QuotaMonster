@@ -58,19 +58,21 @@ public struct AccountUsage: Equatable, Sendable {
 extension AccountUsage {
 
     /// 報表開著時，歷史與通知記底要等這個帳號的第一份報表；最多等這麼久。
-    /// 要大於 `UsageReportTracker.firstRetry` 加一次詢問的時間。
-    public static let firstReportWait: TimeInterval = 90
+    /// 要蓋過最慢的正常情況：兩個帳號排隊問、第一次都逾時（30 秒），重試各再 30 秒，
+    /// 第二個帳號到 155 秒才有結果。
+    public static let firstReportWait: TimeInterval = 180
 
     /// 第一份報表還沒到。在它之前手上只有狀態列與快取，可能比上次記下的舊 ——
     /// 記下去歷史會往回掉，通知會把同一次變差再喊一次。
     ///
-    /// 詢問失敗照等：剛開機網路常常還沒好，很快會重試。沒裝 `claude` 就不會有報表了，不等。
+    /// 失敗一次照等：剛開機網路常常還沒好，很快會重試；失敗兩次就不等了（下一次要五分鐘）。
+    /// 沒裝 `claude` 不會有報表，不等。
     ///
     /// - Parameter since: 從什麼時候開始問報表；nil ＝ 沒在問，不必等。
     public static func awaitsFirstReport(_ state: UsageReportTracker.State?, since: Date?,
                                          now: Date) -> Bool {
         guard let since, now.timeIntervalSince(since) < firstReportWait else { return false }
-        return state?.report == nil && state?.failure != .notInstalled
+        return state?.report == nil && state?.failure != .notInstalled && (state?.failures ?? 0) < 2
     }
 
     /// 報表的兩個總量也是一筆讀數；一個活的數字都沒有的不算（與 `pick` 同一條）。

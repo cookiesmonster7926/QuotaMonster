@@ -233,8 +233,21 @@ public struct Preferences: Equatable, Sendable, Codable {
         checksForUpdates = field(.checksForUpdates)
         showsRemoteSessions = field(.showsRemoteSessions)
         readsRexStatus = field(.readsRexStatus)
-        shownMachines = field(.shownMachines)
+        // ⚠️ 這一格不可以整格當沒調過：herdr 的機器沒調過就是顯示，取消過的會重新被讀。
+        // 壞的那一筆當沒勾；整格壞掉就不知道他取消過誰，遠端一起當關。
+        let machines: [String: Lenient]? = field(.shownMachines)
+        shownMachines = machines?.mapValues { $0.value ?? false }
+        if machines == nil, c.contains(.shownMachines),
+           (try? c.decodeNil(forKey: .shownMachines)) != true { showsRemoteSessions = false }
         machineNames = field(.machineNames)
+    }
+
+    /// 解不開就是 nil 的一個 Bool，不讓整張表跟著丟掉。
+    private struct Lenient: Decodable {
+        let value: Bool?
+        init(from decoder: Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(Bool.self)
+        }
     }
 
     public static let empty = Preferences()

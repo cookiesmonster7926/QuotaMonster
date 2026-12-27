@@ -21,6 +21,19 @@ public struct UsageReportTracker: Sendable {
         var failures = 0
         var startedAt: Date?
         var finishedAt: Date?
+        /// `report` 那一次詢問是什麼時候結束的。
+        var reportFinishedAt: Date?
+
+        /// 問完之後多久內的回寫還算這次詢問造成的。
+        static let writeBackMargin: TimeInterval = 5
+
+        /// `~/.claude.json` 的這個讀取時間，是不是我們自己問出來的（或比報表還舊）。
+        /// 〔實測〕`/usage` 送出後不到一秒就回寫，那時還沒問完。
+        func wroteCache(at fetched: Date) -> Bool {
+            if let startedAt, startedAt > (finishedAt ?? .distantPast), fetched >= startedAt { return true }
+            guard let reportFinishedAt else { return false }
+            return fetched <= reportFinishedAt.addingTimeInterval(Self.writeBackMargin)
+        }
     }
 
     private var states: [String: State] = [:]
@@ -61,6 +74,7 @@ public struct UsageReportTracker: Sendable {
         case .success(let report):
             state.report = report
             state.readAt = state.startedAt
+            state.reportFinishedAt = now
             state.failure = nil
             state.failures = 0
         case .failure(let failure):

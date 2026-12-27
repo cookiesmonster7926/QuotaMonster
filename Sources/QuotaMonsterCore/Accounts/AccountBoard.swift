@@ -31,10 +31,12 @@ public struct AccountBoard: Equatable, Sendable {
         let onlyOne = ordered.count == 1 && !hadMultipleAccounts
         self.accounts = zip(ordered, names).map { account, name in
             let state = reports.state(account.id)
-            // `/usage` 問完會把同一份寫回 `~/.claude.json`，時間比報表晚一點點。有沒過期的
-            // 報表時快取整個不參加挑選；挑完再丟的話，會連帶丟掉比報表新的狀態列。
-            let reported = AccountUsage.reportTotals(state, now: now)
-                .map { $0.freshness != .expired } ?? false
+            // `/usage` 會把同一份寫回 `~/.claude.json`，時間比報表晚一點點。有沒過期的報表時，
+            // 那一份不參加挑選；挑完再丟的話，會連帶丟掉比報表新的狀態列。晚很多的照常參加
+            // （使用者自己打了 `/usage`）。
+            let reported = (AccountUsage.reportTotals(state, now: now)
+                .map { $0.freshness != .expired } ?? false)
+                && claudeJSON.map { state?.wroteCache(at: $0.fetchedAt) ?? false } ?? false
             // `~/.claude.json` 是預設帳號的檔；只有一個帳號時它就是那一個。
             let own = (account.configDir == nil || onlyOne) && !reported ? claudeJSON : nil
             let selected = UsageSourceSelector.pick(claudeJSON: own,
