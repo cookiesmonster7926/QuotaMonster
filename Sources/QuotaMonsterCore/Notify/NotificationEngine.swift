@@ -18,7 +18,7 @@ public struct QuotaReading: Equatable, Sendable {
 /// 同一個窗口（重置時間相同）裡看過的最高百分比。
 ///
 /// 一個窗口裡用量只會增加，所以往回掉的一定是比較舊的讀數 —— 例如某個 session 關掉之後
-/// 退回上一次的報表。歷史不記它，門檻通知也不把它再漲回來當成一次新的變差。
+/// 退回上一次的報表。歷史把那一格記成不知道，門檻通知不把它再漲回來當成一次新的變差。
 /// ⚠️ 代價：伺服器真的在窗口中途把用量調低時，要到超過原本的最高值才看得出來。
 public struct WindowHighWater: Equatable, Sendable {
     /// 兩個來源給同一個窗口的重置時間不會逐秒相同（報表帶小數、狀態列是整秒）〔推論〕。
@@ -29,12 +29,24 @@ public struct WindowHighWater: Equatable, Sendable {
 
     public init() {}
 
-    /// 有任何一個窗口比同一個窗口看過的最高值低。
-    public func isRollback(_ usage: UsageSnapshot) -> Bool {
-        [(usage.fiveHour, fiveHour), (usage.sevenDay, sevenDay)].contains { new, mark in
-            guard let new, let mark, Self.sameWindow(new, mark) else { return false }
-            return new.percent < mark.percent
+    /// 歷史要記的那一份：比同一個窗口看過的最高值低的那一格拿掉（不知道）。
+    ///
+    /// - Returns: 沒有任何一格比看過的最高值高、也沒有新窗口開始時是 nil ——
+    ///   舊讀數不可以寫出一串只剩空格的點。
+    public func advanced(_ usage: UsageSnapshot) -> UsageSnapshot? {
+        var grew = false
+        func kept(_ new: UsageWindow?, _ mark: UsageWindow?) -> UsageWindow? {
+            guard let new else { return nil }
+            guard let mark, Self.sameWindow(new, mark) else { grew = true; return new }
+            if new.percent > mark.percent { grew = true }
+            return new.percent < mark.percent ? nil : new
         }
+        let five = kept(usage.fiveHour, fiveHour)
+        let seven = kept(usage.sevenDay, sevenDay)
+        guard grew else { return nil }
+        return UsageSnapshot(fiveHour: five, sevenDay: seven, perModel: usage.perModel,
+                             freshness: usage.freshness, fetchedAt: usage.fetchedAt,
+                             hasNoFiveHourWindow: usage.hasNoFiveHourWindow)
     }
 
     public mutating func record(_ usage: UsageSnapshot) {

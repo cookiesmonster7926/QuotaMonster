@@ -338,6 +338,8 @@ struct DataStoreAccountsTests {
         let store = w.store()
         store.start()
         defer { store.stop() }
+        w.reportFailed([w.a, w.b])                       // 第一次詢問有結果了，歷史才開始寫
+        store.refresh()
         #expect(w.history() == ["40/11"])
 
         // 那個 session 關掉了：退回比較舊的報表。
@@ -361,11 +363,14 @@ struct DataStoreAccountsTests {
         let store = w.store()
         store.start()
         defer { store.stop() }
+        w.reportFailed([w.a])
+        store.refresh()
         #expect(w.history() == ["40/11"])
 
         w.found = [ClaudeAccount(configDir: nil, accountUUID: "uuid-acct-c", planName: "Max")]
         w.now = w.base.addingTimeInterval(61)
         try w.payload(Self.s1, five: 5, seven: 2)
+        w.reportFailed(w.found)
         store.refresh()
         #expect(store.usage?.fiveHour?.percent == 5)     // 前提：讀到的是新帳號的
         #expect(w.history() == ["40/11", "5/2"])
@@ -380,6 +385,8 @@ struct DataStoreAccountsTests {
         let store = w.store()
         store.start()
         defer { store.stop() }
+        w.reportFailed([w.a, w.b])
+        store.refresh()
         #expect(w.history() == ["40/11"])
 
         w.report([(w.a, 40, 11), (w.b, 77, 66)])

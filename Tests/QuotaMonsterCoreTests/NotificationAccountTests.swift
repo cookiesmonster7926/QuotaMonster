@@ -115,29 +115,38 @@ struct NotificationAccountTests {
 
     // ── WindowHighWater ───────────────────────────────────────
 
-    @Test("往回掉的判定：同一個窗口才算；新窗口、沒有重置時間、缺數字都不算")
-    func rollbackRule() {
+    @Test("歷史要記的那一份：往回掉的窗口拿掉；沒有任何窗口長高、也沒有新窗口就整筆不要")
+    func historyRule() {
         var w = WindowHighWater()
-        #expect(!w.isRollback(usage(40, seven: 20)))
+        /// `[5 小時, 7 天]`；整筆不記是 nil。
+        func kept(_ u: UsageSnapshot) -> [Int?]? {
+            w.advanced(u).map { [$0.fiveHour?.percent, $0.sevenDay?.percent] }
+        }
+        #expect(kept(usage(40, seven: 20)) == [40, 20])      // 第一次看到
         w.record(usage(40, seven: 20))
-        #expect(!w.isRollback(usage(40, seven: 20)))
-        #expect(!w.isRollback(usage(41, seven: 21)))
-        #expect(w.isRollback(usage(39, seven: 30)))
-        #expect(w.isRollback(usage(50, seven: 19)))
-        #expect(w.isRollback(usage(39, reset5: 3659)))
-        #expect(!w.isRollback(usage(1, reset5: 3661)))
-        #expect(!w.isRollback(usage(nil, seven: 20)))
+        #expect(kept(usage(40, seven: 20)) == nil)           // 兩格都沒長
+        #expect(kept(usage(41, seven: 21)) == [41, 21])
+        #expect(kept(usage(41, seven: 20)) == [41, 20])      // 一格長、一格持平：持平的照記
+        #expect(kept(usage(39, seven: 30)) == [nil, 30])
+        #expect(kept(usage(50, seven: 19)) == [50, nil])
+        #expect(kept(usage(39, seven: 20)) == nil)           // 一格掉、一格持平
+        #expect(kept(usage(39, seven: 19)) == nil)
+        // 重置時間差不到一分鐘算同一個窗口。
+        #expect(kept(usage(39, reset5: 3659)) == nil)
+        #expect(kept(usage(1, reset5: 3661)) == [1, nil])
+        #expect(kept(usage(nil, seven: 20)) == nil)
 
         // 缺了一拍不會忘掉最高值。
         w.record(usage(nil, seven: 25))
-        #expect(w.isRollback(usage(39)))
+        #expect(kept(usage(39)) == nil)
 
+        // 沒有重置時間就分不出是不是同一個窗口，當成新的。
         let undated = UsageSnapshot(fiveHour: UsageWindow(percent: 1, resetsAt: nil), sevenDay: nil,
                                     perModel: [:], freshness: .live, fetchedAt: t0,
                                     hasNoFiveHourWindow: false)
-        #expect(!w.isRollback(undated))
+        #expect(kept(undated) == [1, nil])
         // 沒有重置時間的讀數不可以把記著的窗口洗掉。
         w.record(undated)
-        #expect(w.isRollback(usage(39)))
+        #expect(kept(usage(39)) == nil)
     }
 }

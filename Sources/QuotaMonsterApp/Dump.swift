@@ -108,8 +108,8 @@ enum Dump {
         print(String(repeating: "·", count: 58))
         // 歷史、每日圖、預測記的那一個（預設帳號）。
         let history = board.historyAccount
-        let historyUsage = history.snapshot
-        if let picked = historyUsage {
+        let historyUsage = history?.snapshot
+        if let history, let picked = historyUsage {
             let label = history.snapshotSource == .claudeJSON ? "~/.claude.json（來源 A）"
                                                               : "statusline tee（來源 B）"
             let age = Int(now.timeIntervalSince(picked.fetchedAt))
@@ -146,6 +146,8 @@ enum Dump {
             print(noFiveHour
                   ? "        ↑ 7 天這個數字必須與你狀態列上的 7d 相同。不同就是有 bug。"
                   : "        ↑ 這兩個數字必須與你狀態列上的 5h/7d 相同。不同就是有 bug。")
+        } else if history == nil {
+            print("採用    沒有預設帳號 —— 不記歷史、不畫用量圖、不預測")
         } else {
             print("採用    兩個來源都沒有可用讀數 —— 面板會顯示「—」而不是 0%")
         }

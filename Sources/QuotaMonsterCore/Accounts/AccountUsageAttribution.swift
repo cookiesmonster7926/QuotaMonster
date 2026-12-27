@@ -5,11 +5,13 @@ public enum AccountUsageAttribution {
 
     /// - Parameters:
     ///   - sessionDirs: **還活著的** session → 設定目錄（`SessionAccountResolver`）。
+    ///   - hadMultipleAccounts: 這次執行中看過兩個以上帳號。
     /// - Returns: `ClaudeAccount.id` → 歸給它的 payload。歸不出來的不在任何一格裡。
     public static func assign(accounts: [ClaudeAccount], sessionDirs: [String: ProcessConfigDir],
-                              statusLine: [StatusLinePayload]) -> [String: [StatusLinePayload]] {
-        // 只有一個帳號、也沒有 session 指到別的目錄：不分了，全部是它的。
-        if accounts.count == 1, let only = accounts.first,
+                              statusLine: [StatusLinePayload],
+                              hadMultipleAccounts: Bool) -> [String: [StatusLinePayload]] {
+        // 一直只有一個帳號、也沒有 session 指到別的目錄：不分了，全部是它的。
+        if !hadMultipleAccounts, accounts.count == 1, let only = accounts.first,
            sessionDirs.values.allSatisfy({ $0 == .unknown || matches($0, only) }) {
             return [only.id: statusLine]
         }

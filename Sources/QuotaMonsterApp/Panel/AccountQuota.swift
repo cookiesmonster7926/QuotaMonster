@@ -27,7 +27,7 @@ struct AccountQuota {
     var others: [AccountUsage] { board.accounts.filter { $0.id != featured.id } }
     var isMulti: Bool { board.accounts.count > 1 }
     /// 每日圖與預測的資料是歷史帳號的，大欄是別人時不畫。
-    var showsHistory: Bool { featured.id == board.historyAccount.id }
+    var showsHistory: Bool { featured.id == board.historyAccount?.id }
 
     /// 大欄右上角那句話。面板開著時最緊的可能換人，換了就不再說「目前最緊」。
     var badge: String? {

@@ -13,10 +13,14 @@ public enum UsageSource: Equatable, Sendable {
 public struct SelectedUsage: Equatable, Sendable {
     public let snapshot: UsageSnapshot
     public let source: UsageSource
+    /// 這個年紀有沒有根據。false ＝ 狀態列沒有錨點也沒有見證，年紀只是檔案時間 ——
+    /// 閒置的 session 一直重寫就永遠看起來很新。
+    public let grounded: Bool
 
-    public init(snapshot: UsageSnapshot, source: UsageSource) {
+    public init(snapshot: UsageSnapshot, source: UsageSource, grounded: Bool) {
         self.snapshot = snapshot
         self.source = source
+        self.grounded = grounded
     }
 }
 
@@ -75,30 +79,35 @@ public enum UsageSourceSelector {
                 //
                 // ⚠️〔讀碼〕已知限制：`~/.claude.json` 裡剛過期的 `five_hour` 讀出來就是
                 // nil，沒有「提過」這個訊號，這裡可能誤報（repo 記載那個來源已不再更新）。
-                snapshot(from: picked,
-                         time: effectiveTime(picked, witnessed: witnessed),
-                         noFiveHourAnywhere: groundedTime(picked, witnessed: witnessed) != nil
-                             && !remaining.contains(where: \.mentionsFiveHour)
-                             && claudeJSON?.fiveHour == nil,
-                         now: now)
+                let isGrounded = groundedTime(picked, witnessed: witnessed) != nil
+                return SelectedUsage(
+                    snapshot: snapshot(from: picked,
+                                       time: effectiveTime(picked, witnessed: witnessed),
+                                       noFiveHourAnywhere: isGrounded
+                                           && !remaining.contains(where: \.mentionsFiveHour)
+                                           && claudeJSON?.fiveHour == nil,
+                                       now: now),
+                    source: .statusLine, grounded: isGrounded)
             }
+        // `fetchedAtMs` 是寫進檔案的讀取時間，算有根據。
+        let fromClaudeJSON = claudeJSON.map {
+            SelectedUsage(snapshot: $0, source: .claudeJSON, grounded: true)
+        }
 
-        switch (fromStatusLine, claudeJSON) {
+        switch (fromStatusLine, fromClaudeJSON) {
         case (nil, nil):
             return nil
         case (let s?, nil):
-            return SelectedUsage(snapshot: s, source: .statusLine)
+            return s
         case (nil, let c?):
-            return SelectedUsage(snapshot: c, source: .claudeJSON)
+            return c
         case (let s?, let c?):
             // 過期的不可以贏過沒過期的；兩邊同級才比誰新。
-            let sExpired = s.freshness == .expired
-            let useStatusLine = sExpired == (c.freshness == .expired)
-                ? s.fetchedAt > c.fetchedAt
+            let sExpired = s.snapshot.freshness == .expired
+            let useStatusLine = sExpired == (c.snapshot.freshness == .expired)
+                ? s.snapshot.fetchedAt > c.snapshot.fetchedAt
                 : !sExpired
-            return useStatusLine
-                ? SelectedUsage(snapshot: s, source: .statusLine)
-                : SelectedUsage(snapshot: c, source: .claudeJSON)
+            return useStatusLine ? s : c
         }
     }
 

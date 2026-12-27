@@ -57,6 +57,38 @@ public struct AccountUsage: Equatable, Sendable {
 
 extension AccountUsage {
 
+    /// 報表開著時，歷史與通知記底要等這個帳號的第一份報表；最多等這麼久。
+    /// 要大於 `UsageReportTracker.firstRetry` 加一次詢問的時間。
+    public static let firstReportWait: TimeInterval = 90
+
+    /// 第一份報表還沒到。在它之前手上只有狀態列與快取，可能比上次記下的舊 ——
+    /// 記下去歷史會往回掉，通知會把同一次變差再喊一次。
+    ///
+    /// 詢問失敗照等：剛開機網路常常還沒好，很快會重試。沒裝 `claude` 就不會有報表了，不等。
+    ///
+    /// - Parameter since: 從什麼時候開始問報表；nil ＝ 沒在問，不必等。
+    public static func awaitsFirstReport(_ state: UsageReportTracker.State?, since: Date?,
+                                         now: Date) -> Bool {
+        guard let since, now.timeIntervalSince(since) < firstReportWait else { return false }
+        return state?.report == nil && state?.failure != .notInstalled
+    }
+
+    /// 報表的兩個總量也是一筆讀數；一個活的數字都沒有的不算（與 `pick` 同一條）。
+    static func reportTotals(_ state: UsageReportTracker.State?, now: Date) -> UsageSnapshot? {
+        func total(_ kind: UsageReportRow.Kind) -> UsageWindow? {
+            guard let row = state?.report?.rows.first(where: { $0.kind == kind }),
+                  let percent = row.percent,
+                  WindowExpiry.accepts(resetsAt: row.resetsAt, now: now) else { return nil }
+            return UsageWindow(percent: percent, resetsAt: row.resetsAt)
+        }
+        let five = total(.fiveHour)
+        let seven = total(.sevenDay)
+        guard let readAt = state?.readAt, five != nil || seven != nil else { return nil }
+        return UsageSnapshot(fiveHour: five, sevenDay: seven, perModel: [:],
+                             freshness: ClaudeJSONUsageReader.freshness(fetchedAt: readAt, now: now),
+                             fetchedAt: readAt, hasNoFiveHourWindow: false)
+    }
+
     /// - Parameters:
     ///   - state: 這個帳號的報表狀態。
     ///   - selected: 這個帳號歸戶後 `UsageSourceSelector.pick` 的結果。
@@ -69,33 +101,20 @@ extension AccountUsage {
         func live(_ window: UsageWindow?) -> UsageWindow? {
             window.flatMap { WindowExpiry.accepts(resetsAt: $0.resetsAt, now: now) ? $0 : nil }
         }
-        func window(_ row: UsageReportRow?) -> UsageWindow? {
-            guard let row, let percent = row.percent else { return nil }
-            return live(UsageWindow(percent: percent, resetsAt: row.resetsAt))
-        }
-        func total(_ kind: UsageReportRow.Kind) -> UsageReportRow? {
-            report?.rows.first { $0.kind == kind }
-        }
-
-        // 報表的兩個總量也是一筆讀數；一個數字都沒有的不算（與 `pick` 同一條）。
-        var fromReport: UsageSnapshot?
-        let reportFive = window(total(.fiveHour))
-        let reportSeven = window(total(.sevenDay))
-        if let readAt, let reportFreshness, reportFive != nil || reportSeven != nil {
-            fromReport = UsageSnapshot(fiveHour: reportFive, sevenDay: reportSeven, perModel: [:],
-                                       freshness: reportFreshness, fetchedAt: readAt,
-                                       hasNoFiveHourWindow: false)
-        }
+        let fromReport = reportTotals(state, now: now)
 
         // 整份取一邊。比法與 `UsageSourceSelector.pick` 挑兩個來源時相同：
-        // 過期的贏不過沒過期的，同級比誰新。
+        // 過期的贏不過沒過期的，同級比誰新。多一條：年紀沒有根據的贏不過沒過期的報表。
         var pickedWins = false
-        if let picked = selected?.snapshot {
+        if let selected {
+            let picked = selected.snapshot
             if let fromReport {
                 let expired = picked.freshness == .expired
-                pickedWins = expired == (fromReport.freshness == .expired)
+                let reportExpired = fromReport.freshness == .expired
+                pickedWins = expired == reportExpired
                     ? picked.fetchedAt > fromReport.fetchedAt
                     : !expired
+                if !selected.grounded, !reportExpired { pickedWins = false }
             } else {
                 pickedWins = true
             }

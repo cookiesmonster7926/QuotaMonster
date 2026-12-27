@@ -523,6 +523,11 @@ final class DataStore {
     @ObservationIgnored private var reports = UsageReportTracker()
     @ObservationIgnored private var accounts: [ClaudeAccount] = []
     @ObservationIgnored private var accountsFoundAt: Date?
+    /// 這次執行中看過兩個以上帳號（見 `AccountBoard`）。
+    @ObservationIgnored private var hadMultipleAccounts = false
+    /// app 啟動時開始問報表的時間；nil ＝ 不必等（報表關著，或跑到一半關過）。
+    /// 跑到一半才打開的不算：那時歷史的最高值與通知的底都已經有了。
+    @ObservationIgnored private var reportsSince: Date?
     /// 時間序列在每個窗口裡收過的最高值。歷史帳號換了就重來。
     @ObservationIgnored private var historyWater: (account: String, water: WindowHighWater)?
     @ObservationIgnored private var syntheticAccounts = false
@@ -554,6 +559,13 @@ final class DataStore {
         usageReportMonitor?.stop()
         usageReportMonitor = nil
         reports = UsageReportTracker()
+        reportsSince = nil
+    }
+
+    /// 這個帳號的歷史與通知記底還要不要等第一份報表。沒找到的帳號監視器不會問，不等。
+    private func awaitsFirstReport(_ id: String, now: Date) -> Bool {
+        accounts.contains { $0.id == id }
+            && AccountUsage.awaitsFirstReport(reports.state(id), since: reportsSince, now: now)
     }
 
     /// 帳號額度與 session 歸屬的組法。app、`--dump`、`--trace-alerts` 同一支。
@@ -561,12 +573,14 @@ final class DataStore {
         accounts: [ClaudeAccount], sessions: [LiveSession],
         origin: (ClaudeSession) -> SessionOrigin, resolver: inout SessionAccountResolver,
         statusLine: [StatusLinePayload], witnessed: [String: Date], claudeJSON: UsageSnapshot?,
-        reports: UsageReportTracker, nicknames: [String: String], now: Date
+        reports: UsageReportTracker, nicknames: [String: String],
+        hadMultipleAccounts: Bool = false, now: Date
     ) -> (board: AccountBoard, sessionAccounts: [String: String]) {
         let dirs = resolver.resolve(sessions, origin: origin)
         let board = AccountBoard(accounts: accounts, sessionDirs: dirs, statusLine: statusLine,
                                  witnessed: witnessed, claudeJSON: claudeJSON, reports: reports,
-                                 nicknames: nicknames, now: now)
+                                 nicknames: nicknames, hadMultipleAccounts: hadMultipleAccounts,
+                                 now: now)
         // 「哪個資料夾是哪個帳號」只有 `AccountUsageAttribution` 一處知道：拿每個判得出目錄的
         // session 當一份空的 payload 問它。判不出的不給它 —— 單帳號時它會把全部收走。
         let probes = dirs.filter { $0.value != .unknown }.map {
@@ -575,7 +589,8 @@ final class DataStore {
         }
         var ids: [String: String] = [:]
         for (account, mine) in AccountUsageAttribution.assign(
-            accounts: board.accounts.map(\.account), sessionDirs: dirs, statusLine: probes) {
+            accounts: board.accounts.map(\.account), sessionDirs: dirs, statusLine: probes,
+            hadMultipleAccounts: hadMultipleAccounts) {
             for case let session? in mine.map(\.sessionId) { ids[session] = account }
         }
         return (board, ids)
@@ -603,6 +618,7 @@ final class DataStore {
             }
             accounts = found
             accountsFoundAt = now
+            if found.count > 1 { hadMultipleAccounts = true }
         }
         let readings = AccountReadings(statusLine: payloads, witnessed: witnessed,
                                        claudeJSON: claudeJSON, reports: reports, now: now)
@@ -616,7 +632,8 @@ final class DataStore {
             accounts: accounts, sessions: localSessions,
             origin: { placed[$0.sessionId]?.origin ?? .unknown }, resolver: &accountResolver,
             statusLine: r.statusLine, witnessed: r.witnessed, claudeJSON: r.claudeJSON,
-            reports: r.reports, nicknames: preferences.accountNicknames ?? [:], now: r.now)
+            reports: r.reports, nicknames: preferences.accountNicknames ?? [:],
+            hadMultipleAccounts: hadMultipleAccounts, now: r.now)
         if state.board != accountBoard { accountBoard = state.board }
         if state.sessionAccounts != sessionAccounts { sessionAccounts = state.sessionAccounts }
         followHistoryAccount(state.board)
@@ -630,9 +647,10 @@ final class DataStore {
     }
 
     /// `usage`／`usageSource` 是歷史帳號（預設帳號）的那一份：歷史、每日圖、預測、心跳都跟著它。
+    /// 預設帳號不在時是 nil，那幾樣整個沒有。
     private func followHistoryAccount(_ board: AccountBoard) {
-        usage = board.historyAccount.snapshot
-        switch board.historyAccount.snapshotSource {
+        usage = board.historyAccount?.snapshot
+        switch board.historyAccount?.snapshotSource {
         case .statusLine: usageSource = .statusLine
         case .claudeJSON: usageSource = .claudeJSON
         // 報表沒有自己的 `UsageSource`：註腳只寫年齡，不冒充另外兩個。
@@ -640,16 +658,18 @@ final class DataStore {
         }
     }
 
-    /// 時間序列只收歷史帳號的、來自狀態列或報表的讀數；同一個窗口裡往回掉的不收
-    /// （關掉 session 會退回比較舊的報表值）。
+    /// 時間序列只收歷史帳號的、來自狀態列或報表的讀數；同一個窗口裡往回掉的那一格記成
+    /// 不知道（關掉 session 會退回比較舊的報表值）。第一份報表到之前不寫。
     private func recordSample(now: Date) {
         guard recordsHistory, let account = accountBoard?.historyAccount,
+              !awaitsFirstReport(account.id, now: now),
               account.snapshotSource == .statusLine || account.snapshotSource == .report,
-              let snapshot = account.snapshot, let sample = UsageSample(snapshot, at: now)
+              let snapshot = account.snapshot
         else { return }
         var water = historyWater.flatMap { $0.account == account.id ? $0.water : nil }
             ?? WindowHighWater()
-        guard !water.isRollback(snapshot) else { return }
+        guard let fresh = water.advanced(snapshot), let sample = UsageSample(fresh, at: now)
+        else { return }
         water.record(snapshot)
         historyWater = (account.id, water)
         // 數字沒變就不寫 —— 三秒輪詢一天會問兩萬多次。
@@ -785,6 +805,8 @@ final class DataStore {
         // 它只說「這裡是一次執行的起點」。
         watchLog.append(WatchLog.Mark(at: Date(), kind: .boot), to: watchLogFile)
         lastWatchMark = Date()
+        // 要在第一次 `refresh()` 之前：那一拍監視器還沒建，也不可以寫歷史或記底。
+        if preferences.usageReportOn { reportsSince = clock() }
         recordsHistory = true
         deliversNotifications = true
         detectsCompletions = true
@@ -1023,8 +1045,10 @@ final class DataStore {
 
         // 通知在這裡驅動：這是這一拍裡 usage / sessions / trees 全部一致的第一個點。
         if deliversNotifications {
-            let input = NotificationInput(sessions: sessions, trees: trees,
-                                          quotas: accountBoard.map(Self.quotaReadings) ?? [],
+            // 還在等第一份報表的帳號不交出去：拿舊讀數記底，報表一到就像變差了一次。
+            let quotas = (accountBoard.map(Self.quotaReadings) ?? [])
+                .filter { !awaitsFirstReport($0.key, now: now) }
+            let input = NotificationInput(sessions: sessions, trees: trees, quotas: quotas,
                                           presence: ScreenPresence.snapshot())
             notifier.update(input, now: now)
             for event in notifier.flush(now: now) {

@@ -12,10 +12,12 @@ public struct AccountBoard: Equatable, Sendable {
     ///   - sessionDirs: 還活著的 session → 設定目錄。
     ///   - witnessed: `ReadingWitness` 看**全部** payload 的結果。
     ///   - claudeJSON: `~/.claude.json` 的讀數。
+    ///   - hadMultipleAccounts: 這次執行中看過兩個以上帳號。之後就算只剩一個，也不把認不出
+    ///     是誰的讀數全部歸給它 —— 那裡面可能有不見的那個帳號的數字。
     public init(accounts: [ClaudeAccount], sessionDirs: [String: ProcessConfigDir],
                 statusLine: [StatusLinePayload], witnessed: [String: Date],
                 claudeJSON: UsageSnapshot?, reports: UsageReportTracker,
-                nicknames: [String: String], now: Date) {
+                nicknames: [String: String], hadMultipleAccounts: Bool = false, now: Date) {
         let found = accounts.isEmpty
             ? [ClaudeAccount(configDir: nil, accountUUID: nil, planName: nil)]
             : accounts
@@ -23,16 +25,23 @@ public struct AccountBoard: Equatable, Sendable {
             ($0.configDir?.lastPathComponent ?? "") < ($1.configDir?.lastPathComponent ?? "")
         }
         let assigned = AccountUsageAttribution.assign(accounts: ordered, sessionDirs: sessionDirs,
-                                                      statusLine: statusLine)
+                                                      statusLine: statusLine,
+                                                      hadMultipleAccounts: hadMultipleAccounts)
         let names = AccountUsageName.names(for: ordered, nicknames: nicknames)
+        let onlyOne = ordered.count == 1 && !hadMultipleAccounts
         self.accounts = zip(ordered, names).map { account, name in
+            let state = reports.state(account.id)
+            // `/usage` 問完會把同一份寫回 `~/.claude.json`，時間比報表晚一點點。有沒過期的
+            // 報表時快取整個不參加挑選；挑完再丟的話，會連帶丟掉比報表新的狀態列。
+            let reported = AccountUsage.reportTotals(state, now: now)
+                .map { $0.freshness != .expired } ?? false
             // `~/.claude.json` 是預設帳號的檔；只有一個帳號時它就是那一個。
-            let own = account.configDir == nil || ordered.count == 1 ? claudeJSON : nil
+            let own = (account.configDir == nil || onlyOne) && !reported ? claudeJSON : nil
             let selected = UsageSourceSelector.pick(claudeJSON: own,
                                                     statusLine: assigned[account.id] ?? [],
                                                     witnessed: witnessed, now: now)
             return AccountUsage.make(account: account, name: name,
-                                     state: reports.state(account.id), selected: selected, now: now)
+                                     state: state, selected: selected, now: now)
         }
     }
 
@@ -65,8 +74,9 @@ public struct AccountBoard: Equatable, Sendable {
         accounts.first { $0.id == pinned } ?? tightest
     }
 
-    /// 歷史、每日圖、預測記的那一個：預設帳號（現有的歷史檔就是它的），沒有就第一個。
-    public var historyAccount: AccountUsage {
-        accounts.first { $0.account.configDir == nil } ?? accounts[0]
+    /// 歷史、每日圖、預測記的那一個：預設帳號（歷史檔是它的）。它不在就是 nil ——
+    /// 別的帳號寫進同一份檔的話，之後分不開。
+    public var historyAccount: AccountUsage? {
+        accounts.first { $0.account.configDir == nil }
     }
 }

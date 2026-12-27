@@ -361,14 +361,14 @@ struct AccountBoardTests {
         #expect(out.featured(pinned: nil).id == b.id)
     }
 
-    @Test("歷史只記預設帳號，不跟著最緊的換人")
+    @Test("歷史只記預設帳號，不跟著最緊的換人；預設帳號不在就沒有")
     func historyAccount() {
         let out = board([a, b], reports: tracker([(a, 20, [row(.sevenDay, 4)]),
                                                   (b, 10, [row(.sevenDay, 90)])]))
         #expect(out.tightest.id == b.id)
-        #expect(out.historyAccount.id == a.id)
+        #expect(out.historyAccount?.id == a.id)
         let c = ClaudeAccount(configDir: URL(fileURLWithPath: "/tmp/qm-home/.claude-acct-c"),
                               accountUUID: "uuid-c", planName: nil)
-        #expect(board([c, b]).historyAccount.id == b.id)
+        #expect(board([c, b]).historyAccount == nil)
     }
 }
