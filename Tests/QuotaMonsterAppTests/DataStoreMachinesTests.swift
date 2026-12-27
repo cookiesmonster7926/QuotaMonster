@@ -20,6 +20,8 @@ struct DataStoreMachinesTests {
     private final class Fake: @unchecked Sendable {
         private let lock = NSLock()
         private var log: [[String]] = []
+        /// `rex hosts` 的離開碼；非 0 ＝ 清單讀不到。
+        var hostsExit: Int32 = 0
         var calls: [[String]] { lock.withLock { log } }
         var remoteScans: Int { calls.filter { $0.contains("-S") }.count }
         var herdrReads: Int { calls.filter { $0.contains("--machine") }.count }
@@ -36,7 +38,8 @@ struct DataStoreMachinesTests {
             } else {
                 json = #"[{"id":"m1","label":"LAB-BOX","enabled":true}]"#
             }
-            return HerdrRun(exitCode: 0, stdout: Data(json.utf8), stderr: Data(),
+            return HerdrRun(exitCode: args.contains("hosts") ? hostsExit : 0,
+                            stdout: Data(json.utf8), stderr: Data(),
                             timedOut: false, launchFailed: false)
         }
     }
@@ -158,6 +161,20 @@ struct DataStoreMachinesTests {
         try await waitUntil { s.machineBoard.sessions.count == 1 }
     }
 
+    @Test("start()：rex hosts 讀不到，勾的那台仍看得到原因，一次都不 -S")
+    func listFailureReachesTheBoard() async throws {
+        let w = try World { $0.setMachine("win-desktop", shown: true) }
+        defer { w.cleanUp() }
+        w.fake.hostsExit = 4
+        let s = w.store()
+        s.start()
+        defer { s.stop() }
+        try await waitUntil { !s.machineBoard.offline.isEmpty }
+        #expect(s.machineBoard.offline.map(\.caption) == ["讀不到 Rex 的電腦清單"])
+        #expect(s.machineBoard.missing.map(\.id) == ["win-desktop"])
+        #expect(w.fake.remoteScans == 0)
+    }
+
     @Test("本機掃描的 host_id 交給遠端那邊：同一台不重複算")
     func localHostIdIsForwarded() async throws {
         let w = try World { $0.setMachine("win-desktop", shown: true) }
@@ -181,6 +198,7 @@ struct DataStoreMachinesTests {
         try await waitUntil { s.machineBoard.sessions.count == 1 }
         s.setReadsRexStatus(false)
         #expect(s.rexHosts == nil)
+        #expect(s.machineBoard.offline.map(\.caption) == ["Rex 狀態讀取關著"])
         #expect(w.hosts.first?.onChange == nil)
         s.setReadsRexStatus(true)
         #expect(w.hosts.count == 2)

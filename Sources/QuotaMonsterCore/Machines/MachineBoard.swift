@@ -18,6 +18,10 @@ public enum MachineState: Equatable, Sendable {
     case unreachable(lastSeenAt: Date)
     /// 試過、一次都沒讀到。
     case neverRead
+    /// 勾了，但電腦清單讀成功過、裡面沒有這台。
+    case notListed
+    /// 勾了，但電腦清單一次都沒讀成功（原因給人看）。
+    case noList(String)
 }
 
 public struct MachineCounts: Equatable, Sendable {
@@ -79,6 +83,22 @@ public struct RemoteSessionRow: Identifiable, Equatable, Sendable {
     public let status: RemoteStatus
     public let lastReadAt: Date
 
+    /// 顯示用的標題。nil ＝ 沒有標題（剝完是空的也算）。
+    public var displayTitle: String? { Self.displayTitle(title) }
+
+    /// 終端機標題開頭的轉圈圈與狀態點。
+    private static let spinners = Set("✳✴✶✷✸✹✺✻✼✽✢✣✤✥∗*·•●○◐◓◑◒".unicodeScalars)
+
+    public static func displayTitle(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let rest = raw.unicodeScalars.drop { s in
+            spinners.contains(s) || (0x2800...0x28FF).contains(s.value)
+                || s.value == 0xFE0E || s.value == 0xFE0F || s.properties.isWhitespace
+        }
+        let text = String(String.UnicodeScalarView(rest))
+        return text.isEmpty ? nil : text
+    }
+
     /// 分區用。遠端拿不到回覆標記與閒置時間。
     public var summary: PanelRowSummary {
         PanelRowSummary(id: id, status: status == .working ? .busy : .idle,
@@ -87,7 +107,8 @@ public struct RemoteSessionRow: Identifiable, Equatable, Sendable {
     }
 }
 
-/// 勾了但讀不到的一台：面板出一行，它的 session 不列。
+/// 勾了但讀不到的：面板出一行，它的 session 不列。
+/// 電腦清單讀不到時，看不到的那幾台合成一行（原因是同一個）。
 public struct MachineNotice: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
@@ -98,6 +119,8 @@ public struct MachineNotice: Identifiable, Equatable, Sendable {
 /// 勾選清單、遠端的列、讀不到的那幾台、計數 —— 全部從同一次合併算出來。
 public struct MachineBoard: Equatable, Sendable {
     public let choices: [MachineChoice]
+    /// 勾了、但沒有任何清單講得出它在哪的那幾台。偏好清單接在 `choices` 後面畫。
+    public let missing: [MachineChoice]
     public let sessions: [RemoteSessionRow]
     public let offline: [MachineNotice]
 

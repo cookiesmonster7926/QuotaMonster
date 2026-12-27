@@ -477,13 +477,14 @@ struct PreferencesView: View {
     }
 }
 
-/// 電腦勾選清單：`MachineBoard.choices` 一台一行。
+/// 電腦勾選清單：`MachineBoard` 的 `choices` 與 `missing` 一台一行。
 struct MachineChecklist: View {
     let store: DataStore
 
     var body: some View {
+        let board = store.machineBoard
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(store.machineBoard.choices) { row($0) }
+            ForEach(board.choices + board.missing) { row($0) }
         }
     }
 
@@ -499,6 +500,8 @@ struct MachineChecklist: View {
         case .off:                     return "沒勾，不連"
         case .unsupported(let reason): return reason
         case .loading:                 return "讀取中"
+        case .notListed:               return "清單裡沒有"
+        case .noList(let why):         return why
         case .ok, .unreachable, .neverRead:
             return choice.source == .herdr ? "經 herdr 連線" : "經 Rex 連線"
         }
@@ -507,6 +510,7 @@ struct MachineChecklist: View {
     private func warning(_ choice: MachineChoice) -> String? {
         switch choice.state {
         case .unreachable, .neverRead: return "連不上"
+        case .notListed, .noList:      return "看不到"
         default:                       return nil
         }
     }

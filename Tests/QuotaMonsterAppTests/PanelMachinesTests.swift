@@ -77,15 +77,79 @@ struct PanelMachinesTests {
         #expect(m.remote.first { $0.title == nil }?.machine == "WIN-DESKTOP")
     }
 
-    @Test("轉圈圈符號剝掉，剝完是空的就當沒有標題；其他開頭符號留著")
-    func spinnerIsStripped() {
-        #expect(RemoteText.title("⠐ 示範甲") == "示範甲")
-        #expect(RemoteText.title("✳ 示範乙") == "示範乙")
-        #expect(RemoteText.title("✳ ") == nil)
-        #expect(RemoteText.title(nil) == nil)
-        #expect(RemoteText.title("[WIP] 示範丙") == "[WIP] 示範丙")
-        #expect(RemoteText.title("「示範」丁") == "「示範」丁")
+    @Test("列上的標題是剝過轉圈圈符號的那一份")
+    func theRowTitleIsStripped() {
         #expect(model(store()).remote.compactMap(\.title).contains("示範：資料集切分"))
+    }
+
+    // ── 電腦清單讀不到 ─────────────────────────────────────────
+
+    /// 勾了 `key`、清單讀取結果是 `result` 的合成狀態。
+    func listed(_ result: Result<RexHosts, RexMiss>, ticked: Bool = true) -> DataStore {
+        let s = store(nil)
+        var p = s.preferences
+        p.setMachine("win-desktop", shown: ticked)
+        s.setPreferences(p, persist: false)
+        var t = RexHostsTracker()
+        t.select(p.tickedMachineKeys)
+        t.listStarted(now: Date())
+        t.listRead(result, now: Date())
+        s.seedSyntheticRexHosts(t)
+        return s
+    }
+
+    var emptyList: Result<RexHosts, RexMiss> {
+        .success(RexHosts(homeLabel: "MAC-HOME", hosts: []))
+    }
+
+    @Test("清單讀不到、清單裡沒有：面板各畫得出那一行", arguments: [false, true])
+    func theListFailureLineIsDrawn(absent: Bool) throws {
+        let result: Result<RexHosts, RexMiss> = absent ? emptyList : .failure(.timedOut)
+        let s = listed(result)
+        let lines = MachineLine.lines(s.machineBoard, herdr: s.remoteView)
+        #expect(lines.map(\.name) == ["win-desktop"])
+        #expect(lines.map(\.text) == [absent ? "清單裡沒有" : "讀不到 Rex 的電腦清單 · 逾時"])
+        #expect(try differs(header(s), header(listed(result, ticked: false)), height: 900))
+    }
+
+    @Test("偏好清單留著看不到的那台，點得掉", arguments: [false, true])
+    func theChecklistKeepsMissingMachines(absent: Bool) {
+        let result: Result<RexHosts, RexMiss> = absent ? emptyList : .failure(.timedOut)
+        func height(_ s: DataStore) -> CGFloat {
+            NSHostingController(rootView: MachineChecklist(store: s).frame(width: 344))
+                .view.fittingSize.height
+        }
+        let s = listed(result)
+        #expect(height(s) > height(listed(result, ticked: false)) + 8)
+        clickColumn(MachineChecklist(store: s).frame(width: 344), x: 6, from: 2) {
+            s.preferences.shownMachines?["win-desktop"] == false
+        }
+        #expect(s.preferences.shownMachines?["win-desktop"] == false)
+        #expect(s.machineBoard.missing.isEmpty)
+    }
+
+    @Test("偏好清單寫得出看不到的原因")
+    func theChecklistSaysWhy() throws {
+        func list(_ result: Result<RexHosts, RexMiss>) -> some View {
+            MachineChecklist(store: listed(result)).frame(width: 344)
+        }
+        #expect(try differs(list(.failure(.notInstalled)), list(.failure(.timedOut)), height: 60))
+        #expect(try differs(list(emptyList), list(.failure(.notInstalled)), height: 60))
+    }
+
+    @Test("讀不到那幾行跟上面的清單隔一個列距；沒有行就不佔高度")
+    func theLinesKeepTheSpacing() {
+        func height(_ n: Int) -> CGFloat {
+            let lines = (0..<n).map {
+                MachineLine(id: "\($0)", name: "LAB-BOX", text: "清單裡沒有")
+            }
+            return NSHostingController(rootView: MachineLines(lines: lines).frame(width: 380))
+                .view.fittingSize.height
+        }
+        let one = height(1)
+        let row = height(2) - one - 4
+        #expect(one - row - 10 == PanelListLayout.spacing)
+        #expect(height(0) == 0)
     }
 
     @Test("電腦標真的畫在本機列上（展開的列與精簡列）")

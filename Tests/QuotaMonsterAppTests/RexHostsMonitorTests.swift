@@ -17,6 +17,8 @@ struct RexHostsMonitorTests {
         private var log: [[String]] = []
         /// argv 裡有這個字時卡住，直到測試放行。
         var stuck: String?
+        /// 找不找得到 rex。
+        var installed = true
         let release = DispatchSemaphore(value: 0)
 
         var calls: [[String]] { lock.withLock { log } }
@@ -52,7 +54,7 @@ struct RexHostsMonitorTests {
         RexHostsMonitor(
             home: FileManager.default.temporaryDirectory.appendingPathComponent("qm-hosts-\(UUID().uuidString)"),
             tick: 1000,
-            find: { _ in URL(fileURLWithPath: "/nonexistent/rex") },
+            find: { _ in fake.installed ? URL(fileURLWithPath: "/nonexistent/rex") : nil },
             run: { _, args, _, _, _ in fake.run(args) },
             now: { clock.now })
     }
@@ -82,6 +84,27 @@ struct RexHostsMonitorTests {
         try await tick(m, clock, 13)
         #expect(fake.listCalls >= 2)
         #expect(fake.targets == [])
+    }
+
+    @Test("沒裝 Rex：說得出來、只通知一次；裝了就接得上")
+    func notInstalledIsReported() async throws {
+        let fake = Fake(), clock = Clock()
+        fake.installed = false
+        let m = make(fake, clock)
+        m.setPreferences(ticked("win-desktop"))
+        var changes = 0
+        m.onChange = { _ in changes += 1 }
+        m.start()
+        defer { m.stop() }
+        #expect(m.tracker.listFailure == .notInstalled)
+        m.poll()
+        #expect(changes == 1)
+        #expect(fake.calls.isEmpty)
+
+        fake.installed = true
+        m.poll()
+        try await waitUntil { m.tracker.hosts != nil }
+        #expect(m.tracker.listFailure == nil)
     }
 
     @Test("只連勾的那一台，用 https 位址與遠端腳本；取消勾選之後一次都不再連")

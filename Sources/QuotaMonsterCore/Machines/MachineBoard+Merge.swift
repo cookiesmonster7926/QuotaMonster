@@ -87,8 +87,13 @@ extension MachineBoard {
                             caption: "連不上 · \(RemoteWords.ago(now.timeIntervalSince(seen)))最後看到"))
                     } else {
                         state = .neverRead
-                        offline.append(MachineNotice(id: lead.key, name: name, state: state,
-                                                     caption: "還沒讀到 · 連不上"))
+                        // herdr 那邊說得出是逾時還是讀不懂；它整個沒在跑的那一句另外有一行。
+                        let why = herdrDown ? nil : viaHerdr.first {
+                            MachineCatalog.key(label: $0.info.label) == lead.key
+                        }?.failure
+                        offline.append(MachineNotice(
+                            id: lead.key, name: name, state: state,
+                            caption: "還沒讀到 · \(why.map(RemoteWords.reason) ?? "連不上")"))
                     }
                 }
             }
@@ -111,9 +116,56 @@ extension MachineBoard {
             choices.append(MachineChoice(id: lead.key, keys: keys, name: name, isThisMac: false,
                                          isShown: shown, source: source, state: state, counts: counts))
         }
+        // ── 勾了、但沒有任何清單講得出它在哪 ──
+        // 這台 Mac 的名字不算（它併在第一筆裡）。
+        let home = rex?.hosts?.homeLabel.map { MachineCatalog.key(label: $0) }
+        let known = Set(entries.map(\.key) + [home].compactMap { $0 })
+        let gone: MachineState
+        if let herdr, herdr.listState == nil {
+            gone = .loading                       // herdr 的清單還沒讀完，可能在那裡
+        } else if !preferences.rexStatusOn {
+            gone = .noList("Rex 狀態讀取關著")
+        } else if rex?.hosts != nil {
+            gone = .notListed
+        } else if let miss = rex?.listFailure {
+            gone = .noList(Self.listCaption(miss))
+        } else {
+            gone = .loading                       // 第一次還沒讀完
+        }
+        let missing = preferences.tickedMachineKeys.subtracting(known).sorted().map { key in
+            MachineChoice(id: key, keys: [key], name: key, isThisMac: false, isShown: true,
+                          source: nil, state: gone, counts: nil)
+        }
+        switch gone {
+        case .notListed:
+            offline += missing.map {
+                MachineNotice(id: $0.id, name: $0.id, state: gone, caption: "清單裡沒有")
+            }
+        case .noList(let why) where !missing.isEmpty:
+            let one = missing.count == 1
+            offline.append(MachineNotice(id: one ? missing[0].id : "rex-list",
+                                         name: one ? missing[0].id : "\(missing.count) 台電腦",
+                                         state: gone, caption: why))
+        default:
+            break
+        }
+
         self.choices = choices
+        self.missing = missing
         self.sessions = rows
         self.offline = offline
+    }
+
+    /// 電腦清單讀不到時的那一句。沒裝 Rex 是另一回事，分開講。
+    private static func listCaption(_ miss: RexMiss) -> String {
+        let head = "讀不到 Rex 的電腦清單"
+        switch miss {
+        case .notInstalled: return "沒裝 Rex"
+        case .timedOut:     return head + " · 逾時"
+        case .unreadable:   return head + " · 回應讀不懂"
+        case .launchFailed: return head + " · 執行不了 rex"
+        case .failed:       return head
+        }
     }
 }
 

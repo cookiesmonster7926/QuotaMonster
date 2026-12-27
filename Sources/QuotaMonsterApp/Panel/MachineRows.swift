@@ -6,7 +6,7 @@ struct RemoteListItem {
     let row: RemoteSessionRow
     var machine: String? = nil
     var id: String { row.id }
-    var title: String? { RemoteText.title(row.title) }
+    var title: String? { row.displayTitle }
 }
 
 /// 清單上的一列：這台的 session，或別台電腦的。
@@ -63,25 +63,16 @@ struct MachineLine: Equatable, Identifiable {
     /// 不屬於任何一台，`MachineBoard` 不帶，從它那裡拿。
     static func lines(_ board: MachineBoard, herdr: RemoteView) -> [MachineLine] {
         var out: [MachineLine] = []
-        var cards: [RemoteCard] = []
         switch herdr {
         case .hidden:
             break
         case .notice(let text):
             out.append(MachineLine(id: "herdr", name: nil, text: text))
-        case .machines(let shown, let listNote):
-            cards = shown
+        case .machines(_, let listNote):
             if let listNote { out.append(MachineLine(id: "herdr-list", name: nil, text: listNote)) }
         }
-        out += board.offline.map { notice in
-            var text = notice.caption
-            // 一次都沒讀到的那台，herdr 那邊說得出是逾時還是讀不懂。
-            if notice.state == .neverRead,
-               let card = cards.first(where: { MachineCatalog.key(label: $0.label) == notice.id }),
-               card.caption.hasPrefix("還沒讀到 · ") {
-                text = card.caption
-            }
-            return MachineLine(id: "machine-" + notice.id, name: notice.name, text: text)
+        out += board.offline.map {
+            MachineLine(id: "machine-" + $0.id, name: $0.name, text: $0.caption)
         }
         return out
     }
@@ -89,20 +80,6 @@ struct MachineLine: Equatable, Identifiable {
 
 /// 列上的文字。
 enum RemoteText {
-    /// 終端機標題開頭的轉圈圈與狀態點。
-    private static let spinners = Set("✳✴✶✷✸✹✺✻✼✽✢✣✤✥∗*·•●○◐◓◑◒".unicodeScalars)
-
-    /// 顯示用的標題。nil ＝ 沒有標題（剝完是空的也算）。
-    static func title(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let rest = raw.unicodeScalars.drop { s in
-            spinners.contains(s) || (0x2800...0x28FF).contains(s.value)
-                || s.value == 0xFE0E || s.value == 0xFE0F || s.properties.isWhitespace
-        }
-        let text = String(String.UnicodeScalarView(rest))
-        return text.isEmpty ? nil : text
-    }
-
     /// 列右側的狀態。閒置在精簡列上不寫字（沒有閒置時間可寫）。
     static func state(_ status: RemoteStatus) -> String {
         switch status {
@@ -260,6 +237,7 @@ struct MachineLines: View {
                 }
             }
             .padding(.horizontal, 12).padding(.bottom, 10)
+            .padding(.top, PanelListLayout.spacing)
         }
     }
 }
