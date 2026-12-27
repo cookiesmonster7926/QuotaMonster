@@ -212,3 +212,88 @@ struct TokenReportTests {
         #expect(once.days.values.map(\.counts.total).reduce(0, +) == 14)
     }
 }
+
+/// 「只看某個專案」與小長條的高度。
+@Suite("TokenReport 篩選與長條")
+struct TokenReportFilterTests {
+
+    typealias Base = TokenReportTests
+
+    static let records = [
+        Base.record("a", "2025-03-04T01:00:00Z", cwd: "/tmp/demo/alpha", model: "claude-opus-demo",
+                    input: 1, cacheCreation: 2, cacheRead: 3, output: 4),
+        Base.record("b", "2025-03-04T02:00:00Z", cwd: "/tmp/demo/alpha/sub", model: "claude-sonnet-demo",
+                    subagent: true, output: 100),
+        Base.record("c", "2025-03-04T03:00:00Z", cwd: "/tmp/demo/beta", model: "claude-haiku-demo",
+                    subagent: true, input: 1000, cacheCreation: 1000, cacheRead: 1000, output: 1000),
+        Base.record("d", "2025-03-04T03:00:00Z", cwd: nil, output: 7),
+        Base.record("e", "2025-03-05T01:00:00Z", cwd: "/tmp/demo/beta", output: 9),
+        Base.record("f", "2025-02-01T01:00:00Z", cwd: "/tmp/demo/beta", output: 9),
+        Base.record("g", "2025-03-06T01:00:00Z", cwd: "/tmp/demo/alpha", output: 5),
+    ]
+
+    static func report(only: String?, asked: inout [String]) -> TokenReport {
+        var l = TokenLedger()
+        for r in records { l.add(r) }
+        return l.report(from: Base.at("2025-03-01T00:00:00Z"), through: Base.at("2025-03-09T00:00:00Z"),
+                        calendar: Base.taipei, only: only) { cwd in
+            asked.append(cwd)
+            return cwd == "/tmp/demo/alpha/sub" ? "/tmp/demo/alpha" : cwd
+        }
+    }
+
+    @Test("篩選後家族、subagent、小時、四種 token 都只算那個專案")
+    func filtersEveryBreakdown() throws {
+        var asked: [String] = []
+        let r = Self.report(only: "/tmp/demo/alpha", asked: &asked)
+        #expect(r.days.count == 2)   // 3/5 只有別的專案，整天不在
+        let day = try #require(r.day(containing: Base.at("2025-03-04T01:00:00Z"), calendar: Base.taipei))
+        #expect(day.counts == TokenCounts(input: 1, cacheCreation: 2, cacheRead: 3, output: 104))
+        #expect(day.subagent == TokenCounts(output: 100))
+        #expect(day.families == [.opus: TokenCounts(input: 1, cacheCreation: 2, cacheRead: 3, output: 4),
+                                 .sonnet: TokenCounts(output: 100)])
+        #expect(day.projects == ["/tmp/demo/alpha": day.counts])
+        var hours = [Int](repeating: 0, count: 24)
+        hours[9] = 10
+        hours[10] = 100
+        #expect(day.hours == hours)
+        // 每個 cwd 只問一次，跨天也一樣。
+        #expect(asked.sorted() == ["/tmp/demo/alpha", "/tmp/demo/alpha/sub", "/tmp/demo/beta"])
+    }
+
+    @Test("篩選不影響 firstDay")
+    func filterKeepsFirstDay() {
+        var asked: [String] = []
+        #expect(Self.report(only: "/tmp/demo/alpha", asked: &asked).firstDay
+                == Base.at("2025-01-31T16:00:00Z"))
+        let none = Self.report(only: "/tmp/demo/nothing", asked: &asked)
+        #expect(none.days.isEmpty)
+        #expect(none.firstDay == Base.at("2025-01-31T16:00:00Z"))
+    }
+
+    @Test("不給篩選就跟原本一樣")
+    func noFilterIsUnchanged() {
+        var asked: [String] = []
+        let r = Self.report(only: nil, asked: &asked)
+        #expect(r.days.values.map(\.counts.total).reduce(0, +) == 4131)
+        #expect(r.days.count == 3)
+        #expect(asked.sorted() == ["/tmp/demo/alpha", "/tmp/demo/alpha/sub", "/tmp/demo/beta"])
+    }
+
+    @Test("長條：最高的是 1，其他是平方根比例")
+    func barHeightsAreSquareRoots() {
+        #expect(TokenBars.heights([100, 25, 1, 0, 400]) == [0.5, 0.25, 0.05, 0, 1])
+    }
+
+    @Test("長條：nil 保持 nil")
+    func barHeightsKeepUnknown() {
+        #expect(TokenBars.heights([nil, 4, nil, 1]) == [nil, 1, nil, 0.5])
+    }
+
+    @Test("長條：全部是 0 或 nil 不會除以零；空的回空的")
+    func barHeightsWithNothing() {
+        #expect(TokenBars.heights([0, nil, 0]) == [0, nil, 0])
+        #expect(TokenBars.heights([nil, nil]) == [nil, nil])
+        #expect(TokenBars.heights([]) == [])
+    }
+}

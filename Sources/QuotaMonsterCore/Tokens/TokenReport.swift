@@ -9,7 +9,7 @@ public struct TokenDaySummary: Equatable, Sendable {
     public var subagent: TokenCounts
     /// 那天沒出現的家族不在字典裡。
     public var families: [TokenModelFamily: TokenCounts]
-    /// 鍵是專案名（由呼叫端的對照決定）；nil ＝ 那些訊息沒寫 `cwd`。
+    /// 鍵是專案識別（由呼叫端的對照決定）；nil ＝ 那些訊息沒寫 `cwd`。
     public var projects: [String?: TokenCounts]
     /// 本機時間 0–23 時各用了多少（四種合計），固定 24 格。
     /// 日光節約跳過的那個小時是 0；重複的那個小時併在同一格。
@@ -52,10 +52,14 @@ extension TokenLedger {
 
     /// `from` 那天到 `through` 那天（**兩天都整天算**）的每日彙總。
     ///
-    /// 切日與小時照 `calendar` 的時區。`projectName` 把原始 `cwd` 換成專案名，
-    /// 每個不同的 `cwd` 只問一次；換成同一個名字的併在一起。
-    public func report(from: Date, through: Date, calendar: Calendar,
-                       projectName: (String) -> String = { $0 }) -> TokenReport {
+    /// 切日與小時照 `calendar` 的時區。`projectID` 把原始 `cwd` 換成專案識別
+    /// （`ProjectResolver` 給的 `id`，不是顯示名），每個不同的 `cwd` 只問一次；
+    /// 換成同一個識別的併在一起。
+    ///
+    /// `only` 不是 nil 時只算那個識別的訊息（沒寫 `cwd` 的不屬於任何專案）；
+    /// `firstDay` 照舊看整本帳。
+    public func report(from: Date, through: Date, calendar: Calendar, only: String? = nil,
+                       projectID: (String) -> String = { $0 }) -> TokenReport {
         let firstDay = earliestMillis.map {
             calendar.startOfDay(for: Date(timeIntervalSince1970: Double($0) / 1000))
         }
@@ -72,8 +76,17 @@ extension TokenLedger {
         var slots: [Int64: (day: Date, hour: Int)] = [:]
         let families = models.strings.map { TokenModelFamily(model: $0) }
         var accumulators: [Date: Accumulator] = [:]
+        var ids: [Int32: String] = [:]
+        func id(of cwd: Int32) -> String? {
+            if let known = ids[cwd] { return known }
+            guard let raw = cwds[cwd] else { return nil }
+            let mapped = projectID(raw)
+            ids[cwd] = mapped
+            return mapped
+        }
 
         for entry in entries where entry.millis >= lower && entry.millis < upper {
+            if let only, id(of: entry.cwd) != only { continue }
             // 向下取整（1970 以前的負數也一樣）。
             let slot = entry.millis / slotMillis - (entry.millis % slotMillis < 0 ? 1 : 0)
             let place: (day: Date, hour: Int)
@@ -88,19 +101,12 @@ extension TokenLedger {
             accumulators[place.day, default: Accumulator()].add(entry, family: family, hour: place.hour)
         }
 
-        var names: [Int32: String] = [:]
         var days: [Date: TokenDaySummary] = [:]
         for (dayStart, sum) in accumulators {
             var projects: [String?: TokenCounts] = [:]
-            // 照索引排序，讓 `projectName` 被呼叫的順序固定。
+            // 照索引排序，讓 `projectID` 被呼叫的順序固定。
             for (cwd, counts) in sum.cwds.sorted(by: { $0.key < $1.key }) {
-                let name: String? = cwds[cwd].map { raw in
-                    if let known = names[cwd] { return known }
-                    let mapped = projectName(raw)
-                    names[cwd] = mapped
-                    return mapped
-                }
-                projects[name, default: TokenCounts()] += counts
+                projects[id(of: cwd), default: TokenCounts()] += counts
             }
             var byFamily: [TokenModelFamily: TokenCounts] = [:]
             for family in TokenModelFamily.allCases {
@@ -111,5 +117,17 @@ extension TokenLedger {
                                              projects: projects, hours: sum.hours)
         }
         return TokenReport(firstDay: firstDay, days: days)
+    }
+}
+
+/// 小長條的高度（0…1）。
+public enum TokenBars {
+    /// 最高的那一天是 1，其他取平方根比例，避免一天爆量把其他天壓扁。
+    /// nil（沒有紀錄）保持 nil。非 0 值的最小可見高度由畫面決定，不在這裡。
+    public static func heights(_ totals: [Int?]) -> [Double?] {
+        let peak = totals.compactMap { $0 }.max() ?? 0
+        return totals.map { total in
+            total.map { peak > 0 && $0 > 0 ? (Double($0) / Double(peak)).squareRoot() : 0 }
+        }
     }
 }
