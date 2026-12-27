@@ -253,13 +253,18 @@ release 頁面，之後就跟今天一樣由你自己決定要不要裝。
 ### 額度報表（`claude -p /usage`）—— 預設開，可以關
 
 - **什麼時候、多久一次：** 只有真的在跑的 app。每個帳號每 5 分鐘一次，同時最多一個；
-  一直失敗時拉長間隔，最長 30 分鐘；超過 30 秒收掉（只送 SIGTERM）。
+  第一次失敗 1 分鐘後重試，接著失敗就改成 5、10、20 分鐘，最長 30 分鐘；超過 30 秒收掉（只送 SIGTERM）。
 - **執行哪個檔案**（不靠 PATH，取第一個可執行的）：`~/.local/bin/claude`、`~/.claude/local/claude`、
   `/opt/homebrew/bin/claude`、`/usr/local/bin/claude`。
 - **帶什麼參數**（〔讀碼〕`UsageReportCommand.arguments`，沒有任何外部輸入拼進去）：
   `-p /usage --output-format stream-json --verbose --no-session-persistence --setting-sources "" --strict-mcp-config`
 - **環境與工作目錄：** 從 app 的環境拿掉 `CLAUDE*`、`ANTHROPIC*`、`REX_*`；非預設帳號再設
   `CLAUDE_CONFIG_DIR`。工作目錄固定是 app 自己的 `usage-report-cwd/`。
+- **`PATH`：** 在原本的前面補上 `claude` 所在的資料夾與它符號連結指過去的資料夾（原本沒有 `PATH`
+  時接 `/usr/bin:/bin`），因為用 npm 裝的 `claude` 要靠 `PATH` 找 `node`。也就是說，那兩個資料夾裡的
+  程式在這個子行程裡優先於系統的。
+- **它不會出現在 session 清單裡：** 執行的那幾秒 `claude` 會在 `~/.claude/sessions/` 登記自己
+  〔實測，Claude Code 2.1.358〕；app 用工作目錄認出來、略過。你自己跑的 `claude -p` 照樣列出。
 - **網路：** 連到 Anthropic 的是 `claude`，用它自己存的登入。app 不讀、不碰那組憑證。
 - **花費與寫入：** 〔實測，Claude Code 2.1.358〕token 與費用都是 0，跑完 `~/.claude/projects` 與
   `sessions` 的項目數不變。那個帳號的 `.claude.json` 裡的 `cachedUsageUtilization` 會跟著更新

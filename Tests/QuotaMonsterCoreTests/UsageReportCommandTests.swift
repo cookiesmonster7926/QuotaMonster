@@ -22,17 +22,45 @@ struct UsageReportCommandTests {
         "HOME": "/fake/home", "PATH": "/bin",
     ]
 
+    private let exe = URL(fileURLWithPath: "/fake/tools/claude")
+
     @Test("CLAUDE*、ANTHROPIC*、REX_* 全拿掉；預設帳號不設 CLAUDE_CONFIG_DIR")
     func defaultEnvironment() {
-        #expect(UsageReportCommand.environment(from: Self.dirty, configDir: nil)
-                == ["HOME": "/fake/home", "PATH": "/bin"])
+        #expect(UsageReportCommand.environment(from: Self.dirty, configDir: nil, executable: exe)
+                == ["HOME": "/fake/home", "PATH": "/fake/tools:/bin"])
     }
 
     @Test("其他帳號只多一個 CLAUDE_CONFIG_DIR")
     func otherAccountEnvironment() {
         let dir = URL(fileURLWithPath: "/fake/home/.claude-acct-b")
-        #expect(UsageReportCommand.environment(from: Self.dirty, configDir: dir)
-                == ["HOME": "/fake/home", "PATH": "/bin", "CLAUDE_CONFIG_DIR": dir.path])
+        #expect(UsageReportCommand.environment(from: Self.dirty, configDir: dir, executable: exe)
+                == ["HOME": "/fake/home", "PATH": "/fake/tools:/bin", "CLAUDE_CONFIG_DIR": dir.path])
+    }
+
+    /// npm 裝的 `claude` 是 `#!/usr/bin/env node` 的腳本，GUI app 的 PATH 找不到 node。
+    @Test("PATH 前面補執行檔的資料夾：原樣那個與解過符號連結那個，原本的留著")
+    func pathGetsTheExecutableDirectories() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("qm-path-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let bin = root.appendingPathComponent("bin")
+        let lib = root.appendingPathComponent("lib")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createDirectory(at: lib, withIntermediateDirectories: true)
+        let target = lib.appendingPathComponent("cli.js")
+        #expect(fm.createFile(atPath: target.path, contents: nil))
+        let link = bin.appendingPathComponent("claude")
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let env = UsageReportCommand.environment(from: ["PATH": "/bin:/usr/bin"],
+                                                 configDir: nil, executable: link)
+        #expect(env["PATH"] == "\(bin.path):\(lib.resolvingSymlinksInPath().path):/bin:/usr/bin")
+    }
+
+    @Test("原本沒有 PATH 或是空的：補系統預設的兩個，不留空白段", arguments: [[:], ["PATH": ""]])
+    func pathWhenThereWasNone(all: [String: String]) {
+        #expect(UsageReportCommand.environment(from: all, configDir: nil, executable: exe)["PATH"]
+                == "/fake/tools:/usr/bin:/bin")
     }
 
     @Test("執行檔候選含 ~/.local/bin/claude")

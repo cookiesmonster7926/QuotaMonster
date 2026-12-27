@@ -97,6 +97,7 @@ final class DataStore {
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.home = home
         self.updates = ReleaseChecker(home: home)
+        self.registry = SessionRegistryReader(home: home)
         loadPreferences()
     }
     private let usageReader = ClaudeJSONUsageReader()
@@ -111,7 +112,7 @@ final class DataStore {
     /// 理由（以及這一步為什麼曾經被擱置）見 `WatchLog` 的檔頭。
     private let watchLog = WatchLog()
     private var lastWatchMark: Date?
-    private let registry = SessionRegistryReader()
+    private let registry: SessionRegistryReader
     /// 通知的決策層。`var` 因為 `update` 是 mutating。
     private var notifier = NotificationEngine()
     /// 送出去的那一端。App 層注入，Core 完全不知道它存在。
@@ -713,10 +714,12 @@ final class DataStore {
         rexMonitor = nil
     }
 
+    /// 行程鏈證據。只有接線測試換掉它。
+    @ObservationIgnored var hostEvidence: (ClaudeSession) -> HostEvidence
+        = { SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint) }
+
     private func updatePlacements() {
-        let next = origins.placements(for: localSessions) {
-            SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
-        }
+        let next = origins.placements(for: localSessions, gather: hostEvidence)
         // 3 秒一拍；沒變就不驚動畫面。
         if next != placements { placements = next }
     }
@@ -864,10 +867,11 @@ final class DataStore {
 
     /// 把偏好推到那些「不是每次繪製都會去問」的地方。
     ///
-    /// 今天只有音效一項 —— 其餘（「明早」幾點、ctx 門檻）都是在用到的那一刻
+    /// 音效與通知引擎的額度門檻 —— 其餘（「明早」幾點、ctx 門檻）都是在用到的那一刻
     /// 以 `?? 預設` 解析，所以不需要推。
     private func applyPreferences() {
         AlertSound.choice = preferences.alertSound ?? .named(AlertSound.defaultName)
+        notifier.setQuotaThresholds(quotaThresholds)
     }
 
     private func persistNotifyState() {

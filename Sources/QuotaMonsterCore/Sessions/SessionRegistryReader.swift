@@ -11,15 +11,25 @@ import Foundation
 ///    註冊新的 pid。依 sessionId 去重，保留 `startedAt` 最新的那筆。
 public struct SessionRegistryReader: Sendable {
 
-    public init() {}
+    /// app 自己問額度時，`claude` 的工作目錄。
+    private let ownWorkingDirectory: URL
+
+    /// - Parameter home: app 的家目錄，用來認出它自己問額度的那個 session。
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        ownWorkingDirectory = UsageReportCommand.workingDirectory(home: home)
+    }
 
     public func read(directory: URL) -> [ClaudeSession] {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return [] }
 
+        // 〔實測，Claude Code 2.1.358〕`claude -p /usage` 執行的幾秒間也在註冊表裡登記自己。
+        // ⚠️ 只認工作目錄：它的 `entrypoint`（`sdk-cli`）與使用者自己跑的 `claude -p` 一樣。
+        let own = ownWorkingDirectory.resolvingSymlinksInPath().path
         let parsed = names
             .filter { $0.hasSuffix(".json") }
             .compactMap { Self.parse(directory.appendingPathComponent($0)) }
+            .filter { URL(fileURLWithPath: $0.cwd).resolvingSymlinksInPath().path != own }
 
         return Self.deduplicated(parsed)
     }

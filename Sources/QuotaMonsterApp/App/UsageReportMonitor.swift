@@ -21,7 +21,7 @@ final class UsageReportMonitor: UsageReportPolling {
 
     typealias Discover = @Sendable (URL) -> [ClaudeAccount]
     typealias Find = @Sendable (URL) -> URL?
-    typealias Ask = @Sendable (URL, ClaudeAccount, URL, UsageReportHandle)
+    typealias Ask = @Sendable (URL, ClaudeAccount, URL, ProcessHandle)
         -> Result<UsageReport, UsageReportFailure>
 
     /// 帳號清單多久重找一次。
@@ -41,7 +41,7 @@ final class UsageReportMonitor: UsageReportPolling {
     private var discoveredAt: Date?
     private var generation = 0
     /// 在途的那一次，`stop()` 時收掉。
-    private var handle: UsageReportHandle?
+    private var handle: ProcessHandle?
 
     init(home: URL,
          tick: TimeInterval = 5,
@@ -107,7 +107,7 @@ final class UsageReportMonitor: UsageReportPolling {
             return
         }
         if changed { onChange?(accounts, tracker) }
-        let handle = UsageReportHandle()
+        let handle = ProcessHandle()
         self.handle = handle
         let gen = generation
         let home = home
@@ -131,7 +131,7 @@ final class UsageReportMonitor: UsageReportPolling {
         for _ in found {
             guard let id = reports.next(accounts: found.map(\.id), now: now()),
                   let account = found.first(where: { $0.id == id }) else { break }
-            let result = exe.map { askOnce($0, account, home, UsageReportHandle()) }
+            let result = exe.map { askOnce($0, account, home, ProcessHandle()) }
                 ?? .failure(.notInstalled)
             reports.finished(id, result, now: now())
         }
@@ -150,13 +150,17 @@ final class UsageReportMonitor: UsageReportPolling {
     }
 
     /// 問一次（會卡住呼叫的執行緒，最多約 `UsageReportCommand.timeout` 秒）。
-    nonisolated static func ask(_ exe: URL, account: ClaudeAccount, home: URL,
-                                handle: UsageReportHandle) -> Result<UsageReport, UsageReportFailure> {
+    /// - Parameter run: 只有接線測試換掉它（不然要真的等到逾時）。
+    nonisolated static func ask(
+        _ exe: URL, account: ClaudeAccount, home: URL, handle: ProcessHandle,
+        run: (URL, [String], URL, [String: String], ProcessHandle, TimeInterval) -> HerdrRun
+            = UsageReportMonitor.runBlocking
+    ) -> Result<UsageReport, UsageReportFailure> {
         let environment = UsageReportCommand.environment(from: ProcessInfo.processInfo.environment,
-                                                         configDir: account.configDir)
-        return UsageReport.outcome(runBlocking(exe, UsageReportCommand.arguments, home: home,
-                                               environment: environment, handle: handle,
-                                               timeout: UsageReportCommand.timeout))
+                                                         configDir: account.configDir,
+                                                         executable: exe)
+        return UsageReport.outcome(run(exe, UsageReportCommand.arguments, home, environment,
+                                       handle, UsageReportCommand.timeout))
     }
 
     /// 清掉上一次執行留下的暫存資料夾。只刪超過 `olderThan` 秒的。
@@ -178,7 +182,7 @@ final class UsageReportMonitor: UsageReportPolling {
     /// ⚠️ stdout 寫暫存檔不用 pipe（理由見 `RemoteMonitor.run`）；目錄 0700、檔案 0600。
     /// stderr 丟掉。
     nonisolated static func runBlocking(_ exe: URL, _ args: [String], home: URL,
-                                        environment: [String: String], handle: UsageReportHandle,
+                                        environment: [String: String], handle: ProcessHandle,
                                         timeout: TimeInterval) -> HerdrRun {
         let launchFailed = HerdrRun(exitCode: nil, stdout: Data(), stderr: Data(),
                                     timedOut: false, launchFailed: true)
@@ -222,29 +226,4 @@ final class UsageReportMonitor: UsageReportPolling {
                         stdout: (try? Data(contentsOf: outURL)) ?? Data(),
                         stderr: Data(), timedOut: timedOut, launchFailed: false)
     }
-}
-
-/// 一次詢問的把手。`cancel()` 可能比子行程啟動得早，所以要記住「已經取消」。
-final class UsageReportHandle: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
-    private var process: Process?
-
-    var isCancelled: Bool { lock.withLock { cancelled } }
-
-    func cancel() {
-        lock.withLock {
-            cancelled = true
-            if let process, process.isRunning { process.terminate() }
-        }
-    }
-
-    func attach(_ p: Process) {
-        lock.withLock {
-            process = p
-            if cancelled, p.isRunning { p.terminate() }
-        }
-    }
-
-    func detach() { lock.withLock { process = nil } }
 }

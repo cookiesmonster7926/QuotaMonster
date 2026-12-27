@@ -76,14 +76,15 @@ struct DataStoreAccountsTests {
         }
 
         /// 一個活著的 CLI session。
-        func session(_ id: String, pid: Int32, entrypoint: String = "cli") throws {
+        func session(_ id: String, pid: Int32, entrypoint: String = "cli",
+                     cwd: String = "/tmp/fake", status: String = "idle") throws {
             let dir = home.appendingPathComponent(".claude/sessions")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let started = try #require(ProcessLiveness.processStartTime(pid))
             let json = """
-            {"pid":\(pid),"sessionId":"\(id)","cwd":"/tmp/fake",\
+            {"pid":\(pid),"sessionId":"\(id)","cwd":"\(cwd)",\
             "startedAt":\(Int(started.timeIntervalSince1970 * 1000)),\
-            "status":"idle","entrypoint":"\(entrypoint)"}
+            "status":"\(status)","entrypoint":"\(entrypoint)"}
             """
             try Data(json.utf8).write(to: dir.appendingPathComponent("\(pid).json"))
         }
@@ -296,6 +297,37 @@ struct DataStoreAccountsTests {
         #expect(store.sessionAccounts.isEmpty)
     }
 
+    /// 工作目錄要照 `DataStore` 拿到的家目錄算，不是使用者的。
+    @Test("app 自己問額度的那個 session：不列、不計數、不歸帳號")
+    func ownUsageReportSessionIsNotListed() throws {
+        let w = try World()
+        defer { w.cleanUp() }
+        let work = UsageReportCommand.workingDirectory(home: w.home)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try w.session(Self.s1, pid: getpid(), entrypoint: "sdk-cli",
+                      cwd: work.path, status: "waiting")
+        try w.session(Self.s2, pid: getppid(), entrypoint: "sdk-cli")
+        let store = w.store()
+        store.refresh()
+        #expect(store.sessions.map(\.session.sessionId) == [Self.s2])
+        #expect(store.sessionCounts.needsYou == 0)
+        #expect(store.sessionAccounts.keys.sorted() == [Self.s2])
+    }
+
+    @Test("行程鏈判出是桌面 App 的（entrypoint 看不出來），帳號歸屬也照它")
+    func originReachesAttribution() throws {
+        let w = try World(accounts: 1)
+        defer { w.cleanUp() }
+        try w.session(Self.s1, pid: getpid())
+        let store = w.store()
+        store.hostEvidence = {
+            HostEvidence(entrypoint: $0.entrypoint, hosting: .desktopApp, hasOwningApp: true)
+        }
+        store.refresh()
+        #expect(store.origin(of: Self.s1) == .desktopApp)    // 前提
+        #expect(store.sessionAccounts.isEmpty)
+    }
+
     @Test("報表的數字比較新時 usage 用它，而且來源不冒充狀態列")
     func reportBackedUsage() throws {
         let w = try World()
@@ -452,6 +484,58 @@ struct DataStoreAccountsTests {
         }
         #expect(presenter.events == [.quotaTier(
             QuotaTierAlert(from: .comfortable, to: .critical, account: nil))])
+    }
+
+    // ── 使用者調的額度門檻 ───────────────────────────────────
+
+    /// 送一份報表、跑到過了合併視窗。
+    private func observe(_ w: World, _ store: DataStore, five: Int, at offset: TimeInterval) {
+        w.report([(w.a, five, 10)])
+        for t in [offset, offset + 5] {
+            w.now = w.base.addingTimeInterval(t)
+            store.refresh()
+        }
+    }
+
+    @Test("啟動時通知就照使用者的門檻")
+    func savedThresholdsReachNotifications() throws {
+        let w = try World(accounts: 1)
+        defer { w.cleanUp() }
+        var p = try #require(Preferences.load(Preferences.defaultURL(home: w.home)))
+        p.quotaCritical = 0.05
+        p.quotaTight = 0.3
+        #expect(Preferences.save(p, to: Preferences.defaultURL(home: w.home)))
+        let store = w.store()
+        let presenter = FakePresenter()
+        store.attach(presenter: presenter)
+        store.start()
+        defer { store.stop() }
+        observe(w, store, five: 60, at: 3)
+        observe(w, store, five: 85, at: 20)
+        #expect(presenter.events == [.quotaTier(
+            QuotaTierAlert(from: .comfortable, to: .tight, account: nil))])
+    }
+
+    @Test("跑到一半改門檻：改這件事本身不響，之後照新的響")
+    func changedThresholdsReachNotifications() throws {
+        let w = try World(accounts: 1)
+        defer { w.cleanUp() }
+        let store = w.store()
+        let presenter = FakePresenter()
+        store.attach(presenter: presenter)
+        store.start()
+        defer { store.stop() }
+        observe(w, store, five: 60, at: 3)
+
+        store.setQuota(critical: 0.45, tight: 0.9)
+        observe(w, store, five: 60, at: 20)
+        #expect(presenter.events.isEmpty)
+
+        store.setQuota(critical: 0.05, tight: 0.3)
+        observe(w, store, five: 60, at: 40)
+        observe(w, store, five: 85, at: 60)
+        #expect(presenter.events == [.quotaTier(
+            QuotaTierAlert(from: .comfortable, to: .tight, account: nil))])
     }
 
     // ── tooltip ──────────────────────────────────────────────
