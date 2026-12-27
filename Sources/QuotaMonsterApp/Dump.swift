@@ -150,7 +150,7 @@ enum Dump {
             print("採用    兩個來源都沒有可用讀數 —— 面板會顯示「—」而不是 0%")
         }
 
-        // ── 分模型（只有 ~/.claude.json 有）──────────────────────
+        // ── 分模型（面板用額度報表的；這裡不執行 claude，只看得到舊快取）──
         print(String(repeating: "·", count: 58))
         if let b = try? ClaudeJSONUsageReader().readScoped(claudeJSON, now: now), !b.scoped.isEmpty {
             let age = Int(b.age(now: now))
@@ -158,7 +158,7 @@ enum Dump {
             for e in b.scoped.sorted(by: { $0.percent > $1.percent }) {
                 print("        \(e.modelName.padded(12)) \(describe(UsageWindow(percent: e.percent, resetsAt: e.resetsAt), now: now))")
             }
-            print("        ↑ 這一欄與上面那兩個數字**不是同一個來源**，面板上會標出年齡。")
+            print("        ↑ 面板不用這一份：它的分模型列來自額度報表，--dump 不執行 claude 所以沒有。")
         } else {
             print("分模型  ~/.claude.json 沒有 limits 項目")
         }

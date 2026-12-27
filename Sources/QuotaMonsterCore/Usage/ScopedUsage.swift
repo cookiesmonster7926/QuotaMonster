@@ -24,7 +24,7 @@ public struct ScopedUsage: Equatable, Sendable {
 /// `limits` 陣列解析出來的分模型用量，**連同它自己的擷取時間**。
 ///
 /// ⚠️ 擷取時間必須跟著資料走，不可以共用面板上那個即時的新鮮度。
-/// 這份資料只有 `~/.claude.json` 有（statusLine payload 完全沒有這個欄位），
+/// 這個型別的資料來自 `~/.claude.json`（statusLine payload 沒有分模型欄位），
 /// 而那份快取實測可以整整 16 小時不更新。旁邊的總量是秒級即時的，
 /// 兩者放在同一排卻不標年齡，使用者一定會以為它們一樣新。
 public struct ScopedBreakdown: Equatable, Sendable {

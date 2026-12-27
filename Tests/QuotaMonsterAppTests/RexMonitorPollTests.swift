@@ -26,7 +26,8 @@ struct RexMonitorPollTests {
             .appendingPathComponent("qm-rexpoll-\(UUID().uuidString)")
     }
 
-    private func waitUntil(_ limit: TimeInterval = 20, _ done: () -> Bool) async throws {
+    /// 上限只是保險，見 `UsageReportMonitorTests.waitUntil`。
+    private func waitUntil(_ limit: TimeInterval = 60,_ done: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(limit)
         while !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     }
@@ -68,7 +69,7 @@ struct RexMonitorPollTests {
         let got = Box()
         let m = RexMonitor(home: h, find: { _ in Self.fakeExe }, scan: { _, _, _ in
             entered.bump()
-            _ = release.wait(timeout: .now() + 30)
+            _ = release.wait(timeout: .now() + 90)
             returned.bump()
             return .missed(.timedOut)
         })

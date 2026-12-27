@@ -1,7 +1,7 @@
 import Foundation
 import QuotaMonsterCore
 
-/// `QuotaMonsterApp --probe-remote`：真的問一次 herdr，印出面板「遠端 REMOTE」那一區會說什麼。
+/// `QuotaMonsterApp --probe-remote`：真的問一次 herdr，印出 herdr 那邊的機器狀態。
 ///
 /// ⚠️ **會真的執行 herdr**（它再經 SSH 去問遠端機器）—— 這是使用者主動下的指令，與偏好開關無關，
 /// 與 `--probe-update` 會真的連網是同一個理由。跟 app 走同一條路：同一個 `RemoteMonitor.run`、
