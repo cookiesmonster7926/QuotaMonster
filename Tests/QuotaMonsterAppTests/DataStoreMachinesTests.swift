@@ -74,7 +74,8 @@ struct DataStoreMachinesTests {
             s.makeRexHostsMonitor = { [unowned self] home in
                 let m = RexHostsMonitor(home: home, tick: 1000,
                                         find: { _ in URL(fileURLWithPath: "/nonexistent/rex") },
-                                        run: { _, args, _, _, _ in fake.run(args) })
+                                        run: { _, args, _, _, _ in fake.run(args) },
+                                        now: { [unowned self] in now })
                 hosts.append(m)
                 return m
             }
@@ -137,10 +138,17 @@ struct DataStoreMachinesTests {
         #expect(s.machineBoard.sessions.first?.title == "遠端甲")
         #expect(s.sessionCounts == MachineCounts(sessions: 1, needsYou: 1))
 
+        // 對照組：勾著的時候，過了間隔的那一拍真的會再連一次。
+        let first = w.fake.remoteScans
+        w.now += 120
+        w.hosts.first?.poll()
+        try await waitUntil { w.fake.remoteScans == first + 1 }
+
         s.setMachine(try choice(s, "win-desktop"), shown: false)
         #expect(s.machineBoard.sessions.isEmpty)
         #expect(s.sessionCounts == MachineCounts())
         let after = w.fake.remoteScans
+        w.now += 120                                     // 早就到期了，只有「沒勾」擋得住
         w.hosts.first?.poll()
         try await Task.sleep(for: .milliseconds(100))
         #expect(w.fake.remoteScans == after)
