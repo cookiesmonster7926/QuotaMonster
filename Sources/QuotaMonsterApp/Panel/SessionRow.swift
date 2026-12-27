@@ -18,6 +18,8 @@ struct SessionRow: View {
     /// 回覆第一行的標記。nil ＝ 不知道。
     var headline: TurnHeadline? = nil
     var origin: SessionOrigin = .unknown
+    /// 帳號短標。nil ＝ 只有一個帳號，或判不出來 —— 不畫。
+    var account: String? = nil
     /// ⚠️ 從外面注入，**不在這裡呼叫 `Date()`** —— 同一次繪製裡的所有時間
     /// 要來自同一個時刻，否則鮮度線與「N 分前完成」會各自對著不同的現在。
     let now: Date
@@ -134,11 +136,9 @@ struct SessionRow: View {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1).truncationMode(.tail).layoutPriority(2)
-            Text(session.project)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle).layoutPriority(0)
+            RowProject(name: session.project, size: 10, droppable: account != nil)
             OriginBadge(origin: origin)
+            if let account { AccountBadge(name: account) }
             Spacer(minLength: 4)
             // 狀態與時間永遠不被擠掉 —— 它們比完整路徑重要。
             HStack(spacing: 6) {

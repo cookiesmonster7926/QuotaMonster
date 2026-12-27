@@ -3,7 +3,7 @@ import QuotaMonsterCore
 
 /// 偏好設定。
 ///
-/// ### ⚠️ 這裡只有九格，而那是設計不是省事
+/// ### ⚠️ 這裡的格子很少，而那是設計不是省事
 /// 這個 app 有將近三十個門檻。被擋在外面的理由寫在 `Preferences` 的檔頭：
 /// 有量測撐著的界線不給調，兩個方向都無聲的常數也不給調。
 /// **一個好的設定介面的價值一半在於它拒絕暴露什麼。**
@@ -25,12 +25,15 @@ import QuotaMonsterCore
 ///   ⚠️ 這一條是**診斷自己抓到的** —— 我先避開了 Menu 與 Picker，
 ///   還是踩到第三個。
 ///
-/// 所以這裡**只用 `Button` 與 `Text`**，而且版面不捲動。
+/// 所以這裡**只用 `Button` 與 `Text`**（唯一的例外是下面那個暱稱欄），而且版面不捲動。
 ///
-/// ### ⚠️ 也沒有任何文字輸入欄位
+/// ### ⚠️ 唯一的文字輸入欄位是帳號暱稱
 /// `main.swift` 把 activation policy 設成 `.accessory`，後果是**沒有應用程式
 /// 選單列** —— ⌘C／⌘V 在這扇視窗裡沒有作用，而且沒有任何提示。
-/// 四個項目沒有一個需要打字，所以這個限制自動消失。
+/// 暱稱很短、用打的就好；它只在兩個以上帳號時出現。
+/// ⚠️ `TextField` 在 `ImageRenderer` 底下同樣畫不出來：有兩個以上帳號時
+/// `--render-prefs` 那張圖的暱稱欄是假的，看 `--render-prefs --demo-accounts`
+///（`DemoAccounts.renderPreferences` 走視窗取圖）。
 struct PreferencesView: View {
 
     @Bindable var store: DataStore
@@ -40,13 +43,21 @@ struct PreferencesView: View {
     private var prefs: Preferences { store.preferences }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        // ⚠️ 間距 9 不是口味：視窗不能捲（檔頭），原本的 16 加上暱稱欄在三個帳號時
+        // 是 1042pt，高過內建螢幕。帳號到五個左右仍然會超過。
+        VStack(alignment: .leading, spacing: 9) {
             Text("偏好設定").font(.system(size: 13, weight: .semibold))
 
             panelRow
             Divider().opacity(0.5)
             updateRow
             Divider().opacity(0.5)
+            usageReportRow
+            Divider().opacity(0.5)
+            if accounts.count > 1 {
+                nicknameRow(accounts)
+                Divider().opacity(0.5)
+            }
             remoteRow
             Divider().opacity(0.5)
             rexRow
@@ -61,7 +72,7 @@ struct PreferencesView: View {
             Divider().opacity(0.5)
             quotaRow
 
-            Text("這裡只有九項。其餘的門檻都有量測撐著 —— 調了會安靜地壞掉，所以它們不在這裡。")
+            Text("這裡只放這幾項。其餘的門檻都有量測撐著 —— 調了會安靜地壞掉，所以它們不在這裡。")
                 .font(.system(size: 9.5)).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -71,7 +82,7 @@ struct PreferencesView: View {
 
     // ── 更新檢查 ───────────────────────────────────────────────
 
-    /// ⚠️ **這一格與其他六格不同：它決定這個 app 會不會連網。**
+    /// ⚠️ **這一格不是口味：它決定這個 app 會不會連網。**
     /// 0.3.0 之前這個 app 一個網路 API 都沒有，而 README 與 SECURITY.md
     /// 都把那件事寫給使用者看、還附了讓他自己跑的 grep。
     /// ⚠️ 這段註解刻意**不寫出那個型別的名字** —— 寫了的話，
@@ -80,7 +91,7 @@ struct PreferencesView: View {
     private var updateRow: some View {
         VStack(alignment: .leading, spacing: 5) {
             label("每隔幾小時看看有沒有新版",
-                  "這是整個 app 唯一會連網的地方；關掉之後它一個請求都不會發出")
+                  "問 GitHub 最新版本號，app 自己發出的網路請求只有這一個；關掉就不發")
             HStack(spacing: 8) {
                 cycleButton(store.checksForUpdates ? "checkmark.square" : "square") {
                     store.setChecksForUpdates(!store.checksForUpdates)
@@ -330,6 +341,65 @@ struct PreferencesView: View {
         store.setPreferences(p)
     }
 
+    func setReadsUsageReport(_ on: Bool) {
+        var p = prefs
+        p.readsUsageReport = on
+        store.setPreferences(p)
+    }
+
+    /// 空白＝拿掉暱稱（`Preferences.sanitised()`）。
+    func setNickname(_ text: String, key: String) {
+        var p = prefs
+        var names = p.accountNicknames ?? [:]
+        names[key] = text
+        p.accountNicknames = names
+        store.setPreferences(p)
+    }
+
+    // ── 額度報表 ───────────────────────────────────────────────
+
+    /// ⚠️ **同一類：它決定 app 會不會連網、會不會定時執行一個外部程式。** 預設開。
+    private var usageReportRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            label("每個帳號的額度報表",
+                  "每 5 分鐘替每個帳號執行一次 claude，會連到 Anthropic，不花 token；關掉就沒有分模型用量")
+            HStack(spacing: 8) {
+                cycleButton(prefs.usageReportOn ? "checkmark.square" : "square") {
+                    setReadsUsageReport(!prefs.usageReportOn)
+                }
+                Text(prefs.usageReportOn ? "開" : "關")
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(minWidth: 120, alignment: .leading)
+                Spacer()
+            }
+        }
+    }
+
+    // ── 帳號暱稱 ───────────────────────────────────────────────
+
+    /// 只在兩個以上帳號時出現 —— 只有一個的話畫面上根本不寫名字。
+    private func nicknameRow(_ accounts: [ClaudeAccount]) -> some View {
+        // 沒設暱稱時會叫什麼，寫在欄位的提示字裡。
+        let defaults = AccountUsageName.names(for: accounts, nicknames: [:])
+        return VStack(alignment: .leading, spacing: 5) {
+            label("帳號暱稱", "面板上用來分辨帳號；留空就用右邊灰字那個名字")
+            ForEach(Array(zip(accounts, defaults)), id: \.0.id) { account, fallback in
+                let key = AccountUsageName.key(configDir: account.configDir)
+                HStack(spacing: 8) {
+                    Text(account.configDir?.lastPathComponent ?? "預設帳號")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .frame(width: 130, alignment: .leading)
+                    NicknameField(initial: prefs.accountNicknames?[key] ?? "",
+                                  placeholder: fallback) { setNickname($0, key: key) }
+                }
+            }
+        }
+    }
+
+    private var accounts: [ClaudeAccount] { store.accountBoard?.accounts.map(\.account) ?? [] }
+
     // ── 小工具 ─────────────────────────────────────────────────
 
     private func swatch(_ colour: Color, _ percent: Int) -> some View {
@@ -377,5 +447,33 @@ struct PreferencesView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+    }
+}
+
+/// 一格暱稱。⚠️ 打字中的字串留在自己手上：存進偏好的那一份會去頭尾空白，
+/// 直接綁上去的話「工作 帳號」中間那個空格打不出來。
+private struct NicknameField: View {
+    let placeholder: String
+    let commit: (String) -> Void
+    @State private var draft: String
+
+    init(initial: String, placeholder: String, commit: @escaping (String) -> Void) {
+        self.placeholder = placeholder
+        self.commit = commit
+        _draft = State(initialValue: initial)
+    }
+
+    var body: some View {
+        TextField(placeholder, text: $draft)
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 11))
+            // 邊打邊存：直接關掉視窗也不會掉字。
+            .onChange(of: draft) { _, text in
+                if text.count > AccountUsageName.nicknameLimit {
+                    draft = String(text.prefix(AccountUsageName.nicknameLimit))
+                } else {
+                    commit(text)
+                }
+            }
     }
 }

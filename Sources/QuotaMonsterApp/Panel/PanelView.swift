@@ -70,7 +70,7 @@ struct PanelView: View {
             //   簡易 → 「我還有多少額度」（使用者 2026-09-22 選的 A 放大鏡）
             switch store.panelStyle {
             case .full:   fullContent(model)
-            case .simple: SimplePanelBody(store: store, onDark: onDark, counts: model.current)
+            case .simple: simpleContent(model)
             }
             // ⚠️ 兩種版面共用 —— 有新版這件事與你在看哪一頁無關。
             updateBanner
@@ -142,26 +142,24 @@ struct PanelView: View {
     /// 〔實測〕在測試裡用 `ImageRenderer` 取圖時外層的 `.task` 就跑了 `refresh()`，
     /// 合成讀數被蓋掉（`--render-panel --demo-quota` 那條路〔實測〕沒有這個現象）。
     var quota: some View {
-        VStack(spacing: 9) {
+        // nil ＝ 還沒算過帳號，照單一讀數畫。
+        let accounts = store.accountQuota(listState)
+        // ⚠️ 不可以寫成 `accounts?.featured.snapshot ?? store.usage`：大欄那個帳號
+        // 沒有讀數時，不可以拿別人的數字補。
+        let reading = accounts.map { $0.featured.snapshot } ?? store.usage
+        return VStack(spacing: 9) {
             HStack {
                 Text("額度 QUOTA").sectionLabel()
                 Spacer()
-                Text(freshnessText).font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(accounts?.headerText(now: store.lastRefresh,
+                                          statusLinePayloadCount: store.statusLinePayloadCount)
+                     ?? freshnessText)
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
             }
-            HStack(spacing: 0) {
-                // ⚠️ 畫哪幾欄、哪一欄在前由 `QuotaBoard`（Core）決定。
-                ForEach(store.quotaBoard.columns, id: \.self) { column in
-                    switch column {
-                    case .fiveHour:
-                        cell("5 小時視窗", store.usage?.fiveHour, caption: fiveHourCaption)
-                            .help(OutlookCaption.evidence(store.fiveHourOutlook))
-                    case .sevenDay:
-                        cell("7 天 · 全模型", store.usage?.sevenDay, caption: sevenDayCaption)
-                            .help(OutlookCaption.evidence(sevenDayOutlook))
-                    }
-                    divider
-                }
-                perModelCell
+            if let accounts {
+                accountColumns(accounts)
+            } else {
+                singleColumns
             }
             // ⚠️ 新使用者第一眼看到的就是這個。
             // 〔實測 2026-09-21〕`~/.claude.json` 那個來源已經不再更新
@@ -170,7 +168,7 @@ struct PanelView: View {
             // ⚠️ 「該不該出現」的判斷在 Core（有測試釘住「tee 有在寫就不准說沒裝」），
             // 這裡只負責畫。
             if let hint = UsageSourceCaption.setupHint(
-                usage: store.usage, source: store.usageSource,
+                usage: reading, source: store.usageSource,
                 statusLinePayloadCount: store.statusLinePayloadCount,
                 installCommand: store.installCommand) {
                 Text(hint)
@@ -180,23 +178,13 @@ struct PanelView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)   // 指令要能複製走
             }
-            // 每日長條圖。⚠️ 沒有 7 天窗口的重置時間就**整個不畫** ——
-            // 那不是「七根都是 0%」，是「這張圖畫不出來」（規矩 2）。
-            // ⚠️ 兩種視圖回答**不同的問題**，不是同一張圖的兩種皮：
-            //   每日長條 → 哪一天燒了多少（日界附近看不到就會出錯）
-            //   累計曲線 → 到現在為止燒了多少（不需要分天，所以沒有歸屬問題）
-            // 使用者 2026-09-22 選擇兩種都做、在偏好設定切換。理由見 `ChartStyle`。
-            switch store.chartStyle {
-            case .daily:
-                if let bars = store.dailyBars {
-                    Divider().opacity(0.4).padding(.vertical, 1)
-                    DailyBarChart(bars: bars)
-                }
-            case .cumulative:
-                if let pts = store.cumulativePoints, let w = store.quotaWindow {
-                    Divider().opacity(0.4).padding(.vertical, 1)
-                    CumulativeChart(points: pts, windowStart: w.start, resetsAt: w.reset)
-                }
+            // 圖緊接在大欄底下 —— 它是大欄那個帳號的；大欄不是歷史帳號時整個不畫。
+            if accounts?.showsHistory ?? true {
+                chart
+            }
+            if let accounts, accounts.isMulti {
+                AccountLines(accounts: accounts.others, now: store.lastRefresh,
+                             thresholds: store.quotaThresholds, onDark: onDark, select: feature)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
@@ -205,6 +193,81 @@ struct PanelView: View {
         // 所以只要外層給的高度大於內容，它就會把整個區塊拉長，
         // 三欄數字被擠到中間、上下各留一大片空白。實測 173pt 裝 ~100pt 的內容。
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 把某個帳號換到大欄。欄數與圖跟著變，面板高度也變，所以要叫注入端重算。
+    func feature(_ id: String) {
+        listState.feature(id)
+        onPanelStyleChange?()
+    }
+
+    /// 大欄那個帳號：照它有的列一欄一格。
+    @ViewBuilder
+    private func accountColumns(_ accounts: AccountQuota) -> some View {
+        if accounts.isMulti {
+            AccountHeading(name: accounts.featured.name, badge: accounts.badge)
+                .padding(.horizontal, 9)
+        }
+        let gauges = accounts.gauges(now: store.lastRefresh, samples: store.recentSamples)
+        if gauges.isEmpty {
+            Text("這個帳號的額度報表沒有任何量表")
+                .font(.system(size: 9.5)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: 0) {
+                ForEach(Array(gauges.enumerated()), id: \.offset) { index, gauge in
+                    if index > 0 { divider }
+                    QuotaGauge(title: gauge.title, percent: gauge.percent,
+                               accent: barColour(percent: gauge.percent),
+                               caption: gauge.caption, dimmed: gauge.dimmed)
+                        .help(gauge.help)
+                }
+            }
+        }
+        if store.preferences.usageReportOn, let failure = accounts.featured.failure {
+            AccountFailureNote(failure: failure)
+        }
+    }
+
+    /// 還沒有帳號資料時的三欄。
+    private var singleColumns: some View {
+        HStack(spacing: 0) {
+            // ⚠️ 畫哪幾欄、哪一欄在前由 `QuotaBoard`（Core）決定。
+            ForEach(store.quotaBoard.columns, id: \.self) { column in
+                switch column {
+                case .fiveHour:
+                    cell("5 小時視窗", store.usage?.fiveHour, caption: fiveHourCaption)
+                        .help(OutlookCaption.evidence(store.fiveHourOutlook))
+                case .sevenDay:
+                    cell("7 天 · 全模型", store.usage?.sevenDay, caption: sevenDayCaption)
+                        .help(OutlookCaption.evidence(sevenDayOutlook))
+                }
+                divider
+            }
+            perModelCell
+        }
+    }
+
+    /// 每日長條圖或累計曲線。⚠️ 沒有 7 天窗口的重置時間就**整個不畫** ——
+    /// 那不是「七根都是 0%」，是「這張圖畫不出來」（規矩 2）。
+    ///
+    /// ⚠️ 兩種視圖回答**不同的問題**，不是同一張圖的兩種皮：
+    ///   每日長條 → 哪一天燒了多少（日界附近看不到就會出錯）
+    ///   累計曲線 → 到現在為止燒了多少（不需要分天，所以沒有歸屬問題）
+    /// 使用者 2026-09-22 選擇兩種都做、在偏好設定切換。理由見 `ChartStyle`。
+    @ViewBuilder private var chart: some View {
+        switch store.chartStyle {
+        case .daily:
+            if let bars = store.dailyBars {
+                Divider().opacity(0.4).padding(.vertical, 1)
+                DailyBarChart(bars: bars)
+            }
+        case .cumulative:
+            if let pts = store.cumulativePoints, let w = store.quotaWindow {
+                Divider().opacity(0.4).padding(.vertical, 1)
+                CumulativeChart(points: pts, windowStart: w.start, resetsAt: w.reset)
+            }
+        }
     }
 
     private var divider: some View {
@@ -235,58 +298,27 @@ struct PanelView: View {
               let u = store.usage else { return " " }
         let avg = UsagePace.dailyAverage(percent: w.percent, resetsAt: reset,
                                          windowLength: UsagePace.sevenDay, now: u.fetchedAt)
-        return OutlookCaption.sevenDay(resetText: Self.weekdayTime.string(from: reset),
+        return OutlookCaption.sevenDay(resetText: AccountQuota.weekdayTime.string(from: reset),
                                        dailyAverage: avg, outlook: sevenDayOutlook)
     }
-
-    /// 「週六 下午1:59」。
-    ///
-    /// ⚠️ 不可以直接用 `Locale.current` 或 `Locale.preferredLanguages.first`。
-    /// 這台機器的偏好語言是 `["en-TW", "zh-Hant-TW"]` —— 第一個是英文，
-    /// 於是在一整排中文裡冒出一句「Sat 2:00 PM」。
-    ///
-    /// 這個 app 的介面字串全部是繁體中文（沒有在地化資源），所以日期也用中文，
-    /// 但**地區**照使用者的，這樣 12/24 小時制、週起始日這些慣例才是對的。
-    private static let weekdayTime: DateFormatter = {
-        let f = DateFormatter()
-        let region = Locale.current.region?.identifier ?? "TW"
-        f.locale = Locale(identifier: "zh-Hant-\(region)")
-        f.setLocalizedDateFormatFromTemplate("EEE jmm")
-        return f
-    }()
 
     /// 一條進度條的顏色：依**它自己**的剩餘量取色，與選單列圖示共用同一份色階。
     ///
     /// 每一欄各自判斷，而不是整排跟著圖示走 —— 圖示取的是「最緊的那個窗口」，
     /// 但面板上三個數字是分開的，5 小時很緊不該把 7 天那條也染紅。
-    private func barColour(_ w: UsageWindow?) -> Color {
-        guard let w else { return .secondary }
+    private func barColour(percent: Int?) -> Color {
+        guard let percent else { return .secondary }
         // ⚠️ `?? .standard` —— 解析寫在注入點，字面量仍然只活在 `QuotaThresholds.standard`。
-        return QuotaPalette.color(.forUsed(percent: w.percent,
+        return QuotaPalette.color(.forUsed(percent: percent,
                                            thresholds: store.quotaThresholds),
                                   onDark: onDark)
     }
 
     private func cell(_ title: String, _ w: UsageWindow?,
                       caption: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
-                // 沒有讀數時顯示 — 而不是 0%。空的量表與「不知道」必須看得出來不同。
-                Text(w.map { "\($0.percent)" } ?? "—")
-                    .font(.system(size: 22, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                if w != nil {
-                    Text("%").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-                }
-            }
-            bar(w?.percent, accent: barColour(w))
-            Text(caption ?? resetText(w)).font(.system(size: 9)).foregroundStyle(.tertiary)
-                .lineLimit(1).minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 9)
-        .opacity(store.usage?.freshness == .expired ? 0.5 : 1)
+        QuotaGauge(title: title, percent: w?.percent, accent: barColour(percent: w?.percent),
+                   caption: caption ?? resetText(w),
+                   dimmed: store.usage?.freshness == .expired)
     }
 
     /// 第三欄：分模型的 7 天用量。
@@ -296,28 +328,9 @@ struct PanelView: View {
     /// 所以它一定要標出自己的年齡 —— 否則使用者會以為它跟旁邊的總量一樣新。
     private var perModelCell: some View {
         let entry = store.scoped?.scoped.max { $0.percent < $1.percent }
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(entry.map { "7 天 · \($0.modelName.uppercased())" } ?? "7 天 · 分模型")
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
-                Text(entry.map { "\($0.percent)" } ?? "—")
-                    .font(.system(size: 22, weight: .medium, design: .rounded)).monospacedDigit()
-                if entry != nil {
-                    Text("%").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-                }
-            }
-            bar(entry?.percent,
-                accent: entry.map { QuotaPalette.color(.forUsed(percent: $0.percent,
-                                                                thresholds: store.quotaThresholds),
-                                                       onDark: onDark) } ?? .secondary)
-            Text(perModelCaption(entry))
-                .font(.system(size: 9)).foregroundStyle(.tertiary)
-                .lineLimit(1).minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 9)
+        return QuotaGauge(title: entry.map { "7 天 · \($0.modelName.uppercased())" } ?? "7 天 · 分模型",
+                          percent: entry?.percent, accent: barColour(percent: entry?.percent),
+                          caption: perModelCaption(entry))
     }
 
     /// 分模型那一欄的註腳：有數字就標**它自己的年齡**，沒數字就說對原因。
@@ -332,19 +345,6 @@ struct PanelView: View {
         if age < 3600 { return "\(Int(age / 60)) 分鐘前" }
         if age < 86400 { return "\(Int(age / 3600)) 小時前" }
         return "\(Int(age / 86400)) 天前"
-    }
-
-    private func bar(_ percent: Int?, accent: Color) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary).frame(height: 3)
-                if let p = percent {
-                    Capsule().fill(accent)
-                        .frame(width: geo.size.width * CGFloat(p) / 100, height: 3)
-                }
-            }
-        }
-        .frame(height: 3)
     }
 
     /// ⚠️ 措辭在 Core（`ResetCaption`），**這裡不可以再寫一份**。
@@ -402,6 +402,11 @@ struct PanelView: View {
                          contextThresholds: store.contextThresholds, offscreen: offscreen,
                          toggleIdle: toggleIdle)
         }
+    }
+
+    func simpleContent(_ model: SessionListModel) -> some View {
+        SimplePanelBody(store: store, onDark: onDark, counts: model.current,
+                        listState: listState, select: feature)
     }
 
     /// 展開／收合閒置區。面板高度跟著變，所以要叫注入端重算。
@@ -622,6 +627,7 @@ extension DataStore {
     var quotaBoard: QuotaBoard { QuotaBoard(usage) }
 
     /// 5 小時窗口的展望。投射用讀數的時間，燒量對著現在（`lastRefresh`）。
+    /// ⚠️ 只給沒有帳號資料時的畫法；有帳號時由 `AccountQuota.gauges` 對大欄的讀數算。
     var fiveHourOutlook: UsageOutlook? {
         guard let u = usage else { return nil }
         return UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,

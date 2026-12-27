@@ -216,6 +216,19 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-icon") {
 if let i = CommandLine.arguments.firstIndex(of: "--render-prefs") {
     let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./prefs.png"
     _ = NSApplication.shared
+    // `--demo-accounts <1|2|3>`：合成帳號的偏好視窗（暱稱欄要兩個以上帳號才出現）。
+    if let j = CommandLine.arguments.firstIndex(of: "--demo-accounts") {
+        let n = CommandLine.arguments.count > j + 1 ? Int(CommandLine.arguments[j + 1]) ?? 0 : 0
+        guard DemoAccounts.counts.contains(n) else {
+            print("--demo-accounts 要接 1、2 或 3")
+            exit(2)
+        }
+        let dark = CommandLine.arguments.contains("--dark")
+        MainActor.assumeIsolated {
+            DemoAccounts.renderPreferences(path: path, count: n, dark: dark)
+        }
+        exit(0)
+    }
     MainActor.assumeIsolated { RenderPreferences.run(path: path) }
     exit(0)
 }

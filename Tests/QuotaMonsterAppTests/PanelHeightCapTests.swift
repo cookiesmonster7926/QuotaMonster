@@ -78,6 +78,30 @@ struct PanelHeightCapTests {
                     .sizeThatFits(in: CGSize(width: 380, height: 700)).height <= 700)
     }
 
+    /// 三個帳號、大欄是歷史帳號（有圖）：額度區最高的情況。
+    @Test("三個帳號也夾得住，換人之後仍然在上限以內")
+    func threeAccountsStayUnderTheCap() {
+        let now = Date()
+        let s = store(tall: true)
+        s.seedSyntheticUsage(UsageSnapshot(
+            fiveHour: nil,
+            sevenDay: UsageWindow(percent: 20, resetsAt: now.addingTimeInterval(3 * 86400)),
+            perModel: [:], freshness: .live, fetchedAt: now, hasNoFiveHourWindow: true))
+        let board = DemoAccounts.board(DemoAccounts.specs(3, now: now), now: now)
+        s.seedSyntheticAccounts(board, sessionAccounts: [:])
+        for account in board.accounts {
+            let state = PanelListState()
+            state.feature(account.id)
+            let body = PanelView(store: s, listState: state, maxHeight: 800).panelBody
+            #expect(NSHostingController(rootView: body)
+                        .sizeThatFits(in: CGSize(width: 380, height: 800)).height <= 800)
+            let panel = NSHostingController(
+                rootView: PanelView(store: s, listState: state, maxHeight: 800))
+            #expect(panel.view.fittingSize.height <= 800)
+        }
+        #expect(s.accountBoard?.accounts.count == 3)
+    }
+
     @Test("內容比上限矮 → 上限不會把面板撐高")
     func shortContentIsUntouched() {
         let s = store(tall: false)

@@ -75,7 +75,8 @@ struct PanelQuotaWiringTests {
     /// 整張比的話，讀數寫死兩格也看得出「不一樣」。標記佔 16 + 132 pt，欄距 16pt。
     func readouts(_ usage: UsageSnapshot) throws -> Data {
         let body = SimplePanelBody(store: store(usage, style: .simple), onDark: true,
-                                   counts: PanelSections([]))
+                                   counts: PanelSections([]), listState: PanelListState(),
+                                   select: { _ in })
             .frame(width: 380, height: 260, alignment: .top)
         return try pixels(body, crop: CGRect(x: 164, y: 0, width: 216, height: 180))
     }
