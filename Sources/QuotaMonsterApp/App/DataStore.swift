@@ -31,6 +31,10 @@ final class DataStore {
     /// 這份只有 `~/.claude.json` 有（statusLine payload 沒有這個欄位），
     /// 所以它的新鮮度與上面那個 `usage` 是分開的 —— 面板一定要標出年齡。
     private(set) var scoped: ScopedBreakdown?
+    /// 每個帳號各自的額度。nil ＝ 還沒算過第一拍。
+    private(set) var accountBoard: AccountBoard?
+    /// sessionId → `AccountUsage.id`。判不出帳號的不在裡面 —— 畫面上就不標，不猜。
+    private(set) var sessionAccounts: [String: String] = [:]
     /// 快取目錄裡總共讀到幾份 payload（含沒有 session_id 的 _unkeyed）。
     ///
     /// UI 需要這個數字才分得出兩種完全不同的狀況：**沒裝 tee**，
@@ -349,6 +353,12 @@ final class DataStore {
         recentSamples = []
         weekSamples = []
         watchMarks = []
+    }
+
+    /// 合成的多帳號額度，只給離屏渲染與接線測試用。
+    func seedSyntheticAccounts(_ board: AccountBoard, sessionAccounts: [String: String]) {
+        accountBoard = board
+        self.sessionAccounts = sessionAccounts
     }
 
     /// 合成的 session 與 agent 樹，只給 `--probe-panel-clamp` 用（造出「內容比螢幕高」）。
