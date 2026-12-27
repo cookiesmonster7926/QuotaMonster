@@ -123,6 +123,21 @@ final class UsageReportMonitor: UsageReportPolling {
         }
     }
 
+    /// 不啟動計時器，每個帳號各問一次（會卡住呼叫的執行緒）。只給診斷用。
+    func readOnce() -> UsageReportTracker {
+        let found = discover(home)
+        let exe = find(home)
+        var reports = UsageReportTracker()
+        for _ in found {
+            guard let id = reports.next(accounts: found.map(\.id), now: now()),
+                  let account = found.first(where: { $0.id == id }) else { break }
+            let result = exe.map { askOnce($0, account, home, UsageReportHandle()) }
+                ?? .failure(.notInstalled)
+            reports.finished(id, result, now: now())
+        }
+        return reports
+    }
+
     nonisolated static func accounts(home: URL) -> [ClaudeAccount] {
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []
         return ClaudeAccount.discover(home: home, entries: entries) { try? Data(contentsOf: $0) }

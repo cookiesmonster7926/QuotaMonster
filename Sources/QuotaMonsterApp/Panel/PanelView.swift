@@ -162,15 +162,16 @@ struct PanelView: View {
                 singleColumns
             }
             // ⚠️ 新使用者第一眼看到的就是這個。
-            // 〔實測 2026-09-21〕`~/.claude.json` 那個來源已經不再更新
-            //（檔案一直被重寫，但 fetchedAtMs 凍了 3.9 天），所以沒裝 tee
-            // 三欄全是「—」。只給一個「無讀數」會讓人以為 app 壞了。
+            // 沒裝 tee、報表也沒有數字時，每一欄都是「—」。
+            // 只給一個「無讀數」會讓人以為 app 壞了。
             // ⚠️ 「該不該出現」的判斷在 Core（有測試釘住「tee 有在寫就不准說沒裝」），
             // 這裡只負責畫。
             if let hint = UsageSourceCaption.setupHint(
                 usage: reading, source: store.usageSource,
                 statusLinePayloadCount: store.statusLinePayloadCount,
-                installCommand: store.installCommand) {
+                installCommand: store.installCommand,
+                usageReportOn: store.preferences.usageReportOn,
+                hasRowReading: accounts?.hasRowReading ?? false) {
                 Text(hint)
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)

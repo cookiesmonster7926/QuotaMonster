@@ -81,8 +81,8 @@ final class DataStore {
     var runningAgents: Int { trees.values.reduce(0) { $0 + $1.runningAgentCount } }
     var summary: SessionSummary { SessionSummary(sessions) }
     var glyph: GlyphState {
-        // 圖示畫最緊的帳號；`usage` 是預設帳號的。只有一個帳號時兩者是同一份。
-        GlyphState.from(usage: accountBoard.map { $0.tightest.snapshot } ?? usage,
+        // 圖示畫兩條弧最緊的帳號；`usage` 是預設帳號的。只有一個帳號時兩者是同一份。
+        GlyphState.from(usage: accountBoard.map { $0.iconAccount.snapshot } ?? usage,
                         sessions: sessions, runningAgents: runningAgents,
                         thresholds: quotaThresholds)
             // ⚠️ `now` 用 `lastRefresh` 而不是 `Date()` —— 面板那一列也用它，
@@ -373,6 +373,14 @@ final class DataStore {
         accountBoard = board
         self.sessionAccounts = sessionAccounts
         followHistoryAccount(board)
+    }
+
+    /// 只給 `--render-panel --with-usage-report` 用：建構點與 app 同一個，每個帳號問一次
+    /// 再重算。不啟動監視器，所以沒有下一次；沒 `start()` 的 DataStore 不寫歷史。
+    func readUsageReportsOnce() {
+        guard let monitor = makeUsageReportMonitor(home) as? UsageReportMonitor else { return }
+        reports = monitor.readOnce()
+        refresh()
     }
 
     /// 合成的 session 與 agent 樹，只給 `--probe-panel-clamp` 用（造出「內容比螢幕高」）。

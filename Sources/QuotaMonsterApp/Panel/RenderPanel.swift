@@ -11,6 +11,23 @@ import QuotaMonsterCore
 /// 螢幕高度上限也照 popover 的那一套夾。整份清單另外寫一張 `panel-rows.png`。
 @MainActor
 enum RenderPanel {
+    /// `--with-usage-report`。回傳要印的說明；沒帶旗標回 nil、什麼都不做。
+    static func readUsageReports(_ store: DataStore, arguments: [String]) -> String? {
+        guard arguments.contains("--with-usage-report") else { return nil }
+        guard !arguments.contains("--demo-accounts") else {
+            return "⚠️ --with-usage-report 不能與 --demo-accounts 併用；沒有執行 claude"
+        }
+        guard store.preferences.usageReportOn else {
+            return "⚠️ 偏好裡「每個帳號的額度報表」關著；沒有執行 claude"
+        }
+        store.readUsageReportsOnce()
+        let accounts = store.accountBoard?.accounts ?? []
+        let failed = accounts.compactMap(\.failure).map(AccountUsageCaption.text(for:))
+        // 只印數量與原因，不印帳號名。
+        return "額度報表：\(accounts.count) 個帳號各問一次（真的執行了 claude 的 /usage），"
+            + (failed.isEmpty ? "全部拿到" : "\(failed.count) 個沒拿到：\(failed.joined(separator: "、"))")
+    }
+
     static func run(path: String) {
         // 偏好在 `DataStore.init` 就讀進來了 —— popover 會照偏好畫，
         // 所以離線渲染也要照偏好畫，否則這張圖不是「它長什麼樣」，
@@ -62,6 +79,9 @@ enum RenderPanel {
             Data("圖表樣式：\(store.chartStyle.label)（\(store.chartStyle.rawValue)）\n".utf8))
         // 合成帳號那份已經讀過一次了；再讀一次會把帳號換回這台機器的。
         if demoAccounts == nil { store.refresh() }
+        if let note = readUsageReports(store, arguments: CommandLine.arguments) {
+            FileHandle.standardError.write(Data((note + "\n").utf8))
+        }
 
         // `--demo-remote <狀態>` 塞一份合成的遠端機器（走真的 `RemoteTracker`，只有資料是編的）。
         if let i = CommandLine.arguments.firstIndex(of: "--demo-remote"),

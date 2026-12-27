@@ -38,8 +38,22 @@ public struct AccountBoard: Equatable, Sendable {
 
     /// 用得最兇的那個帳號。平手取順序在前的；全都沒有讀數時是第一個。
     public var tightest: AccountUsage {
+        highest(\.peakPercent)
+    }
+
+    /// 選單列圖示畫誰。圖示只畫得出 5 小時與 7 天兩條弧，拿分模型列去比，
+    /// 會挑到兩條弧都很鬆的帳號。平手與沒有讀數的規則同 `tightest`。
+    public var iconAccount: AccountUsage {
+        highest { account in
+            account.drawnRows
+                .filter { ($0.kind == .fiveHour || $0.kind == .sevenDay) && $0.freshness != .expired }
+                .compactMap(\.percent).max()
+        }
+    }
+
+    private func highest(_ percent: (AccountUsage) -> Int?) -> AccountUsage {
         accounts.dropFirst().reduce(accounts[0]) { best, next in
-            (next.peakPercent ?? -1) > (best.peakPercent ?? -1) ? next : best
+            (percent(next) ?? -1) > (percent(best) ?? -1) ? next : best
         }
     }
 
