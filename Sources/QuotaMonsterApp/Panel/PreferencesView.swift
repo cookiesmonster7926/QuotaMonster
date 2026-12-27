@@ -39,12 +39,25 @@ struct PreferencesView: View {
     @Bindable var store: DataStore
     /// 音效清單。⚠️ 由呼叫端抓一次傳進來，不要每次重繪都掃目錄。
     let sounds: [String]
+    var maxHeight: CGFloat? = nil
 
     private var prefs: Preferences { store.preferences }
 
+    /// 視窗給了上限（`maxHeight`）時內容可捲：帳號與電腦的數量沒有上限，
+    /// 放不下時捲，不是把字縮小。沒給上限的是 `--render-prefs`（`ImageRenderer` 畫不出捲動區）。
     var body: some View {
-        // ⚠️ 間距 9 不是口味：視窗不能捲（檔頭），原本的 16 加上暱稱欄在三個帳號時
-        // 是 1042pt，高過內建螢幕。帳號到五個左右仍然會超過。
+        if let maxHeight {
+            CappedHeight(cap: maxHeight) {
+                ScrollView(.vertical) { form }
+            }
+            .frame(width: 380)
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
+        // ⚠️ 間距 9 不是口味：原本的 16 加上暱稱欄在三個帳號時是 1042pt，高過內建螢幕。
         VStack(alignment: .leading, spacing: 9) {
             Text("偏好設定").font(.system(size: 13, weight: .semibold))
 
@@ -61,6 +74,8 @@ struct PreferencesView: View {
             remoteRow
             Divider().opacity(0.5)
             rexRow
+            Divider().opacity(0.5)
+            machineRow
             Divider().opacity(0.5)
             chartRow
             Divider().opacity(0.5)
@@ -112,7 +127,7 @@ struct PreferencesView: View {
     private var remoteRow: some View {
         VStack(alignment: .leading, spacing: 5) {
             label("顯示 herdr 連著的遠端機器",
-                  "打開後每台機器每 10 秒左右執行一次 herdr，它會經你設好的 SSH 去問那台機器；關掉就一次都不執行")
+                  "打開後每台機器每 10 秒左右執行一次 herdr，它會經你設好的 SSH 去問那台機器（只看得到 herdr 分頁裡的）；關掉就一次都不執行")
             HStack(spacing: 8) {
                 cycleButton(store.showsRemoteSessions ? "checkmark.square" : "square") {
                     store.setShowsRemoteSessions(!store.showsRemoteSessions)
@@ -127,12 +142,12 @@ struct PreferencesView: View {
 
     // ── Rex ────────────────────────────────────────────────────
 
-    /// ⚠️ **同一類：它決定 app 會不會定時執行一個外部程式。** 預設開（讀回來的東西不離開這台機器，
-    /// 沒裝 Rex 的人一次都不會執行到）；關掉之後一次 `rex` 都不執行。
+    /// ⚠️ **同一類：它決定 app 會不會定時執行一個外部程式。** 預設開（沒勾別台電腦時只問本機的
+    /// Rex，沒裝 Rex 的人一次都不會執行到）；關掉之後一次 `rex` 都不執行。
     private var rexRow: some View {
         VStack(alignment: .leading, spacing: 5) {
             label("讀取 Rex 的 session 狀態",
-                  "裝了 Rex 的話每 3 秒左右用唯讀指令問一次本機的 Rex，不連網；關掉就一次都不執行")
+                  "裝了 Rex 的話每 3 秒左右用唯讀指令問一次本機的 Rex；只有下面勾了的電腦才會連過去。關掉就一次都不執行")
             HStack(spacing: 8) {
                 cycleButton(store.readsRexStatus ? "checkmark.square" : "square") {
                     store.setReadsRexStatus(!store.readsRexStatus)
@@ -142,6 +157,18 @@ struct PreferencesView: View {
                     .frame(minWidth: 120, alignment: .leading)
                 Spacer()
             }
+        }
+    }
+
+    // ── 多台電腦 ───────────────────────────────────────────────
+
+    /// ⚠️ **勾了就是同意定時連過去。** 清單裡可能有別人的共用機器，所以預設只開這台。
+    private var machineRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            label("顯示哪幾台電腦",
+                  "勾了之後每 10 秒左右連過去讀那台的 session 標題與狀態；沒勾的一次都不連。"
+                      + "面板與選單列的計數只算勾選的")
+            MachineChecklist(store: store)
         }
     }
 
@@ -447,6 +474,66 @@ struct PreferencesView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+    }
+}
+
+/// 電腦勾選清單：`MachineBoard.choices` 一台一行。
+struct MachineChecklist: View {
+    let store: DataStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(store.machineBoard.choices) { row($0) }
+        }
+    }
+
+    /// 連不了的原因。nil ＝ 連得了。
+    private func refusal(_ choice: MachineChoice) -> String? {
+        if case .unsupported(let reason) = choice.state { return reason }
+        return nil
+    }
+
+    private func status(_ choice: MachineChoice) -> String {
+        switch choice.state {
+        case .local:                   return choice.isShown ? "本機，讀檔案" : "沒勾，不列也不通知"
+        case .off:                     return "沒勾，不連"
+        case .unsupported(let reason): return reason
+        case .loading:                 return "讀取中"
+        case .ok, .unreachable, .neverRead:
+            return choice.source == .herdr ? "經 herdr 連線" : "經 Rex 連線"
+        }
+    }
+
+    private func warning(_ choice: MachineChoice) -> String? {
+        switch choice.state {
+        case .unreachable, .neverRead: return "連不上"
+        default:                       return nil
+        }
+    }
+
+    private func row(_ choice: MachineChoice) -> some View {
+        let refused = refusal(choice) != nil
+        return HStack(spacing: 8) {
+            Button { store.setMachine(choice, shown: !choice.isShown) } label: {
+                Image(systemName: choice.isShown ? "checkmark.square" : "square")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(refused ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.primary))
+            }
+            .buttonStyle(.plain)
+            .disabled(refused)
+            Text(choice.isThisMac ? "這台 Mac" : choice.name ?? choice.id)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(refused ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                .lineLimit(1).truncationMode(.middle)
+                .frame(width: 130, alignment: .leading)
+            Text(status(choice))
+                .font(.system(size: 9.5)).foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let warning = warning(choice) {
+                Text(warning).font(.system(size: 9.5)).foregroundStyle(.orange).fixedSize()
+            }
+        }
     }
 }
 

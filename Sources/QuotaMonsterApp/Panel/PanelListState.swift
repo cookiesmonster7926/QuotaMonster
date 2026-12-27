@@ -15,6 +15,8 @@ struct SessionListItem {
     var origin: SessionOrigin = .unknown
     /// 帳號短標。只有兩個以上帳號、而且判得出這個 session 是哪一個時才有。
     var account: String? = nil
+    /// 電腦名。只有清單上超過一台電腦時才有。
+    var machine: String? = nil
     let idleSeconds: TimeInterval?
 
     var id: String { session.session.sessionId }
@@ -81,10 +83,13 @@ final class PanelListState {
     /// 大欄是使用者點過來的。
     @ObservationIgnored private(set) var pickedByUser = false
 
+    /// 別台電腦現在有哪些列。`PanelView` 接上的；打開面板時要跟本機的列一起凍住。
+    @ObservationIgnored var remoteRows: @MainActor () -> [PanelRowSummary] = { [] }
+
     /// 面板打開：凍住這一刻的分區。
     func open(with items: [SessionListItem]) {
         var f = PanelSectionsFreeze()
-        _ = f.sections(for: items.map(\.summary))
+        _ = f.sections(for: items.map(\.summary) + remoteRows())
         freeze = f
         unpinAccount()
         generation += 1
@@ -121,8 +126,11 @@ final class PanelListState {
     }
 
     func sections(for items: [SessionListItem]) -> PanelSections {
+        sections(summaries: items.map(\.summary))
+    }
+
+    func sections(summaries rows: [PanelRowSummary]) -> PanelSections {
         _ = generation
-        let rows = items.map(\.summary)
         return freeze?.sections(for: rows) ?? PanelSections(rows)
     }
 }
@@ -131,7 +139,11 @@ final class PanelListState {
 struct SessionListModel {
     let items: [SessionListItem]
     /// 哪一列在哪一區、排第幾。面板開著時凍結。
-    let sections: PanelSections
+    var sections: PanelSections
+    /// 勾選的別台電腦上的列。
+    let remote: [RemoteListItem]
+    /// 清單上一共幾列。真資料時等於 `DataStore.sessionCounts.sessions`。
+    var rowCount: Int { items.count + remote.count }
     /// 現在照實分的結果，**不凍結** —— 只拿來數：表頭、總計行、簡易版面的數字
     /// 有人開始等你就立刻變。
     /// ⚠️ 這個數字**不等於**選單列圖示的警示：圖示只算註冊表的等待，這裡還算回覆第一行
@@ -142,9 +154,13 @@ struct SessionListModel {
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
-        items = store.taggingAccounts(state.synthetic ?? store.sessionListItems)
-        sections = state.sections(for: items)
-        current = PanelSections(items.map(\.summary))
+        let board = store.machineBoard
+        (items, remote) = store.taggingMachines(
+            store.taggingAccounts(state.synthetic ?? store.sessionListItems),
+            board.sessions, board: board)
+        let summaries = items.map(\.summary) + remote.map(\.row.summary)
+        sections = state.sections(summaries: summaries)
+        current = PanelSections(summaries)
         idleExpanded = state.idleExpanded
     }
 
@@ -156,16 +172,17 @@ struct SessionListModel {
     var runningAgents: Int { items.reduce(0) { $0 + ($1.tree?.runningAgentCount ?? 0) } }
 
     /// 照分區的順序取出那幾列。
-    func items(in rows: [PanelRowSummary]) -> [SessionListItem] {
+    func rows(in rows: [PanelRowSummary]) -> [PanelRow] {
         // `uniquingKeysWith`：sessionId 重複時 `uniqueKeysWithValues` 會 trap。
-        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let all = items.map(PanelRow.local) + remote.map(PanelRow.remote)
+        let byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return rows.compactMap { byId[$0.id] }
     }
 
     /// 清單每一區的高度。
     var lists: PanelListLayout.Lists {
-        PanelListLayout.lists(needsYou: items(in: sections.needsYou).map(\.shape),
-                              running: items(in: sections.running).map(\.shape),
+        PanelListLayout.lists(needsYou: rows(in: sections.needsYou).map(\.shape),
+                              running: rows(in: sections.running).map(\.shape),
                               idleCount: sections.idle.count,
                               idleExpanded: idleExpanded)
     }

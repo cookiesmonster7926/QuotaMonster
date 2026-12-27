@@ -82,7 +82,7 @@ struct MainSection {
     let title: String
     let tint: Color
     let note: String?
-    let items: [SessionListItem]
+    let items: [PanelRow]
 
     @MainActor
     init(kind: Kind, model: SessionListModel) {
@@ -91,12 +91,12 @@ struct MainSection {
             title = PanelCaption.needsYou
             tint = .orange
             note = model.newlyAppeared
-            items = model.items(in: model.sections.needsYou)
+            items = model.rows(in: model.sections.needsYou)
         case .running:
             title = PanelCaption.running
             tint = .secondary
             note = nil
-            items = model.items(in: model.sections.running)
+            items = model.rows(in: model.sections.running)
         }
     }
 }
@@ -129,17 +129,23 @@ struct SectionRows: View {
 
     var body: some View {
         VStack(spacing: PanelListLayout.spacing) {
-            ForEach(section.items, id: \.id) { item in
-                SessionRow(session: item.session,
-                           title: item.title,
-                           tree: item.tree,
-                           context: item.context,
-                           finish: item.finish,
-                           headline: item.headline,
-                           origin: item.origin,
-                           account: item.account,
-                           now: now,
-                           contextThresholds: contextThresholds)
+            ForEach(section.items, id: \.id) { row in
+                switch row {
+                case .local(let item):
+                    SessionRow(session: item.session,
+                               title: item.title,
+                               tree: item.tree,
+                               context: item.context,
+                               finish: item.finish,
+                               headline: item.headline,
+                               origin: item.origin,
+                               account: item.account,
+                               machine: item.machine,
+                               now: now,
+                               contextThresholds: contextThresholds)
+                case .remote(let item):
+                    RemoteSessionRowView(item: item)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -218,8 +224,11 @@ struct IdleRowsContent: View {
 
     var body: some View {
         VStack(spacing: PanelListLayout.compactSpacing) {
-            ForEach(model.items(in: model.sections.idle), id: \.id) { item in
-                CompactSessionRow(item: item, now: now)
+            ForEach(model.rows(in: model.sections.idle), id: \.id) { row in
+                switch row {
+                case .local(let item):  CompactSessionRow(item: item, now: now)
+                case .remote(let item): CompactRemoteRow(item: item)
+                }
             }
         }
         .padding(.horizontal, 12).padding(.bottom, PanelListLayout.bottomPadding)
@@ -249,8 +258,10 @@ struct CompactSessionRow: View {
             .frame(width: 10, height: 10)
             Text(item.title)
                 .font(.system(size: 11)).lineLimit(1).truncationMode(.tail).layoutPriority(2)
-            RowProject(name: item.session.project, size: 9.5, droppable: item.account != nil)
+            RowProject(name: item.session.project, size: 9.5,
+                       droppable: item.account != nil || item.machine != nil)
             OriginBadge(origin: item.origin)
+            if let machine = item.machine { MachineBadge(name: machine) }
             if let account = item.account { AccountBadge(name: account) }
             Spacer(minLength: 4)
             Text(PanelCaption.idleAge(item.idleSeconds))

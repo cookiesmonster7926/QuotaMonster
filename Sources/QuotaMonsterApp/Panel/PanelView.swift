@@ -53,6 +53,18 @@ struct PanelView: View {
 
     private let width: CGFloat = 380
 
+    init(store: DataStore, listState: PanelListState = PanelListState(),
+         offscreen: Bool = false, maxHeight: CGFloat? = nil) {
+        self.store = store
+        self.listState = listState
+        self.offscreen = offscreen
+        self.maxHeight = maxHeight
+        // ⚠️ 在 init 接，不在 body：第一次打開時 `listState.open` 早於任何一次繪製。
+        listState.remoteRows = { [weak store] in
+            store?.machineBoard.sessions.map(\.summary) ?? []
+        }
+    }
+
     var body: some View {
         // ⚠️ 最外層是 `CappedHeight`，不是 `.frame(maxHeight:)`。理由見那個型別。
         CappedHeight(cap: maxHeight) {
@@ -91,8 +103,8 @@ struct PanelView: View {
             quota
             Divider().opacity(0.5)
             sessionList(model)
-            // 遠端機器（herdr）。偏好關著、沒裝 herdr 時是 .hidden，什麼都不畫。
-            RemoteSection(view: store.remoteView)
+            // 讀不到的電腦。沒有勾任何別台、herdr 也沒話要說時什麼都不畫。
+            MachineLines(lines: MachineLine.lines(store.machineBoard, herdr: store.remoteView))
         }
     }
 
@@ -107,7 +119,7 @@ struct PanelView: View {
                 .foregroundStyle(.secondary)
             Text("QuotaMonster").font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 8)
-            stat("\(model.items.count)", "SESSIONS")
+            stat("\(model.rowCount)", "SESSIONS")
             stat("\(model.runningAgents)", "AGENTS")
             stat("\(needsYou)", "NEEDS YOU", highlighted: needsYou > 0)
         }
@@ -393,7 +405,7 @@ struct PanelView: View {
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
 
-            if model.items.isEmpty {
+            if model.rowCount == 0 {
                 Text("目前沒有執行中的 Claude Code session")
                     .font(.system(size: 11)).foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity)

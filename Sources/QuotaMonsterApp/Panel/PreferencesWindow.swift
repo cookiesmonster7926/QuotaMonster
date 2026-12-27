@@ -28,7 +28,9 @@ final class PreferencesWindow: NSObject, NSWindowDelegate {
             return
         }
         // 音效清單掃一次就好，不要每次重繪都掃目錄。
-        let view = PreferencesView(store: store, sounds: AlertSound.available())
+        // 32＝標題列：內容蓋到標題列下面（`fullSizeContentView`），那一段也算進視窗高度。
+        let view = PreferencesView(store: store, sounds: AlertSound.available(),
+                                   maxHeight: NSScreen.main.map { $0.visibleFrame.height - 32 })
         let hosting = FirstMouseHostingView(rootView: view)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 300),
                          styleMask: [.titled, .closable, .fullSizeContentView],

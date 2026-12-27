@@ -112,9 +112,13 @@ enum DemoAccounts {
 
     /// 偏好視窗。⚠️ 不用 `ImageRenderer`：暱稱欄是 AppKit 包的 `TextField`，它畫不出來，
     /// 所以放進一扇**不顯示**的視窗再取圖。
-    static func renderPreferences(path: String, count: Int, dark: Bool) {
+    static func renderPreferences(path: String, count: Int, dark: Bool,
+                                  machines: String? = nil, visibleHeight: CGFloat = 923) {
         let store = store(count: count, now: Date())
-        let view = PreferencesView(store: store, sounds: AlertSound.available())
+        if let machines { DemoMachines.apply(machines, to: store, now: store.lastRefresh) }
+        // 跟 `PreferencesWindow` 同一個建構：扣掉標題列的上限，超過就捲。
+        let view = PreferencesView(store: store, sounds: AlertSound.available(),
+                                   maxHeight: visibleHeight - 32)
             .background(Color(nsColor: .windowBackgroundColor))
         let hosting = NSHostingView(rootView: view)
         let size = hosting.fittingSize

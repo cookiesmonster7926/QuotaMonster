@@ -217,15 +217,29 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-prefs") {
     let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./prefs.png"
     _ = NSApplication.shared
     // `--demo-accounts <1|2|3>`：合成帳號的偏好視窗（暱稱欄要兩個以上帳號才出現）。
-    if let j = CommandLine.arguments.firstIndex(of: "--demo-accounts") {
-        let n = CommandLine.arguments.count > j + 1 ? Int(CommandLine.arguments[j + 1]) ?? 0 : 0
-        guard DemoAccounts.counts.contains(n) else {
+    // `--demo-machines <情境>`：合成的電腦清單；沒指定帳號數就用 3 個。
+    // `--visible-height <n>`：假裝螢幕可用高度是 n（預設 923，內建螢幕）。
+    func value(after flag: String) -> String? {
+        guard let j = CommandLine.arguments.firstIndex(of: flag) else { return nil }
+        return CommandLine.arguments.count > j + 1 ? CommandLine.arguments[j + 1] : ""
+    }
+    let accounts = value(after: "--demo-accounts")
+    let machines = value(after: "--demo-machines")
+    if accounts != nil || machines != nil {
+        let n = accounts.map { Int($0) ?? 0 } ?? 3
+        guard MainActor.assumeIsolated({ DemoAccounts.counts.contains(n) }) else {
             print("--demo-accounts 要接 1、2 或 3")
             exit(2)
         }
+        if let machines, !MainActor.assumeIsolated({ DemoMachines.states.contains(machines) }) {
+            print("--demo-machines 認得的情境：two|offline|loading|off|long")
+            exit(2)
+        }
         let dark = CommandLine.arguments.contains("--dark")
+        let visible = value(after: "--visible-height").flatMap(Double.init) ?? 923
         MainActor.assumeIsolated {
-            DemoAccounts.renderPreferences(path: path, count: n, dark: dark)
+            DemoAccounts.renderPreferences(path: path, count: n, dark: dark,
+                                           machines: machines, visibleHeight: visible)
         }
         exit(0)
     }
