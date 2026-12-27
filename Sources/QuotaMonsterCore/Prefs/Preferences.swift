@@ -133,6 +133,17 @@ public struct Preferences: Equatable, Sendable, Codable {
     /// 下拉面板畫哪一種版面。nil ＝ 沒調過，用 `PanelStyle.standard`。
     public var panelStyle: PanelStyle?
 
+    /// 要不要定時向 `claude` 要每個帳號的額度報表。nil ＝ 沒調過。
+    ///
+    /// ⚠️ **同一類：它決定 app 會不會連網**（`claude` 會去問 Anthropic）。
+    public var readsUsageReport: Bool?
+
+    /// 實際要不要問。**預設只定義在這裡**（規矩 2）：沒調過 ＝ 開。
+    public var usageReportOn: Bool { readsUsageReport ?? true }
+
+    /// 帳號的暱稱。鍵是 `AccountUsageName.key(configDir:)`，不用 uuid 或 email。
+    public var accountNicknames: [String: String]?
+
     /// 要不要每隔幾小時去 GitHub 問一次「有沒有新版」。
     ///
     /// ⚠️ **這一格與其他五格不同：它決定 app 會不會連網。**
@@ -191,6 +202,9 @@ public struct Preferences: Equatable, Sendable, Codable {
         var p = self
         // chartStyle / panelStyle 不需要夾限：它們是列舉，解不出來的值在 decode 時就是 nil。
         p.morningHour = morningHour.map { min(max($0, 0), 23) }
+        // 空白的暱稱等於沒設；全部清掉就整格不寫。
+        let nicknames = accountNicknames?.compactMapValues { AccountUsageName.nickname($0) }
+        p.accountNicknames = nicknames?.isEmpty == false ? nicknames : nil
         let y = contextYellow.map { min(max($0, 1), 99) }
         let r = contextRed.map { min(max($0, 2), 100) }
         if let y, let r, y >= r {
