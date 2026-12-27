@@ -1,8 +1,10 @@
 import Foundation
 import QuotaMonsterCore
 
-/// `--dump-tokens [--store <資料夾>] [--projects <資料夾>]`：跑一次用量帳本的更新，
-/// 印每天四種 token 與統計。不印專案名與任何對話內容。
+/// `--dump-tokens [--store <資料夾>] [--projects <資料夾>] [--projects-summary]`：跑一次用量帳本的
+/// 更新，印每天四種 token 與統計。不印專案名與任何對話內容。
+///
+/// `--projects-summary` 改印專案歸類的數字（併零碎資料夾之前與之後），同樣不印名字與路徑。
 ///
 /// 沒給 `--store` 就寫在暫存資料夾、結束時刪掉，不碰真的存檔。
 enum DumpTokens {
@@ -25,14 +27,20 @@ enum DumpTokens {
         if given == nil {
             print("沒給 --store：帳本寫在暫存資料夾，結束時刪掉（不碰真的存檔）")
         }
+        let summaryOnly = arguments.contains("--projects-summary")
+        let home = fm.homeDirectoryForCurrentUser.path
 
         Task.detached {
             do {
                 let started = ContinuousClock.now
                 let update = try await TokenUsageUpdater.update(projects: projects, store: store)
                 let elapsed = ContinuousClock.now - started
-                printDays(update.ledger)
-                printStats(update, elapsed: elapsed, store: store)
+                if summaryOnly {
+                    printProjects(update, home: home)
+                } else {
+                    printDays(update.ledger)
+                    printStats(update, elapsed: elapsed, store: store)
+                }
                 if given == nil { try? FileManager.default.removeItem(at: temporary) }
                 exit(update.stats.projectsMissing ? 1 : 0)
             } catch {
@@ -56,6 +64,57 @@ enum DumpTokens {
             let c = day.counts
             print("\(name)\t\(c.input)\t\(c.cacheCreation)\t\(c.cacheRead)\t\(c.output)\t\(c.total)")
         }
+    }
+
+    /// 整本帳的專案集中度。總量是四種 token 合計，沒寫 `cwd` 的也算在分母裡。
+    /// 「退路」＝ git 確認不了、也不是家目錄與暫存類的專案。
+    private static func printProjects(_ update: TokenUpdate, home: String) {
+        let s = update.stats
+        if s.projectsMissing { print("紀錄資料夾不在或列不出來") }
+        if s.filesUnreadable > 0 || s.foldersUnreadable > 0 {
+            print("讀不到的檔 \(s.filesUnreadable)、列不出的資料夾 \(s.foldersUnreadable)：數字不完整")
+        }
+
+        let calendar = Calendar(identifier: .gregorian)
+        func totals(_ projectID: (String) -> String) -> [String?: Int] {
+            let report = update.ledger.report(from: Date(timeIntervalSince1970: 0), through: Date(),
+                                              calendar: calendar, projectID: projectID)
+            var totals: [String?: Int] = [:]
+            for day in report.days.values {
+                for (id, counts) in day.projects { totals[id, default: 0] += counts.total }
+            }
+            return totals
+        }
+
+        let cwds = update.ledger.workingDirectories
+        var resolver = ProjectResolver(home: home)
+        let grouping = resolver.grouping(of: cwds)
+        let before = totals { resolver.project(for: $0).id }
+        let after = totals(grouping.id(of:))
+        let all = after.values.reduce(0, +)
+        func share(_ part: Int) -> String {
+            all > 0 ? String(format: "%.1f%%", Double(part) / Double(all) * 100) : "—"
+        }
+        print("幾個 cwd：\(cwds.count)；沒寫 cwd 的訊息佔總量 \(share(after[nil] ?? 0))")
+
+        let columns: [(String, [String?: Int], (String) -> String)] = [
+            ("併之前", before, { resolver.project(for: $0).id }),
+            ("併之後", after, grouping.id(of:)),
+        ]
+        for (label, totals, projectID) in columns {
+            let projects = totals.compactMap { id, total in id.map { (id: $0, total: total) } }
+            let sorted = projects.map(\.total).sorted(by: >)
+            let top = [1, 5, 10, 20].map { share(sorted.prefix($0).reduce(0, +)) }
+            var fallback: Set<String> = []
+            for cwd in cwds where !resolver.isInGit(cwd) {
+                let project = resolver.describe(projectID(cwd))
+                if !project.isHome && !project.isTemporary { fallback.insert(project.id) }
+            }
+            let fallbackTotal = fallback.reduce(0) { $0 + (totals[$1] ?? 0) }
+            print("\(label)：專案 \(projects.count) 個；前 1／5／10／20 個佔 \(top.joined(separator: "／"))"
+                  + "；退路專案 \(fallback.count) 個佔 \(share(fallbackTotal))")
+        }
+        print("併之後的暫存類佔 \(share(after[ProjectResolver.temporaryID] ?? 0))")
     }
 
     private static func printStats(_ update: TokenUpdate, elapsed: Duration, store: URL) {
