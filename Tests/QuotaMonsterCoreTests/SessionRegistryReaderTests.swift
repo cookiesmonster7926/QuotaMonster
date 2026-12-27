@@ -76,6 +76,61 @@ struct SessionRegistryReaderTests {
         #expect(reader.read(directory: dir).isEmpty)
     }
 
+    // ── app 自己問額度時登記的那一個 ──────────────────────────
+
+    private func realPath(_ url: URL) throws -> String {
+        let p = try #require(realpath(url.path, nil))
+        defer { free(p) }
+        return String(cString: p)
+    }
+
+    private func write(_ pid: Int, cwd: String, into dir: URL) throws {
+        let json = """
+        {"pid":\(pid),"sessionId":"s\(pid)","cwd":"\(cwd)","startedAt":\(1789660000000 + pid),\
+        "status":"busy","kind":"interactive","entrypoint":"sdk-cli"}
+        """
+        try Data(json.utf8).write(to: dir.appendingPathComponent("\(pid).json"))
+    }
+
+    /// `claude -p /usage` 執行的那幾秒也在註冊表裡。只認工作目錄，不認 `sdk-cli`：
+    /// 使用者自己跑的 `claude -p` 要照樣看得到。
+    @Test("工作目錄是 app 自己那個的不算；家目錄或紀錄走符號連結都一樣",
+          arguments: [true, false])
+    func ownUsageReportSessionIsSkipped(homeIsTheLink: Bool) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("qm-own-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let real = root.appendingPathComponent("real")
+        let link = root.appendingPathComponent("link")
+        let work = UsageReportCommand.workingDirectory(home: real)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: link, withDestinationURL: real)
+        let dir = root.appendingPathComponent("sessions")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let recorded = homeIsTheLink ? try realPath(work)
+            : UsageReportCommand.workingDirectory(home: link).path
+        try write(1, cwd: recorded, into: dir)
+        try write(2, cwd: "/tmp/fake", into: dir)
+        try write(3, cwd: recorded + "/sub", into: dir)
+
+        let mine = SessionRegistryReader(home: homeIsTheLink ? link : real)
+        #expect(mine.read(directory: dir).map(\.sessionId) == ["s2", "s3"])
+    }
+
+    @Test("沒給家目錄時用的是使用者的：`--dump` 與追蹤指令走這一個")
+    func defaultHomeIsTheUsers() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("qm-own-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        // 只把路徑寫進假的註冊表，不碰那個資料夾。
+        let work = UsageReportCommand.workingDirectory(home: fm.homeDirectoryForCurrentUser)
+        try write(1, cwd: work.path, into: dir)
+        try write(2, cwd: "/tmp/fake", into: dir)
+        #expect(reader.read(directory: dir).map(\.sessionId) == ["s2"])
+    }
+
     @Test("必要欄位齊全時，其餘欄位都可以缺席")
     func onlyCoreFieldsAreRequired() throws {
         let dir = FileManager.default.temporaryDirectory

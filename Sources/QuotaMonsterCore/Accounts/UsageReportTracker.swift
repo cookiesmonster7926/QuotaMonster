@@ -6,6 +6,8 @@ import Foundation
 public struct UsageReportTracker: Sendable {
     /// 成功之後多久再問。
     public static let interval: TimeInterval = 5 * 60
+    /// 第一次失敗之後多久重試。
+    public static let firstRetry: TimeInterval = 60
     /// 一直失敗時最久多久問一次。
     public static let maxInterval: TimeInterval = 30 * 60
 
@@ -68,7 +70,9 @@ public struct UsageReportTracker: Sendable {
         states[id] = state
     }
 
+    /// 第一次失敗很快重試（剛開機、網路還沒好）；再失敗才照 5、10、20、30 分鐘拉長。
     static func delay(failures: Int) -> TimeInterval {
-        min(interval * pow(2, Double(min(failures, 6))), maxInterval)
+        if failures == 1 { return firstRetry }
+        return min(interval * pow(2, Double(min(max(failures - 2, 0), 6))), maxInterval)
     }
 }

@@ -117,13 +117,15 @@ open ~/Applications/QuotaMonster.app
 兩個主要來源，外加一個不能指望的舊快取：
 
 1. **官方 `/usage` 報表**（預設開）。app 開著時，每個帳號每 5 分鐘執行一次（一次只問一個帳號；
-   失敗就拉長間隔，最長 30 分鐘；超過 30 秒收掉）：
+   第一次失敗 1 分鐘後重試，接著失敗就改成 5、10、20 分鐘，最長 30 分鐘；超過 30 秒收掉）：
 
    ```
    claude -p /usage --output-format stream-json --verbose --no-session-persistence --setting-sources "" --strict-mcp-config
    ```
 
    〔實測，Claude Code 2.1.358〕不花 token。連到 Anthropic 的是 `claude`，不是這個 app。
+   執行它時，`claude` 所在的資料夾（連結本身與它指過去的那個）會補在 `PATH` 最前面 ——
+   用 npm 裝的 `claude` 是一支要靠 `PATH` 找 `node` 的腳本。
    有哪幾個窗口（5 小時、7 天、分模型）照報表回的列畫，不從方案名稱推。分模型的列只有這裡有。
    偏好設定 → 更多設定 →「每個帳號的額度報表」→ 關，就一次都不執行。
 2. **statusline tee**（選用，見下一節）：跟著 API 回應更新，也是唯一拿得到每個 session

@@ -69,6 +69,38 @@ struct NotificationAccountTests {
         #expect(events.first?.dedupKey == "-|quota|tight")
     }
 
+    // ── 使用者調門檻 ───────────────────────────────────────────
+
+    @Test("門檻調高讓目前的數字變成更差的一級：不發，那一級就是新的底")
+    func raisingThresholdsDoesNotFire() {
+        var e = NotificationEngine()
+        #expect(step(&e, two(usage(60), usage(20)), 0).isEmpty)
+        e.setQuotaThresholds(QuotaThresholds(critical: 0.45, tight: 0.9))
+        #expect(step(&e, two(usage(60), usage(20)), 100).isEmpty)
+        // 之後照新門檻：b 掉到新的紅色才發，而且是從它重算後的那一級起。
+        let q = step(&e, two(usage(60), usage(70)), 200)
+        #expect(q == [QuotaTierAlert(from: .tight, to: .critical, account: "Pro")])
+    }
+
+    @Test("門檻調低讓目前的數字變好：之後照新門檻再掉下去要發")
+    func loweringThresholdsResetsTheBase() {
+        var e = NotificationEngine()
+        #expect(step(&e, one(usage(60)), 0).isEmpty)
+        e.setQuotaThresholds(QuotaThresholds(critical: 0.05, tight: 0.3))
+        #expect(step(&e, one(usage(60)), 100).isEmpty)
+        #expect(step(&e, one(usage(85)), 200)
+            == [QuotaTierAlert(from: .comfortable, to: .tight, account: nil)])
+    }
+
+    @Test("改門檻的當下沒有讀數：用最後看到的數字重算")
+    func thresholdsUseTheLastSeenNumber() {
+        var e = NotificationEngine()
+        #expect(step(&e, one(usage(60)), 0).isEmpty)
+        #expect(step(&e, one(nil), 100).isEmpty)
+        e.setQuotaThresholds(QuotaThresholds(critical: 0.45, tight: 0.9))
+        #expect(step(&e, one(usage(60)), 200).isEmpty)
+    }
+
     @Test("某個帳號這一拍沒有讀數：它的狀態留著，回來時不當成第一次")
     func missingReadingKeepsState() {
         var e = NotificationEngine()

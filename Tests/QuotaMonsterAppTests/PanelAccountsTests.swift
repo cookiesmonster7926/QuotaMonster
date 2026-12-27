@@ -68,6 +68,53 @@ struct PanelAccountsTests {
                          crop: CGRect(x: 0, y: 0, width: 380, height: height))
     }
 
+    // ── 燒量取樣點接到大欄 ─────────────────────────────────────
+
+    /// 歷史檔裡有 14 個取樣點的 store；`step` 是 5 小時那一格每 3 分鐘漲多少。
+    private func store(fiveHourStep step: Int, style: PanelStyle) throws -> DataStore {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-acct-burn-\(UUID().uuidString)")
+        let file = UsageHistory.defaultURL(home: home)
+        for i in 0..<14 {
+            #expect(UsageHistory().append(try #require(UsageSample(UsageSnapshot(
+                fiveHour: UsageWindow(percent: 46 - (13 - i) * step, resetsAt: nil),
+                sevenDay: UsageWindow(percent: 11, resetsAt: nil), perModel: [:],
+                freshness: .live, fetchedAt: now, hasNoFiveHourWindow: false),
+                at: now.addingTimeInterval(Double(i - 13) * 180))), to: file))
+        }
+        let s = DataStore(home: home)
+        var p = s.preferences
+        p.panelStyle = style
+        s.setPreferences(p, persist: false)
+        s.refresh()
+        s.seedSyntheticAccounts(board([spec(nil, "Plan A", [row(.fiveHour, 46)])]),
+                                sessionAccounts: [:])
+        return s
+    }
+
+    @Test("兩個版面的 5 小時註腳都拿得到歷史取樣點", arguments: [PanelStyle.full, .simple])
+    func burnSamplesReachTheFeaturedColumn(style: PanelStyle) throws {
+        let rising = try store(fiveHourStep: 2, style: style)
+        let flat = try store(fiveHourStep: 0, style: style)
+        // 前提：同一份讀數，只有取樣點讓註腳不同。
+        #expect(rising.recentSamples.count == 14)
+        func caption(_ s: DataStore) throws -> String {
+            try #require(s.accountQuota(PanelListState()))
+                .gauges(now: s.lastRefresh, samples: s.recentSamples)[0].caption
+        }
+        #expect(try caption(rising).hasSuffix("↑"))
+        #expect(try !caption(flat).hasSuffix("↑"))
+
+        func drawn(_ s: DataStore) throws -> Data {
+            style == .full
+                ? try pixels(quota(s), height: 200)
+                : try pixels(SimplePanelBody(store: s, onDark: true, counts: PanelSections([]),
+                                             listState: PanelListState(), select: { _ in }),
+                             height: 260)
+        }
+        #expect(!pixel.same(try drawn(rising), try drawn(flat)))
+    }
+
     // ── 一個帳號 ───────────────────────────────────────────────
 
     @Test("欄位照報表的列：沒有 5 小時就沒有那一欄、沒有分模型列就沒有那一欄")

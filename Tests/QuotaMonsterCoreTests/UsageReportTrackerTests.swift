@@ -27,19 +27,24 @@ struct UsageReportTrackerTests {
         #expect(t.next(accounts: ["a"], now: at(310)) == "a")
     }
 
-    @Test("失敗退避 10、20、30、30 分鐘；成功之後回到 5 分鐘")
+    @Test("失敗退避 1、5、10、20、30、30 分鐘；成功之後歸零")
     func backoff() {
         var t = UsageReportTracker()
         var now: TimeInterval = 0
         #expect(t.next(accounts: ["a"], now: at(now)) == "a")
-        for minutes in [10.0, 20, 30, 30, 30] {
+        for minutes in [1.0, 5, 10, 20, 30, 30] {
             t.finished("a", .failure(.timedOut), now: at(now))
             now += minutes * 60
             #expect(t.next(accounts: ["a"], now: at(now - 1)) == nil)
             #expect(t.next(accounts: ["a"], now: at(now)) == "a")
         }
         t.finished("a", .success(good), now: at(now))
-        #expect(t.next(accounts: ["a"], now: at(now + 300)) == "a")
+        #expect(t.next(accounts: ["a"], now: at(now + 299)) == nil)
+        now += 300
+        #expect(t.next(accounts: ["a"], now: at(now)) == "a")
+        t.finished("a", .failure(.timedOut), now: at(now))
+        #expect(t.next(accounts: ["a"], now: at(now + 59)) == nil)
+        #expect(t.next(accounts: ["a"], now: at(now + 60)) == "a")
     }
 
     @Test("連續失敗上千次也不超過 30 分鐘")
@@ -88,6 +93,10 @@ struct UsageReportTrackerTests {
         _ = t.next(accounts: ["a", "b"], now: at(1))
         t.finished("b", .success(good), now: at(1))
         #expect(t.state("a")?.report == nil)
+        // 失敗的那個自己提早重試，成功的那個照原本的時間。
+        #expect(t.next(accounts: ["a", "b"], now: at(60)) == "a")
+        t.finished("a", .failure(.timedOut), now: at(60))
+        #expect(t.next(accounts: ["a", "b"], now: at(300)) == nil)
         #expect(t.next(accounts: ["a", "b"], now: at(301)) == "b")
     }
 

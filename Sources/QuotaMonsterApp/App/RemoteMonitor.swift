@@ -235,8 +235,9 @@ final class RemoteMonitor {
     }
 }
 
-/// 一次派工的把手。`cancel()` 可能比子行程啟動得早（派出去了、背景佇列還沒跑到），
-/// 所以要記住「已經取消」：`runBlocking` 在 `run()` 之前看一次，`attach` 時再看一次。
+/// 一次派工的把手（herdr、rex、claude 的子行程都用它）。`cancel()` 可能比子行程啟動得早
+/// （派出去了、背景佇列還沒跑到），所以要記住「已經取消」：`runBlocking` 在 `run()` 之前看一次，
+/// `attach` 時再看一次。
 final class ProcessHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false

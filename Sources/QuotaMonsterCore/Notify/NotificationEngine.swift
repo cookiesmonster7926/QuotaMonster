@@ -190,12 +190,25 @@ public struct NotificationEngine: Equatable, Sendable {
 
     /// 額度分級的邊界。T3 是在分級**變了的那一刻**發的，所以它跟著使用者調。
     ///
-    /// ⚠️ 走建構子注入而不是 `NotificationInput` —— 門檻不該有「哪一拍的值算數」
-    /// 這個問題（`lastPresence` 那一段的 ⚠️ 講的就是那個危險）。
-    private let quotaThresholds: QuotaThresholds
+    /// ⚠️ 走建構子與 `setQuotaThresholds` 而不是 `NotificationInput` —— 門檻不該有
+    /// 「哪一拍的值算數」這個問題（`lastPresence` 那一段的 ⚠️ 講的就是那個危險）。
+    private var quotaThresholds: QuotaThresholds
 
     public init(quotaThresholds: QuotaThresholds = .standard) {
         self.quotaThresholds = quotaThresholds
+    }
+
+    /// 使用者改了門檻（或啟動時把存著的接上）。
+    ///
+    /// ⚠️ 改門檻本身不發通知：每個帳號用新門檻重算最後看到的那個數字，當成新的底。
+    /// 不重算的話，下一拍同一個數字會被當成「剛剛變差」。
+    public mutating func setQuotaThresholds(_ thresholds: QuotaThresholds) {
+        quotaThresholds = thresholds
+        for (key, state) in quotas {
+            quotas[key]?.lastTier = state.lastUsed.map {
+                QuotaTier.forUsed(percent: $0, thresholds: thresholds)
+            }
+        }
     }
 
     // ── 內部狀態型別 ───────────────────────────────────────────
@@ -229,6 +242,8 @@ public struct NotificationEngine: Equatable, Sendable {
 
     struct QuotaState: Equatable, Sendable {
         var lastTier: QuotaTier?
+        /// `lastTier` 是從哪個百分比算的。改門檻時拿它重算。
+        var lastUsed: Int?
         var water = WindowHighWater()
     }
 
@@ -641,6 +656,7 @@ public struct NotificationEngine: Equatable, Sendable {
 
         let previous = state.lastTier
         state.lastTier = tier
+        state.lastUsed = used
         quotas[reading.key] = state
         guard let previous, previous != tier else { return }
         // 變好不發 —— 好消息不需要打斷你。

@@ -141,9 +141,9 @@ struct UsageReportMonitorTests {
 
     private final class HandleBox: @unchecked Sendable {
         private let lock = NSLock()
-        private var h: UsageReportHandle?
-        func set(_ x: UsageReportHandle) { lock.withLock { h = x } }
-        var value: UsageReportHandle? { lock.withLock { h } }
+        private var h: ProcessHandle?
+        func set(_ x: ProcessHandle) { lock.withLock { h = x } }
+        var value: ProcessHandle? { lock.withLock { h } }
     }
 
     private func pid(in file: URL) -> Int32? {
@@ -163,7 +163,7 @@ struct UsageReportMonitorTests {
         defer { reap(pidFile); try? FileManager.default.removeItem(at: h) }
         let run = UsageReportMonitor.runBlocking(URL(fileURLWithPath: "/bin/sh"),
                                                  ["-c", "echo $$ > \"$0\"; exec /bin/sleep 600", pidFile.path],
-                                                 home: h, environment: [:], handle: UsageReportHandle(), timeout: 2)
+                                                 home: h, environment: [:], handle: ProcessHandle(), timeout: 2)
         #expect(run.timedOut)
         let child = try #require(pid(in: pidFile))
         #expect(kill(child, 0) == -1 && errno == ESRCH)
@@ -177,7 +177,7 @@ struct UsageReportMonitorTests {
         let pidFile = h.appendingPathComponent("pid")
         defer { reap(pidFile); try? FileManager.default.removeItem(at: h) }
         let script = "echo $$ > \"$0\"; exec /bin/sleep 600"
-        let handle = UsageReportHandle()
+        let handle = ProcessHandle()
         let started = Date()
         async let run = Task.detached {
             UsageReportMonitor.runBlocking(URL(fileURLWithPath: "/bin/sh"), ["-c", script, pidFile.path],
@@ -215,7 +215,7 @@ struct UsageReportMonitorTests {
         setenv("CLAUDE_QM_PROBE", "1", 1)
         defer { unsetenv("CLAUDE_QM_PROBE") }
 
-        let got = UsageReportMonitor.ask(exe, account: Self.b, home: h, handle: UsageReportHandle())
+        let got = UsageReportMonitor.ask(exe, account: Self.b, home: h, handle: ProcessHandle())
         #expect(got == .success(UsageReport(rows: [])))
         func read(_ name: String) throws -> String {
             try String(contentsOf: h.appendingPathComponent(name), encoding: .utf8)
@@ -226,6 +226,80 @@ struct UsageReportMonitorTests {
         #expect(env.contains("CLAUDE_CONFIG_DIR=/nonexistent/.claude-acct-b"))
         #expect(try read("cwd").hasSuffix(
             "/Library/Application Support/QuotaMonster/usage-report-cwd\n"))
+    }
+
+    /// npm 裝的那一種：`claude` 是符號連結，指到一支要靠 PATH 找直譯器的腳本。
+    @Test("直譯器放在執行檔旁邊（連結那一側或本體那一側）都找得到",
+          arguments: ["bin", "lib"])
+    func findsTheInterpreterBesideTheExecutable(where side: String) throws {
+        let h = try home()
+        defer { try? FileManager.default.removeItem(at: h) }
+        let fm = FileManager.default
+        for dir in ["bin", "lib"] {
+            try fm.createDirectory(at: h.appendingPathComponent(dir),
+                                   withIntermediateDirectories: true)
+        }
+        // 名字是編的：機器上不會有別的同名直譯器。
+        let name = "qm-fake-node-\(UUID().uuidString)"
+        func script(_ text: String, to url: URL) throws {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        try script("""
+        #!/bin/sh
+        echo '{"type":"assistant","usage_report":{"rate_limits":{"limits":[]}}}'
+        """, to: h.appendingPathComponent(side).appendingPathComponent(name))
+        let target = h.appendingPathComponent("lib/cli.js")
+        try script("#!/usr/bin/env \(name)\n", to: target)
+        let link = h.appendingPathComponent("bin/claude")
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+
+        #expect(UsageReportMonitor.ask(link, account: Self.a, home: h, handle: ProcessHandle())
+                == .success(UsageReport(rows: [])))
+    }
+
+    @Test("start() 清掉上一次執行留下的暫存資料夾")
+    func startSweepsTheScratch() throws {
+        let h = try home()
+        defer { try? FileManager.default.removeItem(at: h) }
+        let fm = FileManager.default
+        let left = UsageReportCommand.scratchRoot(home: h).appendingPathComponent("left-over")
+        try fm.createDirectory(at: left, withIntermediateDirectories: true)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)],
+                             ofItemAtPath: left.path)
+        let m = UsageReportMonitor(home: h, tick: 600, discover: { _ in [] },
+                                   find: { _ in nil }, ask: { _, _, _, _ in .failure(.timedOut) })
+        m.start()
+        defer { m.stop() }
+        #expect(!fm.fileExists(atPath: left.path))
+    }
+
+    @Test("ask 給子行程的時限是 `UsageReportCommand.timeout`")
+    func askUsesTheTimeoutConstant() throws {
+        let h = try home()
+        defer { try? FileManager.default.removeItem(at: h) }
+        var given: [TimeInterval] = []
+        let got = UsageReportMonitor.ask(Self.fakeExe, account: Self.a, home: h,
+                                         handle: ProcessHandle()) { _, _, _, _, _, timeout in
+            given.append(timeout)
+            return HerdrRun(exitCode: nil, stdout: Data(), stderr: Data(),
+                            timedOut: true, launchFailed: false)
+        }
+        #expect(given == [UsageReportCommand.timeout])
+        #expect(got == .failure(.timedOut))
+    }
+
+    @Test("暫存檔只有自己讀得到：資料夾 0700、檔案 0600")
+    func scratchIsPrivate() throws {
+        let h = try home()
+        defer { try? FileManager.default.removeItem(at: h) }
+        let root = UsageReportCommand.scratchRoot(home: h).path
+        let run = UsageReportMonitor.runBlocking(
+            URL(fileURLWithPath: "/bin/sh"),
+            ["-c", "/usr/bin/stat -f %Lp \"$0\"/* \"$0\"/*/out", root],
+            home: h, environment: [:], handle: ProcessHandle(), timeout: 20)
+        #expect(run.exitCode == 0)
+        #expect(String(decoding: run.stdout, as: UTF8.self) == "700\n600\n")
     }
 
     @Test("accounts 讀真的目錄；executable 只認可執行的檔")

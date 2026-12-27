@@ -14,15 +14,29 @@ public enum UsageReportCommand {
     /// 整個行程最多等多久。
     public static let timeout: TimeInterval = 30
 
-    /// 給子行程的環境：拿掉 `CLAUDE*`、`ANTHROPIC*`、`REX_*`，非預設帳號再指定資料夾。
+    /// 給子行程的環境：拿掉 `CLAUDE*`、`ANTHROPIC*`、`REX_*`，非預設帳號再指定資料夾，
+    /// PATH 前面補上 `executable` 所在的資料夾。
     ///
     /// 從某個 session 裡啟動 app 時，這些變數會讓它問到別的帳號、或改走 API key。
-    public static func environment(from all: [String: String], configDir: URL?) -> [String: String] {
+    public static func environment(from all: [String: String], configDir: URL?,
+                                   executable: URL) -> [String: String] {
         var env = all.filter { pair in
             !["CLAUDE", "ANTHROPIC", "REX_"].contains { pair.key.hasPrefix($0) }
         }
         if let configDir { env["CLAUDE_CONFIG_DIR"] = configDir.path }
+        env["PATH"] = path(prepending: executable, to: all["PATH"])
         return env
+    }
+
+    /// npm 裝的 `claude` 是 `#!/usr/bin/env node` 的腳本，而 GUI app 的 PATH 找不到 node
+    /// （離開碼 127）。直譯器多半就在執行檔旁邊，或在它指過去的那個資料夾。
+    private static func path(prepending executable: URL, to original: String?) -> String {
+        var dirs = [executable.deletingLastPathComponent().path]
+        let resolved = executable.resolvingSymlinksInPath().deletingLastPathComponent().path
+        if resolved != dirs[0] { dirs.append(resolved) }
+        // 空的 PATH 段代表「目前目錄」，不可以接出來。
+        let rest = original.flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin:/bin"
+        return (dirs + [rest]).joined(separator: ":")
     }
 
     /// 第一個存在而且可執行的就是它。⚠️ 不靠 PATH：GUI app 的 PATH 沒有 `~/.local/bin`。
