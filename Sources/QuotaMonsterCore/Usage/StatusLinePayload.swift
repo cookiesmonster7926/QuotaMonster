@@ -2,7 +2,7 @@ import Foundation
 
 /// Claude Code 餵給 statusLine 指令的那一份 JSON，解析後的樣子。
 ///
-/// 這份 payload 是**唯一**活的額度來源。`~/.claude.json` 的 `cachedUsageUtilization`
+/// 這份 payload 是跟著回應走的額度來源（另一個是 `/usage` 報表）。`~/.claude.json` 的 `cachedUsageUtilization`
 /// 實測可以整整 16 小時不更新，而且過期的窗口還留在裡面；statusLine 的 `rate_limits`
 /// 則是跟著 API 回應走，而且 Claude Code 會把已重置的窗口直接拿掉
 /// （二進位 `MSn` 過濾），所以它只會是「活的，或沒有」。

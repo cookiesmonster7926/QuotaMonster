@@ -19,7 +19,8 @@
 
 ## 一分鐘版本
 
-- **送出去的東西：一個 HTTP GET，而且關得掉。**
+- **app 自己的程式碼送出去的東西：一個 HTTP GET，而且關得掉。**
+  它執行的外部程式另外會連網，列在下面第二點。
   ⚠️ **這一條在 0.4.0 變了**（0.3.0 以前是「沒有網路連線」）。
   現在 app 每隔幾小時會去問一次 GitHub 有沒有新版：
 
@@ -34,26 +35,32 @@
   **仍然沒有**遙測、沒有崩潰回報、沒有自動下載或自動安裝，
   也沒有任何地方會去讀你的 API key。
   **關掉的方法**：偏好設定 →「每隔幾小時看看有沒有新版」→ 關。
-  關掉之後這個 app 一個網路請求都不會發出。
   〔讀碼〕全 repo 只有 `Sources/QuotaMonsterApp/App/ReleaseChecker.swift` 一個檔案
   碰得到網路 API，而它只在那個偏好是開的時候才會被呼叫。
-- **執行的外部程式：最多三個。** 通知用 `/usr/bin/osascript`。
-  另外兩個都有開關，沒裝那個工具就一次都不執行：
-  - **herdr**：**只有你在偏好設定裡打開「顯示 herdr 連著的遠端機器」（預設關）時**，
+- **執行的外部程式：最多四個。** 通知用 `/usr/bin/osascript`。
+  另外三個都有開關，沒裝那個工具就一次都不執行：
+  - **claude**（Claude Code 本身）：**預設會執行**，app 開著時每個帳號每 5 分鐘一次
+    `claude -p /usage`，拿那個帳號的額度報表。**`claude` 會連到 Anthropic。** 不花 token。
+    偏好設定 →「每個帳號的額度報表」→ 關，就一次都不執行。
+  - **rex**（Rex 終端機的命令列工具）：**裝了 Rex 的話預設會執行**，app 開著時約每 3 秒一次，
+    用唯讀腳本問本機的 Rex 每個 pane 裡的 Claude 在做什麼，不連網；每分鐘另外讀一次本機的主機清單。
+    **只有你在偏好設定裡勾了別台電腦時**，它才經 https 連到那台，讀 session 的分頁標題與狀態。
+    偏好設定 →「讀取 Rex 的 session 狀態」→ 關，以上全部都不執行。
+  - **herdr**：**只有你打開「顯示 herdr 連著的遠端機器」（預設關）時**，
     它執行 [herdr](https://herdr.dev) 問它連著的其他機器上有哪些 Claude session：
     每台機器每 10 秒左右一次（連不上時拉長到最多 60 秒），另外每分鐘讀一次機器清單。
-    這個 app 自己不連那些機器；是 herdr 用你自己設好的 SSH 去問。
-  - **rex**（Rex 終端機的命令列工具）：**裝了 Rex 的話預設會執行**，app 開著時約每 3 秒一次，
-    用唯讀腳本問本機的 Rex 每個 pane 裡的 Claude 在做什麼，不連網。
-    偏好設定 →「讀取 Rex 的 session 狀態」→ 關，就一次都不執行。
+    是 herdr 用你自己設好的 SSH 去問。
 
-  兩者的細節在第 4 節。
-- **讀：** `~/.claude.json`、`~/.claude/sessions/`、`~/.claude/projects/` 的一部分
-  （活著的 session 的 transcript 會整份讀過一次，之後只讀新增的部分，細節在第 1 節），
+  三者的細節在第 4 節。
+- **要完全不連網**：更新檢查、額度報表、herdr 都關掉，而且不勾任何別台電腦。
+- **讀：** `~/.claude.json` 與 `~/.claude-*/.claude.json`（找帳號）、`~/.claude/sessions/`、
+  `~/.claude/projects/` 的一部分（活著的 session 的 transcript 會整份讀過一次，之後只讀新增的部分，
+  細節在第 1 節）、本機 `claude` 行程的環境變數（只取 `CLAUDE_CONFIG_DIR`），
   加上它自己的 Application Support 目錄。
-- **寫：** 只寫 `~/Library/Application Support/QuotaMonster/` 底下。
-- **唯一會動到 `~/.claude/` 的東西**是 statusline tee 的安裝腳本，它只改
-  `settings.json` 裡的 `statusLine.command` 一個字串，動手前留時間戳備份，
+- **寫：** app 自己只寫 `~/Library/Application Support/QuotaMonster/` 底下。它執行的 `claude`
+  會照 Claude Code 自己的習慣更新自己的檔案（見第 4 節）。
+- **動到 `~/.claude/settings.json` 的只有** statusline tee 的安裝腳本，它只改
+  `statusLine.command` 一個字串，動手前留時間戳備份，
   而且要你自己加 `--apply` 才會執行 → 第 5 節。
 - 它**過不了 Gatekeeper** → 第 7 節。
 
@@ -63,14 +70,18 @@
 
 | 路徑 | 讀出來做什麼 | 讀法 |
 |---|---|---|
-| `~/.claude.json` | `cachedUsageUtilization`：5 小時／7 天額度百分比、重置時間、分模型窗口 | 只讀，從不寫 |
+| `~/.claude.json` | `cachedUsageUtilization`：5 小時／7 天額度百分比、重置時間、分模型窗口；`oauthAccount` 的 `accountUuid` 與 `planDisplayName`（分辨帳號） | 整份讀進來解析，只取這幾格。app 從不寫 |
+| `~/.claude-*/.claude.json`（用 `CLAUDE_CONFIG_DIR` 分開的其他帳號） | 只有 `oauthAccount` 的 `accountUuid` 與 `planDisplayName`。**不讀 email、姓名、組織名** | 每分鐘列一次家目錄的名字找這些資料夾，整份讀進來解析，只取這兩格。app 從不寫 |
+| 本機 `claude` 行程的啟動參數與環境（`sysctl KERN_PROCARGS2`） | 只取 `CLAUDE_CONFIG_DIR` 的值，決定 session 算在哪個帳號。只對 session 註冊表裡、不是桌面 App 的行程讀 | 核心回的是**整塊啟動參數與環境變數，裡面可能有金鑰**；程式只把 `CLAUDE_CONFIG_DIR` 的值轉成字串，其餘解析完就丟，不存、不記錄 |
 | `~/.claude/sessions/<pid>.json` | session 註冊表：pid、sessionId、`cwd`、啟動時間、狀態，以及（有的話）session 名稱與 Claude Code 版本 | 只讀 |
 | `~/.claude/projects/<slug>/<sessionId>.jsonl` | transcript。subagent 的下場、這一輪講完了沒有、回覆第一行的標記、它在等你批准什麼、自動標題 | 只讀。活著的 session 那一份**整份讀一次**，之後約每 3 秒讀新增的部分；另有幾個時刻只讀檔尾。見下一小節 |
 | `~/.claude/projects/<slug>/<sessionId>/` 底下的 `agent-*.meta.json`、`workflows/*.json`、`journal.jsonl` | subagent 樹（含每個 agent 的任務描述）與 workflow 狀態 | 只讀。`agent-*.jsonl` 只看修改時間，不開檔 |
 | `~/Library/Application Support/QuotaMonster/**` | 它自己的快取、偏好、額度歷史 | 讀寫，見第 2 節 |
 | `~/Library/Sounds`、`/System/Library/Sounds` | **只列檔名**，給偏好設定的音效下拉選單用 | 只列目錄，不開檔 |
-| 行程表（`kill(pid, 0)`、`sysctl KERN_PROC`、`proc_pidpath`） | 註冊表裡那個 pid 還活著嗎；擁有這個 session 的終端機是哪個 app；父行程鏈上的執行檔路徑（分辨 session 是從 Rex、herdr、桌面 App 還是終端機開的） | 不送訊號、不讀別人的記憶體 |
-| rex 的輸出（**裝了 Rex 且偏好沒關掉時**） | 每個 pane 的 session／window／block／host id，以及 Claude Code 回報給終端機的紀錄：**狀態**、種類、紀錄 id、程式名、更新時間、回報它的 pid。**分頁標題與訊息內容在腳本裡就丟掉**，不會輸出 | 執行 `rex`、讀它印出來的 JSON。解析後的結果只留在記憶體裡；原文在執行期間會短暫寫進暫存檔再讀回來（第 2 節） |
+| 行程表（`kill(pid, 0)`、`sysctl KERN_PROC`、`proc_pidpath`） | 註冊表裡那個 pid 還活著嗎；擁有這個 session 的終端機是哪個 app；父行程鏈上的執行檔路徑（分辨 session 是從 Rex、herdr、桌面 App 還是終端機開的） | 不送訊號 |
+| `claude -p /usage` 的輸出（**額度報表偏好沒關掉時**） | 每一列量表的種類、百分比、重置時間、模型名稱 | 執行 `claude`、讀它印出來的 JSON。解析後的結果只留在記憶體裡；原文在執行期間會短暫寫進暫存檔（第 2 節） |
+| 本機 rex 的輸出（**裝了 Rex 且偏好沒關掉時**） | 每個 pane 的 session／window／block／host id，以及 Claude Code 回報給終端機的紀錄：**狀態**、種類、紀錄 id、程式名、更新時間、回報它的 pid。**分頁標題與訊息內容在腳本裡就丟掉**，不會輸出。另外 `rex hosts` 的主機清單：名稱、id、位址 | 執行 `rex`、讀它印出來的 JSON。解析後的結果只留在記憶體裡；原文在執行期間會短暫寫進暫存檔再讀回來（第 2 節） |
+| 勾選的別台電腦上的 rex 輸出（**只有你勾了才讀**） | 上面那些 id 與狀態，**再加 Claude session 的分頁標題**（沒有 claude-code 紀錄的終端機，標題不讀；訊息內容與目錄不讀） | 經 https 連過去（第 4 節）。標題只留在記憶體裡、畫在面板上，不寫進紀錄或通知；原文在執行期間會短暫寫進暫存檔（第 2 節） |
 | herdr 的輸出（**只在偏好打開時**） | `herdr machine list --json`：你在 herdr 裡設好的機器（id、名字、有沒有啟用）。`herdr --machine <id> agent list`：那台機器上每個 Claude session 的**狀態**（執行／等你／完成／閒置）、**目前目錄的最後一段**、**分頁標題** —— 其餘欄位（包括 herdr 裡其他程式寫的東西）不讀 | 執行 herdr、讀它印出來的 JSON。**解析後的結果**只留在記憶體裡、畫在面板上，不另外保存；herdr 印出來的**原文**在執行期間會短暫寫進暫存檔再讀回來（第 2 節） |
 | `CGSessionCopyCurrentDictionary`、IOKit HID 閒置時間 | 螢幕鎖了沒、螢幕睡了沒、你離開鍵盤多久 —— 決定要不要開浮窗／要不要出聲 | 這三個訊號都**不需要任何授權**，也拿不到你按了什麼 |
 
@@ -80,7 +91,8 @@
   而那是你自己跑的（第 5 節）。
 - 不讀鑰匙圈、不讀剪貼簿、不讀其他 app 的視窗內容。
 - 不裝任何 Claude Code hook（`docs/quotamonster.md` 寫下來的拒絕第 8 條）。
-- 不做帳號檢查，不解析你的 API key／OAuth token；那些欄位對它沒有用途。
+- 不解析你的 API key／OAuth token，也不讀帳號的 email；那些對它沒有用途。
+  分辨帳號只用上表那兩格與 `CLAUDE_CONFIG_DIR`。
 
 ### 關於 transcript：它到底看了你多少內容
 
@@ -124,19 +136,21 @@ session 名稱與自動標題；`--render-panel` 產生的圖就是面板的樣�
 
 ## 2. 它寫哪些東西
 
-全部在 `~/Library/Application Support/QuotaMonster/` 底下，一個 byte 都不寫到
-`~/.claude/`〔讀碼〕。
+app 自己寫的全部在 `~/Library/Application Support/QuotaMonster/` 底下，它的程式碼一個 byte
+都不寫到 `~/.claude/`〔讀碼〕。它執行的 `claude` 是另一個程式，寫什麼由 Claude Code 決定（第 4 節）。
 
 | 檔案 | 內容 | 誰寫的 |
 |---|---|---|
 | `statusline/<session_id>.json` | Claude Code 餵給狀態列的那份 payload **原文**，一個 byte 不改 | statusline tee 這支 shell script（第 5 節） |
-| `preferences.json` | 你在偏好設定裡選的東西（音效名稱、門檻、開關） | app |
+| `preferences.json` | 你在偏好設定裡選的東西（音效名稱、門檻、開關），包括**帳號暱稱**（依設定資料夾名記）與**勾過或取消過的電腦名稱** | app |
 | `notify-state.json` | 只有 `mutedUntil`（靜音到什麼時候） | app |
 | `usage-history.jsonl` | 額度時間序列，一行就是 `{時間, 5h%, 7d%}`，**沒有任何文字內容** | app |
 | `watch-log.jsonl` | **只有時間戳與一個 `hb`／`boot` 標記**，沒有任何額度數字、路徑或內容。用途是分辨「那天你沒用」與「那天 app 沒開」——每日長條圖靠它才不會把後者畫成前者。300 秒一行，保留 30 天 | app |
 | `trace-usage.log` | 選用的量測記錄。**預設完全不寫** —— 只有你自己 `touch trace-usage.on` 才會開始記 | statusline tee |
 | `herdr/<隨機>/out`、`err` | 執行 herdr 時它印出來的**原文**（第 1 節那兩份清單的完整輸出，包括 app 不讀的欄位，例如 herdr 記的 SSH 目標）。資料夾 0700、檔案 0600。正常情況**每次執行完整個資料夾立刻刪掉**；app 在 herdr 跑到一半時被結束或當掉的話會留下，**下次打開這個功能時清掉**（超過 1 分鐘的）。只在「遠端機器」那一格打開時才有。用檔案而不是 pipe，是因為 herdr 背後常駐的 ssh 可能拿著 pipe 不放，app 會等它 | app |
-| `rex/<隨機>/out` | 執行 `rex` 時它印出來的原文（第 1 節那一列的欄位：id、狀態、pid，沒有標題與訊息）。資料夾 0700、檔案 0600。正常情況**每次執行完整個資料夾立刻刪掉**；app 在 rex 跑到一半時被結束或當掉的話會留下，**下次啟動這個掃描時清掉**（超過 1 分鐘的）。`rex` 的 stderr 直接丟掉（只有 `--probe-rex` 會暫存到同一個資料夾的 `err`，只印長度、跟著一起刪） | app |
+| `rex/<隨機>/out` | 執行 `rex` 時它印出來的原文：本機掃描是 id、狀態、pid（沒有標題與訊息）；主機清單是名稱與位址；**勾了別台電腦時，那台的掃描結果含 session 的分頁標題**。資料夾 0700、檔案 0600。正常情況**每次執行完整個資料夾立刻刪掉**；app 在 rex 跑到一半時被結束或當掉的話會留下，**下次啟動這個掃描時清掉**（超過 1 分鐘的）。`rex` 的 stderr 直接丟掉（只有 `--probe-rex` 會暫存到同一個資料夾的 `err`，只印長度、跟著一起刪） | app |
+| `usage-report/<隨機>/out` | 執行 `claude -p /usage` 時它印出來的整份 stdout（包括 app 不讀的行）。資料夾 0700、檔案 0600。執行完整個資料夾立刻刪掉；中途當掉留下的，下次啟動時清掉（超過 1 分鐘的）。stderr 直接丟掉 | app |
+| `usage-report-cwd/` | 執行 `claude` 時的工作目錄。app 不往裡面寫東西，固定用同一個，不刪 | app |
 
 ⚠️ **`statusline/<session_id>.json` 是這些檔案裡最敏感的一個**，因為它是 payload 原文。
 〔實測 2026-09-21〕這台機器上那份 payload 的欄位包含：`session_id`、`transcript_path`、
@@ -149,8 +163,8 @@ session 名稱與自動標題；`--render-panel` 產生的圖就是面板的樣�
 bug 修好之前，早一步用寬權限建出來了；新建的目錄應該是 0700，我沒有在乾淨的
 機器上驗過。要自己收緊：`chmod 700 ~/Library/Application\ Support/QuotaMonster/statusline`。
 
-不喜歡這件事的話：不要裝 tee。額度數字會退回 `~/.claude.json` 那個來源
-（比較舊，但一樣能用），其他功能不受影響。
+不喜歡這件事的話：不要裝 tee。額度數字改由額度報表提供（預設開，5 分鐘一次）；
+少掉的是每次回應就更新，以及 session 列上的 context 壓力。
 
 ### 診斷指令會寫檔嗎
 
@@ -159,7 +173,9 @@ bug 修好之前，早一步用寬權限建出來了；新建的目錄應該是 
 例外是會真的執行外部程式的那幾支，暫存檔與 app 本身同一個位置、執行完就刪：
 `--probe-remote` 執行一次 herdr（`herdr/<隨機>/`）；`--probe-rex` 執行一次 `rex`
 （`rex/<隨機>/`，它是你主動下的指令，不受偏好設定影響）；`--dump` 在
-「讀取 Rex 的 session 狀態」沒關掉時也執行一次 `rex`。
+「讀取 Rex 的 session 狀態」沒關掉時執行兩次本機的 `rex`（掃描與主機清單），不連任何別台電腦；
+`--render-panel --with-usage-report` 在額度報表沒關掉時替每個帳號執行一次 `claude`
+（`usage-report/<隨機>/`，**會連網**）。
 
 ⚠️ 誠實補一條：`Sources/QuotaMonsterApp/main.swift` 裡還留著一段 Stage 0 探針的
 程式碼，它會寫 `~/Library/Logs/QMProbe-*.log`。〔讀碼：對 `Sources/` grep `Probe()`
@@ -180,11 +196,15 @@ bug 修好之前，早一步用寬權限建出來了；新建的目錄應該是 
 
 `--uninstall` **不會**清這個目錄，因為刪使用者的東西要你自己決定；要清就自己 `rm -rf` 它。
 
+App 層另外只刪自己的暫存資料夾（第 2 節的 `herdr/`、`rex/`、`usage-report/` 底下那些）。
+
 ---
 
 ## 4. 它送出哪些東西
 
-**一個 HTTP GET，關得掉。** 查證方式（你自己跑一次）：
+**app 自己的程式碼只發一個 HTTP GET，關得掉。** 它執行的 `claude`（預設開）、
+勾了別台電腦時的 `rex`、打開之後的 herdr 會另外連網，下面分節寫。
+app 自己的網路程式碼的查證方式（你自己跑一次）：
 
 ```bash
 git grep -nE 'URLSession|URLRequest|NSURLConnection|import Network|NWConnection|socket\(' -- Sources scripts
@@ -217,6 +237,41 @@ release 頁面，之後就跟今天一樣由你自己決定要不要裝。
   ⚠️ `docs/quotamonster.md` 第三節第 17 條說「這樣的測試不存在」。
   那是 2026-09-19 的快照，那一則測試在同一天稍後補上了（commit `b7d2790`）。
 
+通知裡會出現的帳號資訊：有兩個以上帳號時，額度門檻通知帶帳號的顯示名稱（暱稱、方案名稱或資料夾名）。
+
+### 額度報表（`claude -p /usage`）—— 預設開，可以關
+
+- **什麼時候、多久一次：** 只有真的在跑的 app。每個帳號每 5 分鐘一次，同時最多一個；
+  一直失敗時拉長間隔，最長 30 分鐘；超過 30 秒收掉（只送 SIGTERM）。
+- **執行哪個檔案**（不靠 PATH，取第一個可執行的）：`~/.local/bin/claude`、`~/.claude/local/claude`、
+  `/opt/homebrew/bin/claude`、`/usr/local/bin/claude`。
+- **帶什麼參數**（〔讀碼〕`UsageReportCommand.arguments`，沒有任何外部輸入拼進去）：
+  `-p /usage --output-format stream-json --verbose --no-session-persistence --setting-sources "" --strict-mcp-config`
+- **環境與工作目錄：** 從 app 的環境拿掉 `CLAUDE*`、`ANTHROPIC*`、`REX_*`；非預設帳號再設
+  `CLAUDE_CONFIG_DIR`。工作目錄固定是 app 自己的 `usage-report-cwd/`。
+- **網路：** 連到 Anthropic 的是 `claude`，用它自己存的登入。app 不讀、不碰那組憑證。
+- **花費與寫入：** 〔實測，Claude Code 2.1.358〕token 與費用都是 0，跑完 `~/.claude/projects` 與
+  `sessions` 的項目數不變。那個帳號的 `.claude.json` 裡的 `cachedUsageUtilization` 會跟著更新
+  〔推論，時間吻合〕—— 寫入的是 Claude Code，不是這個 app。它還寫了什麼，沒有逐一查過。
+- **關掉：** 偏好設定 →「每個帳號的額度報表」→ 關。正在跑的那一次會被收掉，之後一次都不執行。
+  關掉之後 app 仍然會找帳號、讀 `CLAUDE_CONFIG_DIR`（分 session 用）。
+
+### 別台電腦（`rex -S`）—— 只有你勾了才連
+
+偏好設定 →「顯示哪幾台電腦」。預設只有這台 Mac。
+
+- **只連勾過的。** 清單裡可能有別人的共用機器；沒勾的一次 `rex -S` 都不執行。
+- **只用 `https://` 位址**，不用主機標籤、不用 `ssh://`：經 ssh 連線時，對方沒有 Rex server 的話
+  Rex 會在對方機器上啟動一個〔文件說 `rex skill show`〕。〔實測 Rex 1.0.1〕給 https 位址而連不上時，
+  Rex 不會自己改走 ssh。位址進參數前要過檢查（`https://`、有主機名、沒有帳密、只有可見的 ASCII）。
+- **帶什麼參數：** `--autostart=false --timeout 8s -S <位址> do -e <腳本> --json`，整個行程最多 15 秒。
+  每台約每 10 秒一次，連不上時拉長到最多 60 秒。
+- **只呼叫五個讀取類 API：** 下一節那四個，加上 `com.superlogical.terminal.title`。
+- **帶回什麼：** id、狀態、pid，以及 Claude session 的分頁標題。標題剝掉控制字元、截到 200 字，
+  只畫在面板上，不寫進紀錄、不放進通知。遠端的 session 不跳通知。
+- **暫存檔：** 原文（含標題）短暫寫在 `rex/<隨機>/out`（第 2 節）。
+- **關掉：** 取消勾選（正在跑的那一次會被收掉），或把「讀取 Rex 的 session 狀態」關掉。
+
 ### 遠端機器（herdr）—— 預設關
 
 偏好設定裡「顯示 herdr 連著的遠端機器」打開之後，app 會執行 herdr
@@ -230,8 +285,10 @@ release 頁面，之後就跟今天一樣由你自己決定要不要裝。
 - 交給 herdr 的唯一變數是機器 id（herdr 自己給的），進 argv 之前過白名單：
   英數開頭（不會被當成旗標）、只有英數與 `_ . -`、最長 64。參數陣列不經 shell。
 - 讀回來的標題與目錄名是**別台機器**給的字串，畫之前剝掉控制字元（終端機跳脫序列、換行）、截到 200 字。
+- 在「顯示哪幾台電腦」取消勾選的 herdr 機器，不再讀它的 session（機器清單照讀）。
+  因為這一格開著而看得到的機器，app 不會自己改用 `rex -S` 去連，要你明確勾過。
 
-### Rex —— 預設開，可以關
+### 本機的 Rex —— 預設開，可以關
 
 裝了 Rex（終端機）的話，app 開著時會定時問本機的 Rex：哪個 pane 裡的
 Claude 在工作、做完了、在等你。沒裝 Rex 就一次都不執行。
@@ -241,7 +298,8 @@ Claude 在工作、做完了、在等你。沒裝 Rex 就一次都不執行。
 - **執行哪個檔案**（不靠 PATH，取第一個存在的）：
   `~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex`、
   `/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex`。
-- **帶什麼參數：** `--autostart=false --timeout 3s do -e <腳本> --json`。
+- **帶什麼參數：** `--autostart=false --timeout 3s do -e <腳本> --json`；另外約每 60 秒一次
+  `--autostart=false hosts --json` 讀主機清單（本機指令，不連任何機器〔實測〕，沒勾別台電腦也會讀）。
   `--autostart=false` 表示沒有 Rex server 時**不會**替你啟動一個。腳本是
   `Sources/QuotaMonsterCore/Rex/RexCommand.swift` 裡的常數字串，沒有任何外部輸入拼進去；
   參數陣列不經 shell，環境變數 `REX_*` 先拿掉。
@@ -249,8 +307,9 @@ Claude 在工作、做完了、在等你。沒裝 Rex 就一次都不執行。
   `com.superlogical.terminal.program_status`。〔讀碼〕`RexCommandTests` 守著這份清單。
   用 `attach_all` 而不是 `attach`：它不加入任何 session、不出現在 client 清單
   〔文件說；另外實測 Rex 1.0.1 呼叫前後 client 數不變〕。
-- **網路：** app 自己沒有新增任何網路程式碼；參數裡沒有指定任何遠端 server。
-- **關掉：** 偏好設定 →「讀取 Rex 的 session 狀態」→ 關。正在跑的那一次會被收掉，之後一次都不執行；
+- **網路：** app 自己沒有新增任何網路程式碼；這兩句的參數裡沒有指定任何遠端 server。
+- **關掉：** 偏好設定 →「讀取 Rex 的 session 狀態」→ 關。正在跑的那一次會被收掉，之後一次都不執行
+  （勾過的別台電腦也一起停）；
   每個 session 是從哪裡開的改成只靠父行程鏈與 session 註冊表判斷。
 - 除了掃描之外，按「跳過去」且那個 session 在 Rex 裡時，app 只用系統 API 把 Rex 叫到前面，
   不經過 `rex`。
@@ -259,18 +318,20 @@ Claude 在工作、做完了、在等你。沒裝 Rex 就一次都不執行。
 
 ---
 
-## 5. statusline tee：唯一會改到 `~/.claude/` 的東西
+## 5. statusline tee：唯一會改到你 Claude Code 設定的東西
 
 **如果你只想讀一段，就讀這一段。**
 
 Claude Code 寫進 `~/.claude.json` 的額度快取不是每回合刷新
 （〔repo 先前記錄的實測〕可以整整 16 小時不動；〔實測 2026-09-21〕我這次跑 `--dump`
 時，那份快取是 **92 小時前**抓的，裡面 5 小時窗口的重置時間早就過去了 ——
-它描述的是一個已經不存在的窗口），所以要拿到**活的**額度數字，唯一的途徑是旁聽 Claude Code 餵給狀態列腳本的 payload。
+它描述的是一個已經不存在的窗口）。現在的來源有兩個：額度報表（預設開，5 分鐘一次，第 4 節），
+以及旁聽 Claude Code 餵給狀態列腳本的 payload（跟著每次回應更新）。後者的
 做法是在你原本的狀態列腳本外面包一層 wrapper（tee），而這需要改
 `~/.claude/settings.json` 裡的 `statusLine.command`。
 
-**這是選用的。** 不裝，app 照樣能跑，只是額度數字會比較舊。
+**這是選用的。** 不裝，app 照樣能跑，只是額度數字更新得比較慢；額度報表也關掉的話，通常就沒有數字。
+安裝腳本只改 `~/.claude/settings.json`。
 
 ### 它到底改了什麼
 
@@ -380,9 +441,11 @@ git grep -niE 'keychain|SecItem' -- Sources scripts
 # 那段「不准這樣做」的註解 —— 那條規矩是為一次已經發生的外洩補的
 git grep -niE 'keychain|SecItem|find-generic-password' -- Sources scripts
 
-# 它會啟動哪些外部行程（應該只有三處：/usr/bin/osascript 的通知、
-# RemoteMonitor.swift 的 herdr —— 只在「遠端機器」那一格打開時才執行、
-# RexMonitor.swift 的 rex —— 裝了 Rex 且「讀取 Rex 的 session 狀態」沒關掉時執行）
+# 它會啟動哪些外部行程（應該只有四處：/usr/bin/osascript 的通知、
+# UsageReportMonitor.swift 的 claude —— 「每個帳號的額度報表」沒關掉時執行、
+# RemoteMonitor.swift 的 herdr —— 只在「顯示 herdr 連著的遠端機器」打開時才執行、
+# RexMonitor.swift 的 rex —— 裝了 Rex 且「讀取 Rex 的 session 狀態」沒關掉時執行；
+# 別台電腦的那些也走這一處）
 git grep -n 'executableURL\|launchPath' -- Sources
 
 # 它寫／刪哪些檔
@@ -416,4 +479,5 @@ git grep -n 'write(to\|createFile\|removeItem\|replaceItem' -- Sources
 你不想被提到的話說一聲。
 
 ⚠️ 反過來也請你注意：**不要在 issue、PR 或討論裡貼未經處理的 `--dump` 輸出**。
-那份輸出裡有你的家目錄路徑、專案名、session 名稱，以及 subagent 的任務描述。
+那份輸出裡有你的家目錄路徑、專案名、session 名稱、帳號的顯示名稱與額度百分比、你的電腦名稱，
+以及 subagent 的任務描述。

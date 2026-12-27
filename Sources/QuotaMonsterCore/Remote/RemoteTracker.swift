@@ -1,6 +1,6 @@
 import Foundation
 
-/// 面板「遠端 REMOTE」那一區要畫什麼。
+/// herdr 那邊的機器目前是什麼狀態（面板併進清單畫）。
 public enum RemoteView: Equatable, Sendable {
     /// 整區不畫：還沒讀過機器清單、或沒裝 herdr。
     case hidden
