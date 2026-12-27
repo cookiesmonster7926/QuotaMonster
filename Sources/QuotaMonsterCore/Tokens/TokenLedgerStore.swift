@@ -84,7 +84,8 @@ struct TokenLedgerStore {
                 try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             }
             let ours = try fm.contentsOfDirectory(atPath: directory.path).allSatisfy {
-                $0.hasPrefix(ledgerName) || $0.hasPrefix(progressName) || $0 == lockName || $0 == ".DS_Store"
+                $0.hasPrefix(ledgerName) || $0.hasPrefix(progressName) || $0.hasPrefix(projectsName)
+                    || $0 == lockName || $0 == ".DS_Store"
             }
             if ours {
                 try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
@@ -274,7 +275,7 @@ struct TokenLedgerStore {
     // MARK: - 檔案
 
     /// nil ＝ 檔案不在。在但讀不到要丟錯 —— 當成不在的話接著就會覆寫它。
-    private func contents(of url: URL) throws -> Data? {
+    func contents(of url: URL) throws -> Data? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
             return try Data(contentsOf: url)
@@ -304,7 +305,7 @@ struct TokenLedgerStore {
     }
 
     /// 寫到旁邊的暫存檔、落盤、再換上去。
-    private func replace(_ url: URL, with data: Data) throws {
+    func replace(_ url: URL, with data: Data) throws {
         let temporary = url.path + ".tmp"
         unlink(temporary)
         let fd = open(temporary, O_CREAT | O_EXCL | O_WRONLY, 0o600)

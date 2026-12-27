@@ -77,10 +77,13 @@ public struct ProjectResolver: Sendable {
     private let home: String
     private let fileSystem: ProjectFileSystem
     private var known: [String: Location] = [:]
+    /// git 確認過的 `cwd`（整理過的寫法）→ 識別：傳進來的加上這次確認的。存檔見 `ProjectMemory`。
+    public private(set) var remembered: [String: String]
 
-    public init(home: String, fileSystem: ProjectFileSystem = .disk) {
+    public init(home: String, fileSystem: ProjectFileSystem = .disk, remembered: [String: String] = [:]) {
         self.home = Self.normalized(home)
         self.fileSystem = fileSystem
+        self.remembered = remembered
     }
 
     /// 每個不同的 `cwd` 只碰一次檔案系統。
@@ -88,7 +91,7 @@ public struct ProjectResolver: Sendable {
         describe(location(of: cwd).id)
     }
 
-    /// 這個 `cwd` 的歸屬是不是從磁碟上的 git 資訊確認的。
+    /// 這個 `cwd` 的歸屬是不是從磁碟上的 git 資訊確認的（含以前確認、記在 `remembered` 的）。
     /// `false` 包含：一般資料夾、家目錄、相對路徑、連前半段都不在的已刪工作樹。
     public mutating func isInGit(_ cwd: String) -> Bool {
         location(of: cwd).isInGit
@@ -143,12 +146,18 @@ public struct ProjectResolver: Sendable {
         if let location = known[cwd] { return location }
         let location = locate(cwd)
         known[cwd] = location
+        // 退路的結果不記，也不拿它去蓋掉以前確認過的：刪掉的工作樹可能又被寫出一個空殼資料夾。
+        if location.isInGit { remembered[Self.normalized(cwd)] = location.id }
         return location
     }
 
     private func locate(_ cwd: String) -> Location {
         guard cwd.hasPrefix("/") else { return Location(id: cwd, isInGit: false) }
         let path = Self.normalized(cwd)
+        // 路徑不在了才用記住的；還在就以磁碟現況為準。
+        if let id = remembered[path], fileSystem.entry(path) == nil {
+            return Location(id: id, isInGit: true)
+        }
         // 刪掉的 `<repo>/.claude/worktrees/<名字>`：前半段就是開它的那個 repo。
         if let marker = path.range(of: "/.claude/worktrees/"), fileSystem.entry(path) == nil {
             let prefix = String(path[..<marker.lowerBound])
