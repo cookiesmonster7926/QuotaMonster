@@ -526,6 +526,15 @@ final class DataStore {
     /// 時間序列在每個窗口裡收過的最高值。歷史帳號換了就重來。
     @ObservationIgnored private var historyWater: (account: String, water: WindowHighWater)?
     @ObservationIgnored private var syntheticAccounts = false
+    /// 上一拍組帳號板用的讀數。改暱稱時拿它重組，不重讀任何檔案。
+    @ObservationIgnored private var accountReadings: AccountReadings?
+    private struct AccountReadings {
+        let statusLine: [StatusLinePayload]
+        let witnessed: [String: Date]
+        let claudeJSON: UsageSnapshot?
+        let reports: UsageReportTracker
+        let now: Date
+    }
 
     private func syncUsageReportMonitor() {
         // `timer` 有值 ＝ 真的在跑。
@@ -595,15 +604,29 @@ final class DataStore {
             accounts = found
             accountsFoundAt = now
         }
+        let readings = AccountReadings(statusLine: payloads, witnessed: witnessed,
+                                       claudeJSON: claudeJSON, reports: reports, now: now)
+        accountReadings = readings
+        buildAccounts(readings)
+    }
+
+    private func buildAccounts(_ r: AccountReadings) {
         let placed = placements
         let state = Self.accountState(
             accounts: accounts, sessions: localSessions,
             origin: { placed[$0.sessionId]?.origin ?? .unknown }, resolver: &accountResolver,
-            statusLine: payloads, witnessed: witnessed, claudeJSON: claudeJSON,
-            reports: reports, nicknames: preferences.accountNicknames ?? [:], now: now)
+            statusLine: r.statusLine, witnessed: r.witnessed, claudeJSON: r.claudeJSON,
+            reports: r.reports, nicknames: preferences.accountNicknames ?? [:], now: r.now)
         if state.board != accountBoard { accountBoard = state.board }
         if state.sessionAccounts != sessionAccounts { sessionAccounts = state.sessionAccounts }
         followHistoryAccount(state.board)
+    }
+
+    /// 暱稱改了：面板與 session 列上的名字立刻換。暱稱欄每打一個字就走到這裡，
+    /// 所以不可以跑 `refresh()`（重讀 session 與 transcript、判斷通知）。
+    private func renameAccounts() {
+        guard !syntheticAccounts, accountBoard != nil, let last = accountReadings else { return }
+        buildAccounts(last)
     }
 
     /// `usage`／`usageSource` 是歷史帳號（預設帳號）的那一份：歷史、每日圖、預測、心跳都跟著它。
@@ -831,8 +854,8 @@ final class DataStore {
             remoteMonitor?.hide(preferences.hiddenMachineKeys)
             if timer != nil { refresh() }
         }
-        guard before.usageReportOn != preferences.usageReportOn
-                || before.accountNicknames != preferences.accountNicknames else { return }
+        if before.accountNicknames != preferences.accountNicknames { renameAccounts() }
+        guard before.usageReportOn != preferences.usageReportOn else { return }
         // 關掉要立刻停、收掉在途的 `claude`。
         syncUsageReportMonitor()
         // 畫面上的帳號列不等下一拍。

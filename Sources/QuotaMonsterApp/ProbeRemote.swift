@@ -40,7 +40,7 @@ enum ProbeRemote {
             print("整區不畫")
             return 2
         case .notice(let text):
-            print("遠端 REMOTE：\(text)")
+            print("電腦：\(text)")
             return 1
         case .machines(let cards, let listNote):
             var ok = listNote == nil

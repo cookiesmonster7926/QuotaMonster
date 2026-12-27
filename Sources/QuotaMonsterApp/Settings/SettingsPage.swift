@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import QuotaMonsterCore
 
-/// 版面、字級、配色照使用者同意過的樣張 `docs/design/2026-12-28-usage-window/v2-settings.png`。
+/// 版面、字級、配色照使用者同意過的樣張。
 enum SettingsTheme {
     static let background = Color(.sRGB, red: 30 / 255, green: 30 / 255, blue: 30 / 255)
     static let accent = Color(.sRGB, red: 0x33 / 255, green: 0x8C / 255, blue: 0xED / 255)
@@ -97,6 +97,7 @@ struct SettingsPage: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityIdentifier("settings.category.\(category.id)")
             }
             Spacer()
@@ -146,7 +147,7 @@ struct SettingsPage: View {
             PanelStyleControl(store: store)
         }
         row("額度底下那張圖", "長條看「哪一天燒的」，曲線看「到現在燒了多少」") {
-            PrefCycle(field: "chartStyle", value: store.chartStyle.label) {
+            PrefCycle(field: "chartStyle", name: "圖表樣式", value: store.chartStyle.label) {
                 store.cycleChartStyle($0)
             }
         }
@@ -167,20 +168,26 @@ struct SettingsPage: View {
     /// T3 是在分級**變了的那一刻**發的，所以把 critical 調到 5%，
     /// 紅色警告也跟著晚到剩 5% 才響。
     private var quotaThresholdRow: some View {
-        let t = store.quotaThresholds
+        // 比較與加減都在整數百分比上做，存的時候才除回去（見 `PercentStep`）。
+        let tight = Int((store.quotaThresholds.tight * 100).rounded())
+        let critical = Int((store.quotaThresholds.critical * 100).rounded())
+        func set(_ critical: Int, _ tight: Int) {
+            store.setQuota(critical: Double(critical) / 100, tight: Double(tight) / 100)
+        }
         return row("剩多少開始緊張", "這同時決定額度警告什麼時候響，不只是顏色") {
             HStack(spacing: 14) {
-                PrefNudge(field: "quotaTight",
-                          canDecrease: t.tight > t.critical + 0.05, canIncrease: t.tight < 0.90,
-                          decrease: { store.setQuota(critical: t.critical, tight: t.tight - 0.05) },
-                          increase: { store.setQuota(critical: t.critical, tight: t.tight + 0.05) }) {
-                    swatch(.green, Int((t.tight * 100).rounded()))
+                PrefNudge(field: "quotaTight", name: "綠色門檻", current: "\(tight)%",
+                          canDecrease: PercentStep.down(tight) > critical, canIncrease: tight < 90,
+                          decrease: { set(critical, PercentStep.down(tight)) },
+                          increase: { set(critical, PercentStep.up(tight)) }) {
+                    swatch(.green, tight)
                 }
-                PrefNudge(field: "quotaCritical",
-                          canDecrease: t.critical > 0.05, canIncrease: t.critical < t.tight - 0.05,
-                          decrease: { store.setQuota(critical: t.critical - 0.05, tight: t.tight) },
-                          increase: { store.setQuota(critical: t.critical + 0.05, tight: t.tight) }) {
-                    swatch(.red, Int((t.critical * 100).rounded()))
+                PrefNudge(field: "quotaCritical", name: "紅色門檻", current: "\(critical)%",
+                          canDecrease: critical > PercentStep.size,
+                          canIncrease: PercentStep.up(critical) < tight,
+                          decrease: { set(PercentStep.down(critical), tight) },
+                          increase: { set(PercentStep.up(critical), tight) }) {
+                    swatch(.red, critical)
                 }
             }
         }
@@ -199,16 +206,17 @@ struct SettingsPage: View {
             HStack(spacing: 14) {
                 // ⚠️ 兩邊互相夾住 —— 讓「黃 ≥ 紅」在 UI 上就到不了。
                 // `Preferences.sanitised()` 那一層擋的是手改 JSON，不是這裡。
-                PrefNudge(field: "contextYellow",
-                          canDecrease: yellow > 1, canIncrease: yellow < red - 1,
-                          decrease: { store.setContextYellow(yellow - 5) },
-                          increase: { store.setContextYellow(min(yellow + 5, red - 1)) }) {
+                PrefNudge(field: "contextYellow", name: "context 黃色門檻", current: "\(yellow)%",
+                          canDecrease: yellow > PercentStep.size,
+                          canIncrease: PercentStep.up(yellow) < red,
+                          decrease: { store.setContextYellow(PercentStep.down(yellow)) },
+                          increase: { store.setContextYellow(PercentStep.up(yellow)) }) {
                     swatch(.yellow, yellow)
                 }
-                PrefNudge(field: "contextRed",
-                          canDecrease: red > yellow + 1, canIncrease: red < 100,
-                          decrease: { store.setContextRed(max(red - 5, yellow + 1)) },
-                          increase: { store.setContextRed(min(red + 5, 100)) }) {
+                PrefNudge(field: "contextRed", name: "context 紅色門檻", current: "\(red)%",
+                          canDecrease: PercentStep.down(red) > yellow, canIncrease: red < 100,
+                          decrease: { store.setContextRed(PercentStep.down(red)) },
+                          increase: { store.setContextRed(PercentStep.up(red)) }) {
                     swatch(.red, red)
                 }
             }
@@ -239,7 +247,10 @@ struct SettingsPage: View {
                         .lineLimit(1).truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     NicknameField(initial: store.preferences.accountNicknames?[key] ?? "",
-                                  placeholder: fallback) { store.setNickname($0, key: key) }
+                                  placeholder: fallback,
+                                  label: "暱稱，\(account.configDir?.lastPathComponent ?? "預設帳號")") {
+                        store.setNickname($0, key: key)
+                    }
                         .frame(width: 220)
                 }
             }
@@ -254,10 +265,12 @@ struct SettingsPage: View {
         }
         row("「靜音到明早」的明早", "面板那一行本來就會寫出實際到期時刻") {
             let hour = store.morningHour
-            PrefNudge(field: "morningHour", canDecrease: hour > 5, canIncrease: hour < 11,
+            let time = String(format: "%02d:00", hour)
+            PrefNudge(field: "morningHour", name: "靜音到明早的時刻", current: time,
+                      canDecrease: hour > 5, canIncrease: hour < 11,
                       decrease: { store.setMorningHour(hour - 1) },
                       increase: { store.setMorningHour(hour + 1) }) {
-                Text(String(format: "%02d:00", hour))
+                Text(time)
             }
         }
     }

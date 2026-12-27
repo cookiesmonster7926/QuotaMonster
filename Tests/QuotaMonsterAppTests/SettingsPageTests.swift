@@ -69,6 +69,41 @@ struct SettingsPageTests {
 
         var ids: [String] { nodes().map(\.id) }
 
+        /// 一個可以按（或打字）的東西，照可及性樹報出來的樣子。
+        struct Control {
+            let id: String
+            let label: String
+            let value: String?
+            let selected: Bool
+        }
+
+        var controls: [Control] {
+            var out: [Control] = []
+            func text(_ node: NSObject, _ key: String) -> String? {
+                node.responds(to: NSSelectorFromString(key)) ? node.value(forKey: key) as? String : nil
+            }
+            func walk(_ element: Any, _ depth: Int) {
+                guard depth < 40, let node = element as? NSObject else { return }
+                let role = text(node, "accessibilityRole") ?? ""
+                // 系統捲軸自己的箭頭與翻頁區沒有標籤，不是我們的控制項。
+                if role == NSAccessibility.Role.scrollBar.rawValue { return }
+                if [NSAccessibility.Role.button, .textField, .checkBox].map(\.rawValue).contains(role) {
+                    let selected = node.responds(to: NSSelectorFromString("isAccessibilitySelected"))
+                        && (node.value(forKey: "accessibilitySelected") as? Bool) == true
+                    out.append(Control(id: text(node, "accessibilityIdentifier") ?? "",
+                                       label: text(node, "accessibilityLabel") ?? "",
+                                       value: text(node, "accessibilityValue"),
+                                       selected: selected))
+                }
+                if node.responds(to: NSSelectorFromString("accessibilityChildren")),
+                   let children = node.value(forKey: "accessibilityChildren") as? [Any] {
+                    for child in children { walk(child, depth + 1) }
+                }
+            }
+            walk(root, 0)
+            return out
+        }
+
         /// - Returns: false ＝ 畫面上沒有這一顆。
         @discardableResult
         func press(_ id: String) -> Bool {
@@ -229,6 +264,169 @@ struct SettingsPageTests {
         let host = Host(page(try store(accounts: accounts), Calls()), size: Self.pageSize)
         defer { host.close() }
         #expect(host.textFields.count == (accounts > 1 ? accounts : 0))
+    }
+
+    // ── 門檻的按鈕 ─────────────────────────────────────────────
+
+    /// 一組兩格現在的百分比。額度那一組順便檢查存的就是「整數百分比 ÷ 100」，沒有累加誤差。
+    func pair(_ store: DataStore, quota: Bool) -> [Int] {
+        guard quota else {
+            return [store.contextThresholds.yellow, store.contextThresholds.red]
+        }
+        let t = store.quotaThresholds
+        return [t.tight, t.critical].map { share in
+            let percent = Int((share * 100).rounded())
+            #expect(share == Double(percent) / 100, "存的是 \(share)")
+            return percent
+        }
+    }
+
+    struct Press: CustomTestStringConvertible {
+        let id: String
+        /// 這一顆改的是那一組的第幾格。
+        let index: Int
+        /// 一路按到底停在哪。
+        let end: Int
+        var quota: Bool { id.hasPrefix("pref.quota") }
+        var testDescription: String { id }
+    }
+
+    /// 起點是預設值：額度 綠 50／紅 20，context 黃 70／紅 90。
+    nonisolated static let presses = [
+        Press(id: "pref.quotaTight.plus", index: 0, end: 90),
+        Press(id: "pref.quotaTight.minus", index: 0, end: 25),
+        Press(id: "pref.quotaCritical.plus", index: 1, end: 45),
+        Press(id: "pref.quotaCritical.minus", index: 1, end: 5),
+        Press(id: "pref.contextYellow.plus", index: 0, end: 85),
+        Press(id: "pref.contextYellow.minus", index: 0, end: 5),
+        Press(id: "pref.contextRed.plus", index: 1, end: 100),
+        Press(id: "pref.contextRed.minus", index: 1, end: 75),
+    ]
+
+    @Test("門檻一路按到底：另一格不動，每一步都是 5 的倍數", arguments: presses)
+    func thresholdsStepByFive(press: Press) throws {
+        let store = try store()
+        let host = Host(page(store, Calls()), size: Self.pageSize)
+        defer { host.close() }
+        let start = pair(store, quota: press.quota)
+        var last = start
+        for _ in 0..<40 {
+            #expect(host.press(press.id))
+            let now = pair(store, quota: press.quota)
+            #expect(now[1 - press.index] == start[1 - press.index], "另一格動了：\(last) → \(now)")
+            #expect(now[press.index] % 5 == 0, "\(last) → \(now)")
+            if now == last { break }
+            last = now
+        }
+        #expect(last[press.index] == press.end)
+    }
+
+    @Test("已經存成不是 5 倍數的舊值：按一下到那個方向的下一個 5 倍數", arguments: [
+        ("pref.quotaTight.plus", [55, 49]), ("pref.quotaTight.minus", [50, 49]),
+        ("pref.quotaCritical.plus", [51, 50]), ("pref.quotaCritical.minus", [51, 45]),
+        ("pref.contextYellow.plus", [70, 88]), ("pref.contextYellow.minus", [65, 88]),
+        ("pref.contextRed.plus", [67, 90]), ("pref.contextRed.minus", [67, 85]),
+    ])
+    func oldOffGridValuesSnap(id: String, expected: [Int]) throws {
+        let store = try store()
+        var p = store.preferences
+        p.quotaTight = 0.51
+        p.quotaCritical = 0.49
+        p.contextYellow = 67
+        p.contextRed = 88
+        store.setPreferences(p)
+        let host = Host(page(store, Calls()), size: Self.pageSize)
+        defer { host.close() }
+        #expect(host.press(id))
+        #expect(pair(store, quota: id.hasPrefix("pref.quota")) == expected)
+    }
+
+    // ── 可及性 ─────────────────────────────────────────────────
+
+    @Test("設定頁：每個可按的東西都有標籤，而且兩兩不同")
+    func everyControlHasItsOwnLabel() throws {
+        let host = Host(page(try store(), Calls()), size: Self.pageSize)
+        defer { host.close() }
+        let labels = host.controls.map(\.label)
+        // 前提：暱稱欄、開關、左欄、勾選框、± 鍵都走到了。
+        try #require(labels.count >= 25, "\(labels)")
+        #expect(!labels.contains(""), "\(host.controls.filter { $0.label.isEmpty }.map(\.id))")
+        let repeated = Dictionary(grouping: labels, by: { $0 }).filter { $0.value.count > 1 }.keys
+        #expect(repeated.isEmpty, "重複：\(repeated.sorted())")
+    }
+
+    @Test("小視窗：每個可按的東西都有標籤，而且兩兩不同")
+    func everyQuickControlHasItsOwnLabel() throws {
+        let host = Host(quick(try store(), Calls()))
+        defer { host.close() }
+        let labels = host.controls.map(\.label)
+        try #require(labels.count >= 8, "\(labels)")
+        #expect(!labels.contains(""))
+        #expect(Set(labels).count == labels.count, "\(labels)")
+    }
+
+    @Test("± 與前後鍵的標籤講得出是哪一項，value 是現值")
+    func stepButtonsSayWhatTheyChange() throws {
+        let host = Host(page(try store(), Calls()), size: Self.pageSize)
+        defer { host.close() }
+        let wanted: [(String, String, String)] = [
+            ("pref.panelStyle.next", "版面，下一個", "完整"),
+            ("pref.chartStyle.previous", "圖表樣式，上一個", "每日長條"),
+            ("pref.quotaTight.minus", "綠色門檻，調低", "50%"),
+            ("pref.quotaCritical.plus", "紅色門檻，調高", "20%"),
+            ("pref.contextYellow.minus", "context 黃色門檻，調低", "70%"),
+            ("pref.contextRed.plus", "context 紅色門檻，調高", "90%"),
+            ("pref.morningHour.plus", "靜音到明早的時刻，調高", "08:00"),
+        ]
+        let controls = host.controls
+        for (id, label, value) in wanted {
+            let control = try #require(controls.first { $0.id == id }, "\(id)")
+            #expect(control.label == label)
+            #expect(control.value == value, "\(id)")
+        }
+    }
+
+    @Test("暱稱欄的標籤帶資料夾名")
+    func nicknameFieldsSayWhichAccount() throws {
+        let host = Host(page(try store(), Calls()), size: Self.pageSize)
+        defer { host.close() }
+        // 要從可及性樹讀：SwiftUI 在有人走樹時才把標籤放到 AppKit 的欄位上。
+        let labels = host.controls.map(\.label).filter { $0.hasPrefix("暱稱") }
+        #expect(labels == ["暱稱，預設帳號", "暱稱，.claude-acct-b"])
+    }
+
+    @Test("左欄選中的那一項有 isSelected，而且只有它")
+    func theSidebarMarksTheSelection() throws {
+        let host = Host(page(try store(), Calls()), size: Self.pageSize)
+        defer { host.close() }
+        func selected() -> [String] {
+            host.controls.filter { $0.id.hasPrefix("settings.category.") && $0.selected }.map(\.id)
+        }
+        #expect(selected() == ["settings.category.panel"])
+        host.press("settings.category.notify")
+        #expect(selected() == ["settings.category.notify"])
+    }
+
+    // ── 合成資料的暫存家目錄 ───────────────────────────────────
+
+    @Test("demo 的暫存家目錄：刪得掉，只刪指定的那一個，不是它建的不刪")
+    func demoHomesAreRemoved() throws {
+        let files = FileManager.default
+        let mine = DemoAccounts.temporaryHome(), other = DemoAccounts.temporaryHome()
+        defer { DemoAccounts.discard(mine); DemoAccounts.discard(other) }
+        _ = DemoAccounts.store(count: 2, now: now, home: mine)
+        _ = DemoAccounts.store(count: 1, now: now, home: other)
+        try #require(files.fileExists(atPath: mine.path) && files.fileExists(atPath: other.path))
+
+        DemoAccounts.discard(mine)
+        #expect(!files.fileExists(atPath: mine.path))
+        #expect(files.fileExists(atPath: other.path))
+
+        let outsider = files.temporaryDirectory.appendingPathComponent("qm-settings-\(UUID().uuidString)")
+        try files.createDirectory(at: outsider, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: outsider) }
+        DemoAccounts.discard(outsider)
+        #expect(files.fileExists(atPath: outsider.path))
     }
 
     // ── 小視窗 ─────────────────────────────────────────────────

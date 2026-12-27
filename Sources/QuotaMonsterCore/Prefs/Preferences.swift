@@ -65,6 +65,19 @@ public enum AlertSoundChoice: Equatable, Sendable, Codable {
     case silent
 }
 
+/// 門檻的 ± 鍵一次走到哪：那個方向的下一個 5 的倍數。
+///
+/// ⚠️ 用整數百分比算。拿比例值一路 ±0.05 會累出浮點誤差，按到後來連另一格都被夾動。
+/// 不在格線上的舊值（手改的、舊版存的）按一下就回到格線。
+public enum PercentStep {
+    public static let size = 5
+
+    public static func up(_ percent: Int) -> Int { (percent / size + 1) * size }
+
+    /// `percent` 要大於 0。
+    public static func down(_ percent: Int) -> Int { (percent - 1) / size * size }
+}
+
 /// 使用者直接調過的東西。**沒調過的欄位在磁碟上不存在。**
 ///
 /// ### 為什麼這個檔案存在（套 `NotifyState` 檔頭的三問）
@@ -194,6 +207,31 @@ public struct Preferences: Equatable, Sendable, Codable {
         self.quotaTight = quotaTight
     }
 
+    /// 一格一格解：解不開的那一格當沒調過，其他照留。
+    ///
+    /// ⚠️ 整份一起解的話，一個認不得的值（例如未來版本的 `panelStyle`）就讓使用者
+    /// 關掉的連網開關全部變回開。⚠️ 加欄位要在這裡加一行（`DamagedPreferencesTests` 守著）。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func field<T: Decodable>(_ key: CodingKeys) -> T? {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? nil
+        }
+        alertSound = field(.alertSound)
+        morningHour = field(.morningHour)
+        contextYellow = field(.contextYellow)
+        contextRed = field(.contextRed)
+        quotaCritical = field(.quotaCritical)
+        quotaTight = field(.quotaTight)
+        chartStyle = field(.chartStyle)
+        panelStyle = field(.panelStyle)
+        readsUsageReport = field(.readsUsageReport)
+        accountNicknames = field(.accountNicknames)
+        checksForUpdates = field(.checksForUpdates)
+        showsRemoteSessions = field(.showsRemoteSessions)
+        readsRexStatus = field(.readsRexStatus)
+        shownMachines = field(.shownMachines)
+    }
+
     public static let empty = Preferences()
 
     // ── 夾限 ───────────────────────────────────────────────────
@@ -206,7 +244,7 @@ public struct Preferences: Equatable, Sendable, Codable {
     /// 而一組互相矛盾的門檻比沒有設定更糟。
     public func sanitised() -> Preferences {
         var p = self
-        // chartStyle / panelStyle 不需要夾限：它們是列舉，解不出來的值在 decode 時就是 nil。
+        // chartStyle / panelStyle 不需要夾限：它們是列舉，解不出來的那一格在 `init(from:)` 就是 nil。
         p.morningHour = morningHour.map { min(max($0, 0), 23) }
         // 空白的暱稱等於沒設；全部清掉就整格不寫。
         let nicknames = accountNicknames?.compactMapValues { AccountUsageName.nickname($0) }
@@ -242,7 +280,7 @@ public struct Preferences: Equatable, Sendable, Codable {
         home.appendingPathComponent(relativePath)
     }
 
-    /// 壞檔、空檔、不存在一律回 nil。**不丟錯。**
+    /// 整份不是 JSON 物件、空檔、不存在一律回 nil。**不丟錯。**
     public static func load(_ url: URL) -> Preferences? {
         guard let data = try? Data(contentsOf: url), !data.isEmpty,
               let p = try? JSONDecoder().decode(Preferences.self, from: data)
@@ -260,7 +298,20 @@ public struct Preferences: Equatable, Sendable, Codable {
         guard let data = try? e.encode(p.sanitised()) else { return false }
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        guard keepAsideIfUnreadable(url) else { return false }
         do { try data.write(to: url, options: .atomic) } catch { return false }
         return true
+    }
+
+    /// 原檔整份不是 JSON 物件（手改壞了）的話，蓋掉之前改名成 `<檔名>.bad`，舊的那份蓋掉。
+    /// 空檔沒有東西可留，不動既有的 `.bad`。
+    ///
+    /// - Returns: false ＝ 該留但改名失敗，那就不要寫。
+    private static func keepAsideIfUnreadable(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty,
+              !((try? JSONSerialization.jsonObject(with: data)) is [String: Any])
+        else { return true }
+        // `rename` 會原子地蓋掉舊的那一份，而且不會遞迴刪掉同名的資料夾。
+        return rename(url.path, url.appendingPathExtension("bad").path) == 0
     }
 }

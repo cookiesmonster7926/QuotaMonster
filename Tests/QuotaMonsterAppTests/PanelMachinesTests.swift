@@ -391,7 +391,9 @@ struct PanelMachinesTests {
 
     @Test("三個帳號加五台電腦：偏好視窗不超過給它的高度")
     func preferencesFitTheScreen() throws {
-        let s = DemoAccounts.store(count: 3, now: Date())
+        let home = DemoAccounts.temporaryHome()
+        defer { DemoAccounts.discard(home) }
+        let s = DemoAccounts.store(count: 3, now: Date(), home: home)
         #expect(DemoMachines.apply("offline", to: s, now: Date()))
         #expect(s.machineBoard.choices.count == 5)
         func size(_ cap: CGFloat?) -> CGSize {

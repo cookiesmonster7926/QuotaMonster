@@ -46,16 +46,20 @@ struct PrefSymbolButton: View {
 /// `‹ 值 ›`。
 struct PrefCycle: View {
     let field: String
+    /// 可及性標籤裡要講得出是哪一項。
+    let name: String
     let value: String
     let step: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
             PrefSymbolButton(id: "pref.\(field).previous", symbol: "chevron.left",
-                             label: "上一個") { step(-1) }
+                             label: "\(name)，上一個") { step(-1) }
+                .accessibilityValue(value)
             PrefChip { Text(value).frame(minWidth: 72) }
             PrefSymbolButton(id: "pref.\(field).next", symbol: "chevron.right",
-                             label: "下一個") { step(1) }
+                             label: "\(name)，下一個") { step(1) }
+                .accessibilityValue(value)
         }
         .fixedSize()
     }
@@ -64,6 +68,10 @@ struct PrefCycle: View {
 /// `−  值  ＋`。
 struct PrefNudge<Value: View>: View {
     let field: String
+    /// 可及性標籤裡要講得出是哪一項。
+    let name: String
+    /// 現值的字，給可及性用。
+    let current: String
     let canDecrease: Bool
     let canIncrease: Bool
     let decrease: () -> Void
@@ -72,11 +80,13 @@ struct PrefNudge<Value: View>: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            PrefSymbolButton(id: "pref.\(field).minus", symbol: "minus", label: "調低",
+            PrefSymbolButton(id: "pref.\(field).minus", symbol: "minus", label: "\(name)，調低",
                              enabled: canDecrease, act: decrease)
+                .accessibilityValue(current)
             PrefChip { value.monospacedDigit() }
-            PrefSymbolButton(id: "pref.\(field).plus", symbol: "plus", label: "調高",
+            PrefSymbolButton(id: "pref.\(field).plus", symbol: "plus", label: "\(name)，調高",
                              enabled: canIncrease, act: increase)
+                .accessibilityValue(current)
         }
         .fixedSize()
     }
@@ -109,7 +119,7 @@ struct PanelStyleControl: View {
     let store: DataStore
 
     var body: some View {
-        PrefCycle(field: "panelStyle", value: store.panelStyle.label) {
+        PrefCycle(field: "panelStyle", name: "版面", value: store.panelStyle.label) {
             store.cyclePanelStyle($0)
         }
     }
@@ -137,7 +147,7 @@ struct SoundControl: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            PrefCycle(field: "alertSound", value: label) { step in
+            PrefCycle(field: "alertSound", name: "音效", value: label) { step in
                 // 掃不到任何音效時不動它。
                 guard !sounds.isEmpty else { return }
                 store.cycleAlertSound(step, among: sounds)
@@ -145,7 +155,7 @@ struct SoundControl: View {
                 play()
             }
             PrefSymbolButton(id: "sound.replay", symbol: "speaker.wave.2",
-                             label: "再聽一次") { play() }
+                             label: "音效，再聽一次") { play() }
                 .help("再聽一次現在選的這個")
         }
     }
@@ -232,11 +242,14 @@ struct MachineChecklist: View {
 /// 直接綁上去的話「工作 帳號」中間那個空格打不出來。
 struct NicknameField: View {
     let placeholder: String
+    let label: String
     let commit: (String) -> Void
     @State private var draft: String
 
-    init(initial: String, placeholder: String, commit: @escaping (String) -> Void) {
+    init(initial: String, placeholder: String, label: String,
+         commit: @escaping (String) -> Void) {
         self.placeholder = placeholder
+        self.label = label
         self.commit = commit
         _draft = State(initialValue: initial)
     }
@@ -245,6 +258,7 @@ struct NicknameField: View {
         TextField(placeholder, text: $draft)
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 11.5))
+            .accessibilityLabel(label)
             // 邊打邊存：直接關掉視窗也不會掉字。
             .onChange(of: draft) { _, text in
                 if text.count > AccountUsageName.nicknameLimit {

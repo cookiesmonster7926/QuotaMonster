@@ -223,6 +223,44 @@ struct DataStoreAccountsTests {
         #expect(store.accountBoard?.accounts.map(\.name) == ["Plan Z"])
     }
 
+    @Test("改暱稱：名字立刻換掉，不跑完整刷新", arguments: [true, false])
+    func renamingDoesNotRefresh(running: Bool) throws {
+        let w = try World()
+        defer { w.cleanUp() }
+        try w.session(Self.s1, pid: getpid())
+        try w.session(Self.s2, pid: getppid())
+        let store = w.store()
+        // 每一次完整刷新開頭讀一次時鐘，拿它數。
+        var refreshes = 0
+        store.clock = { [unowned w] in
+            refreshes += 1
+            return w.now
+        }
+        if running { store.start() } else { store.refresh() }
+        defer { store.stop() }
+        func rowNames() -> [String: String?] {
+            Dictionary(uniqueKeysWithValues: store.taggingAccounts(store.sessionListItems)
+                .map { ($0.id, $0.account) })
+        }
+        #expect(rowNames() == [Self.s1: "Max", Self.s2: "Pro"])
+        // 完整刷新會重讀註冊表，這一列就沒了。
+        try w.endSession(pid: getppid())
+        let before = refreshes
+
+        store.setNickname("Desk", key: ".claude-b")
+        #expect(refreshes == before)
+        #expect(store.sessions.count == 2)
+        #expect(store.accountBoard?.accounts.map(\.name) == ["Max", "Desk"])
+        #expect(rowNames() == [Self.s1: "Max", Self.s2: "Desk"])
+        #expect(Preferences.load(Preferences.defaultURL(home: w.home))?.accountNicknames
+                == [".claude-b": "Desk"])
+
+        // 清掉暱稱一樣立刻換回來。
+        store.setNickname("", key: ".claude-b")
+        #expect(refreshes == before)
+        #expect(rowNames() == [Self.s1: "Max", Self.s2: "Pro"])
+    }
+
     // ── 歸屬 ─────────────────────────────────────────────────
 
     @Test("每一拍寫 sessionAccounts 與 accountBoard；usage 是預設帳號的那一份")
