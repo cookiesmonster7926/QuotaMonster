@@ -1377,7 +1377,8 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | `--bench-refresh [n] [--with-completions]` | 一拍 `DataStore.refresh()` 花多久（第一拍與穩態分開報）。預設**不含完成偵測**（它只在 `start()` 打開，這裡不走）；加 `--with-completions` 才含，而且只打開那一段 —— 不發通知、不出聲、不寫 `notify-state.json`，另外印第一拍補讀了幾份、多大。⚠️ 沒有兄弟目錄的 transcript **不加旗標也會補讀**（面板的回覆標記要它），旗標只決定跑不跑完成偵測。⚠️ 跟 app 一樣會清過期的 statusline 快取與歷史 | 面板重繪與通知送出的成本；讀 transcript 尾端與產生完成標記（要安靜滿 90 秒，這裡背靠背連跑走不到）—— 那是 `--trace-finishes` |
 | `--probe-popover` | popover 的實際尺寸與 SwiftUI 回報的差距 | — |
 | `--probe-panel-clamp [--tall\|--normal\|--grow]` | 內容比螢幕高時，popover 視窗的頂緣／底緣在不在螢幕裡（規矩 27）。走**跟點圖示同一條**展開路徑；版面強制成完整版（只改記憶體）；session 全部是**合成**的、額度與歷史是這台機器的（會印出來）。`--grow` 是開著的時候從矮換成超高。在螢幕裡 exit 0、超出 exit 1、**量不到 exit 2**（沒有螢幕、沒有 window、按鈕位置量不到、沒造出比螢幕高的內容）。⚠️ 會在螢幕上開一個 popover 約 3 秒 | 夾住之後清單捲起來好不好看 —— 這台沒有螢幕錄製權限，要使用者截圖 |
-| `--render-prefs <f> --dark` | 偏好設定視窗的版面與深色配色（scale 2） | 它在真的視窗裡拿不拿得到鍵盤焦點 |
+| `--render-prefs <f> --dark` | 偏好設定小視窗的版面與深色配色（scale 2） | 它在真的視窗裡拿不拿得到鍵盤焦點 |
+| `--render-settings <f> [--size 寬x高]` | 「更多設定…」那一頁的版面（一律深色）；可搭 `--demo-accounts`、`--demo-machines` | 視窗有沒有到最前面、暱稱欄打不打得進字 |
 | `--probe-login` | 開機自動啟動的真實狀態（bundle 路徑、原始 rawValue、對應到哪一格、按下去會做什麼）。加 `--register` / `--unregister` 會**真的動手**並印出前後狀態 | 下次登入到底會不會起來 —— 那要真的登出才知道 |
 
 **三條使用規矩：**

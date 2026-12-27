@@ -34,18 +34,18 @@
   `tag_name` / `html_url` / `draft` / `prerelease`。
   **仍然沒有**遙測、沒有崩潰回報、沒有自動下載或自動安裝，
   也沒有任何地方會去讀你的 API key。
-  **關掉的方法**：偏好設定 →「每隔幾小時看看有沒有新版」→ 關。
+  **關掉的方法**：偏好設定 → 更多設定 →「每隔幾小時看看有沒有新版」→ 關。
   〔讀碼〕全 repo 只有 `Sources/QuotaMonsterApp/App/ReleaseChecker.swift` 一個檔案
   碰得到網路 API，而它只在那個偏好是開的時候才會被呼叫。
 - **執行的外部程式：最多四個。** 通知用 `/usr/bin/osascript`。
   另外三個都有開關，沒裝那個工具就一次都不執行：
   - **claude**（Claude Code 本身）：**預設會執行**，app 開著時每個帳號每 5 分鐘一次
     `claude -p /usage`，拿那個帳號的額度報表。**`claude` 會連到 Anthropic。** 不花 token。
-    偏好設定 →「每個帳號的額度報表」→ 關，就一次都不執行。
+    偏好設定 → 更多設定 →「每個帳號的額度報表」→ 關，就一次都不執行。
   - **rex**（Rex 終端機的命令列工具）：**裝了 Rex 的話預設會執行**，app 開著時約每 3 秒一次，
     用唯讀腳本問本機的 Rex 每個 pane 裡的 Claude 在做什麼，不連網；每分鐘另外讀一次本機的主機清單。
     **只有你在偏好設定裡勾了別台電腦時**，它才經 https 連到那台，讀 session 的分頁標題與狀態。
-    偏好設定 →「讀取 Rex 的 session 狀態」→ 關，以上全部都不執行。
+    偏好設定 → 更多設定 →「讀取 Rex 的 session 狀態」→ 關，以上全部都不執行。
   - **herdr**：**只有你打開「顯示 herdr 連著的遠端機器」（預設關）時**，
     它執行 [herdr](https://herdr.dev) 問它連著的其他機器上有哪些 Claude session：
     每台機器每 10 秒左右一次（連不上時拉長到最多 60 秒），另外每分鐘讀一次機器清單。
@@ -253,7 +253,7 @@ release 頁面，之後就跟今天一樣由你自己決定要不要裝。
 - **花費與寫入：** 〔實測，Claude Code 2.1.358〕token 與費用都是 0，跑完 `~/.claude/projects` 與
   `sessions` 的項目數不變。那個帳號的 `.claude.json` 裡的 `cachedUsageUtilization` 會跟著更新
   〔推論，時間吻合〕—— 寫入的是 Claude Code，不是這個 app。它還寫了什麼，沒有逐一查過。
-- **關掉：** 偏好設定 →「每個帳號的額度報表」→ 關。正在跑的那一次會被收掉，之後一次都不執行。
+- **關掉：** 偏好設定 → 更多設定 →「每個帳號的額度報表」→ 關。正在跑的那一次會被收掉，之後一次都不執行。
   關掉之後 app 仍然會找帳號、讀 `CLAUDE_CONFIG_DIR`（分 session 用）。
 
 ### 別台電腦（`rex -S`）—— 只有你勾了才連
@@ -274,7 +274,7 @@ release 頁面，之後就跟今天一樣由你自己決定要不要裝。
 
 ### 遠端機器（herdr）—— 預設關
 
-偏好設定裡「顯示 herdr 連著的遠端機器」打開之後，app 會執行 herdr
+偏好設定 → 更多設定裡「顯示 herdr 連著的遠端機器」打開之後，app 會執行 herdr
 （找 `~/.local/bin/herdr`、`/opt/homebrew/bin/herdr`、`/usr/local/bin/herdr`，不靠 PATH）：
 
 - **app 自己沒有新增任何網路程式碼** —— 上面那個 grep 照樣只命中 `ReleaseChecker.swift`。
@@ -308,7 +308,7 @@ Claude 在工作、做完了、在等你。沒裝 Rex 就一次都不執行。
   用 `attach_all` 而不是 `attach`：它不加入任何 session、不出現在 client 清單
   〔文件說；另外實測 Rex 1.0.1 呼叫前後 client 數不變〕。
 - **網路：** app 自己沒有新增任何網路程式碼；這兩句的參數裡沒有指定任何遠端 server。
-- **關掉：** 偏好設定 →「讀取 Rex 的 session 狀態」→ 關。正在跑的那一次會被收掉，之後一次都不執行
+- **關掉：** 偏好設定 → 更多設定 →「讀取 Rex 的 session 狀態」→ 關。正在跑的那一次會被收掉，之後一次都不執行
   （勾過的別台電腦也一起停）；
   每個 session 是從哪裡開的改成只靠父行程鏈與 session 註冊表判斷。
 - 除了掃描之外，按「跳過去」且那個 session 在 Rex 裡時，app 只用系統 API 把 Rex 叫到前面，
