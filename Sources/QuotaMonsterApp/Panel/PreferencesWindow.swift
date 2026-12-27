@@ -21,16 +21,27 @@ import QuotaMonsterCore
 final class PreferencesWindow: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
+    private let present: PresentWindow
+    /// 「更多設定…」開的那一扇。
+    private let settings: SettingsWindow
+
+    init(present: @escaping PresentWindow = WindowPresentation.front,
+         settings: SettingsWindow = SettingsWindow()) {
+        self.present = present
+        self.settings = settings
+        super.init()
+    }
 
     func show(store: DataStore) {
         if let window {
-            bringToFront(window)
+            present(window)
             return
         }
         // 音效清單掃一次就好，不要每次重繪都掃目錄。
         // 32＝標題列：內容蓋到標題列下面（`fullSizeContentView`），那一段也算進視窗高度。
-        let view = PreferencesView(store: store, sounds: AlertSound.available(),
+        var view = PreferencesView(store: store, sounds: AlertSound.available(),
                                    maxHeight: NSScreen.main.map { $0.visibleFrame.height - 32 })
+        view.openSettings = { [settings] in settings.show(store: store) }
         let hosting = FirstMouseHostingView(rootView: view)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 300),
                          styleMask: [.titled, .closable, .fullSizeContentView],
@@ -46,16 +57,7 @@ final class PreferencesWindow: NSObject, NSWindowDelegate {
         w.setContentSize(hosting.fittingSize)
         w.center()
         window = w
-        bringToFront(w)
-    }
-
-    /// ⚠️ accessory app 的視窗預設拿不到鍵盤焦點 ——
-    /// 一定要先把 app 帶到前景，再 `makeKeyAndOrderFront`。
-    /// （這扇視窗沒有文字輸入欄位，但 hover、Esc 關閉、以及 Stepper 的
-    /// 連續點擊都需要它是 key。）
-    private func bringToFront(_ w: NSWindow) {
-        NSApp.activate(ignoringOtherApps: true)
-        w.makeKeyAndOrderFront(nil)
+        present(w)
     }
 
     func windowWillClose(_ notification: Notification) {

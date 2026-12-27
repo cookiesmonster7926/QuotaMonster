@@ -1,0 +1,373 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import QuotaMonsterApp
+@testable import QuotaMonsterCore
+
+/// 偏好分兩層：小視窗只留常用的，其餘在設定頁。帳號、電腦、數字全部是編的。
+///
+/// 按鈕是經由行程內的可及性樹**真的按下去**，再看偏好哪一格變了 —— 不是比對一份宣告清單。
+/// 視窗放在螢幕外、不帶到前景；試聽、登入時啟動、herdr 全是替身。
+@Suite("偏好 —— 小視窗與設定頁", .serialized)
+@MainActor
+struct SettingsPageTests {
+
+    // ── 畫面 ───────────────────────────────────────────────────
+
+    /// 一扇螢幕外的視窗裝一個 view。
+    @MainActor
+    final class Host {
+        let window: NSWindow
+        var root: NSView { window.contentView! }
+
+        init(_ view: some View, size: NSSize? = nil) {
+            _ = NSApplication.shared
+            let hosting = NSHostingView(rootView: view)
+            if size != nil { hosting.sizingOptions = [] }
+            let size = size ?? hosting.fittingSize
+            hosting.frame = NSRect(origin: .zero, size: size)
+            window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            Host.show(window)
+        }
+
+        init(existing window: NSWindow) {
+            self.window = window
+            Host.show(window)
+        }
+
+        static func show(_ window: NSWindow) {
+            window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+            window.orderFrontRegardless()
+            // 沒有輔助工具連著時，SwiftUI 不建可及性樹。只影響這個測試行程。
+            NSApp.accessibilitySetValue(
+                true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+            window.contentView?.layoutSubtreeIfNeeded()
+            settle()
+        }
+
+        static func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+
+        private func nodes() -> [(id: String, node: NSObject)] {
+            var out: [(String, NSObject)] = []
+            func walk(_ element: Any, _ depth: Int) {
+                guard depth < 40, let node = element as? NSObject else { return }
+                if node.responds(to: NSSelectorFromString("accessibilityIdentifier")),
+                   let id = node.value(forKey: "accessibilityIdentifier") as? String, !id.isEmpty {
+                    out.append((id, node))
+                }
+                if node.responds(to: NSSelectorFromString("accessibilityChildren")),
+                   let children = node.value(forKey: "accessibilityChildren") as? [Any] {
+                    for child in children { walk(child, depth + 1) }
+                }
+            }
+            walk(root, 0)
+            return out
+        }
+
+        var ids: [String] { nodes().map(\.id) }
+
+        /// - Returns: false ＝ 畫面上沒有這一顆。
+        @discardableResult
+        func press(_ id: String) -> Bool {
+            guard let node = nodes().first(where: { $0.id == id })?.node else { return false }
+            _ = node.perform(NSSelectorFromString("accessibilityPerformPress"))
+            Host.settle()
+            return true
+        }
+
+        func views<T: NSView>(_ type: T.Type) -> [T] {
+            func walk(_ view: NSView) -> [T] {
+                (view as? T).map { [$0] } ?? view.subviews.flatMap(walk)
+            }
+            return walk(root)
+        }
+
+        var textFields: [NSTextField] { views(NSTextField.self).filter(\.isEditable) }
+
+        func type(_ text: String, into field: NSTextField) {
+            window.makeFirstResponder(field)
+            field.currentEditor()?.insertText(text)
+            Host.settle()
+        }
+
+        func picture() throws -> Data {
+            Host.settle()
+            root.layoutSubtreeIfNeeded()
+            let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+            root.cacheDisplay(in: root.bounds, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+
+        func close() { window.close() }
+    }
+
+    // ── 造資料 ─────────────────────────────────────────────────
+
+    let now = Date()
+
+    final class Calls {
+        var played = 0
+        var login: LoginItemState = .off
+        var actions: [LoginItemState.Action] = []
+    }
+
+    /// `accounts` 個帳號、三台電腦（這台、WIN-DESKTOP、LAB-BOX）。
+    func store(accounts: Int = 2, computers: Int = 3) throws -> DataStore {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-settings-\(UUID().uuidString)")
+        let store = DataStore(home: home)
+        // ⚠️ 打開 herdr 開關不可以真的去找、去執行 herdr。
+        store.makeRemoteMonitor = {
+            RemoteMonitor(home: $0, find: { _ in nil }, run: { _, _, _, _ in fatalError("不可執行") })
+        }
+        // ⚠️ 有版本號的話，打開「看看有沒有新版」會真的連網。
+        try #require(store.currentVersion == nil)
+        store.refresh()
+        let specs = DemoAccounts.specs(accounts, now: now)
+        store.seedSyntheticAccounts(DemoAccounts.board(specs, now: now), sessionAccounts: [:])
+        var tracker = RexHostsTracker()
+        tracker.listStarted(now: now)
+        let hosts = [("demo-1", "WIN-DESKTOP"), ("demo-2", "LAB-BOX")].prefix(computers - 1)
+            .map { RexHost(id: $0.0, label: $0.1,
+                           httpsAddress: "https://\($0.0).example.invalid", sshOnly: false) }
+        tracker.listRead(.success(RexHosts(homeLabel: "MAC-HOME", hosts: Array(hosts))), now: now)
+        store.seedSyntheticRexHosts(tracker)
+        return store
+    }
+
+    static let sounds = ["Demo-Chime", "Demo-Bell"]
+
+    func page(_ store: DataStore, _ calls: Calls) -> SettingsPage {
+        var page = SettingsPage(store: store, sounds: Self.sounds)
+        page.play = { calls.played += 1 }
+        page.loginState = { calls.login }
+        page.applyLogin = { calls.actions.append($0); calls.login = $0 == .register ? .on : .off }
+        return page
+    }
+
+    func quick(_ store: DataStore, _ calls: Calls, open: @escaping @MainActor () -> Void = {},
+               maxHeight: CGFloat? = nil) -> PreferencesView {
+        var view = PreferencesView(store: store, sounds: Self.sounds, maxHeight: maxHeight)
+        view.play = { calls.played += 1 }
+        view.openSettings = open
+        return view
+    }
+
+    static let pageSize = NSSize(width: 1200, height: 724)
+
+    /// 偏好的每一格 → 它現在寫在檔案裡的樣子。沒調過的格子不在裡面。
+    func written(_ store: DataStore) throws -> [String: String] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(store.preferences)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try object.mapValues {
+            String(decoding: try JSONSerialization.data(
+                withJSONObject: $0, options: [.sortedKeys, .fragmentsAllowed]), as: UTF8.self)
+        }
+    }
+
+    func changed(_ store: DataStore, _ act: () -> Void) throws -> Set<String> {
+        let before = try written(store)
+        act()
+        let after = try written(store)
+        return Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
+    }
+
+    /// `Preferences` 的全部欄位 —— 從型別反推，新加一格這裡自己長出來。
+    var allFields: Set<String> {
+        Set(Mirror(reflecting: Preferences()).children.compactMap(\.label))
+    }
+
+    /// 兩個一起寫的那一組（見 `setQuota`）。
+    func expected(_ field: String) -> Set<String> {
+        field.hasPrefix("quota") ? ["quotaCritical", "quotaTight"] : [field]
+    }
+
+    /// 把畫面上每一顆 `pref.*` 按一次；回傳改得到的欄位。
+    func pressEverything(_ host: Host, _ store: DataStore) throws -> Set<String> {
+        var reached: Set<String> = []
+        for id in host.ids where id.hasPrefix("pref.") && id != "pref.more" {
+            let field = String(id.split(separator: ".")[1])
+            guard field != "nickname" else { continue }
+            let diff = try changed(store) { host.press(id) }
+            #expect(diff.isSubset(of: expected(field)), "\(id) 改到了 \(diff)")
+            reached.formUnion(diff)
+        }
+        return reached
+    }
+
+    // ── 每一項都有入口 ─────────────────────────────────────────
+
+    @Test("Preferences 的每一格在設定頁都改得到")
+    func everyPreferenceHasAnEntry() throws {
+        let store = try store(), calls = Calls()
+        let host = Host(page(store, calls), size: Self.pageSize)
+        defer { host.close() }
+        var reached = try pressEverything(host, store)
+        let field = try #require(host.textFields.first)
+        reached.formUnion(try changed(store) { host.type("Desk", into: field) })
+        #expect(reached == allFields, "沒有入口：\(allFields.subtracting(reached))")
+    }
+
+    @Test("暱稱欄打得進字，寫進那一個帳號")
+    func theNicknameFieldTakesTyping() throws {
+        let store = try store()
+        let host = Host(page(store, Calls()), size: Self.pageSize)
+        defer { host.close() }
+        let fields = host.textFields
+        try #require(fields.count == 2)
+        host.type("Desk 2", into: fields[1])
+        #expect(store.preferences.accountNicknames == [".claude-acct-b": "Desk 2"])
+    }
+
+    @Test("暱稱欄只在兩個以上帳號時出現", arguments: [1, 2, 3])
+    func nicknameFieldsNeedTwoAccounts(accounts: Int) throws {
+        let host = Host(page(try store(accounts: accounts), Calls()), size: Self.pageSize)
+        defer { host.close() }
+        #expect(host.textFields.count == (accounts > 1 ? accounts : 0))
+    }
+
+    // ── 小視窗 ─────────────────────────────────────────────────
+
+    @Test("小視窗只改得到版面、電腦、音效三格")
+    func theQuickViewKeepsThreeThings() throws {
+        let store = try store(), calls = Calls()
+        let host = Host(quick(store, calls))
+        defer { host.close() }
+        #expect(try pressEverything(host, store) == ["panelStyle", "shownMachines", "alertSound"])
+        #expect(host.textFields.isEmpty)
+        #expect(calls.played > 0)
+    }
+
+    @Test("兩個帳號、三台電腦：小視窗在 400pt 以內")
+    func theQuickViewIsShort() throws {
+        let size = NSHostingController(rootView: quick(try store(), Calls())).view.fittingSize
+        #expect(size.width == 380)
+        #expect(size.height <= 400, "\(size.height)")
+        #expect(size.height > 200)
+    }
+
+    @Test("兩邊寫同一個值：一邊按了，另一邊已經開著的畫面跟著變",
+          arguments: ["pref.panelStyle.next", "pref.alertSound.next", "pref.shownMachines.lab-box"])
+    func theTwoViewsStayInSync(id: String) throws {
+        for fromQuick in [true, false] {
+            let store = try store(), calls = Calls()
+            // 兩邊都先開好 —— 重建一個新的 view 一定讀得到新值，那樣測不出各存一份。
+            let small = Host(quick(store, calls))
+            let large = Host(page(store, calls), size: Self.pageSize)
+            defer { small.close(); large.close() }
+            // 音效在設定頁的「通知」卡，1200×724 的第一屏看不到，先捲過去。
+            if id.contains("alertSound") { large.press("settings.category.notify") }
+            if id.contains("shownMachines") { large.press("settings.category.machines") }
+            let (source, other) = fromQuick ? (small, large) : (large, small)
+            let before = try other.picture()
+            let again = try other.picture()
+            #expect(before == again, "沒按的時候畫面要是穩定的")
+            #expect(source.press(id))
+            #expect(try other.picture() != before, "\(fromQuick ? "小視窗" : "設定頁")按了 \(id)")
+        }
+    }
+
+    // ── 開視窗 ─────────────────────────────────────────────────
+
+    final class Shown { var windows: [NSWindow] = [] }
+
+    @Test("「更多設定…」開設定視窗；再按帶到前面；關掉再開是新的")
+    func moreSettingsOpensTheWindow() throws {
+        let preferences = Shown(), settings = Shown()
+        let settingsWindow = SettingsWindow { settings.windows.append($0) }
+        let controller = PreferencesWindow(present: { preferences.windows.append($0) },
+                                           settings: settingsWindow)
+        controller.show(store: try store())
+        let small = Host(existing: try #require(preferences.windows.first))
+        defer { small.close() }
+
+        #expect(small.press("pref.more"))
+        try #require(settings.windows.count == 1)
+        let first = settings.windows[0]
+        #expect(first.contentView != nil)
+        #expect(first.title == "QuotaMonster 設定")
+        #expect(first.styleMask.contains(.resizable))
+        #expect(first.canBecomeKey)
+        #expect(first.level == .normal)
+        #expect(first.contentMinSize == SettingsWindow.minSize, "\(first.contentMinSize)")
+
+        small.press("pref.more")
+        #expect(settings.windows.count == 2)
+        #expect(settings.windows[1] === first)
+
+        first.close()
+        #expect(first.contentView == nil)
+        #expect(settingsWindow.window == nil)
+        small.press("pref.more")
+        try #require(settings.windows.count == 3)
+        #expect(settings.windows[2] !== first)
+        settings.windows[2].close()
+    }
+
+    @Test("視窗尺寸：放得下用 1200×724，螢幕小就縮，不小於下限")
+    func theWindowFitsTheScreen() {
+        #expect(SettingsWindow.fitted(nil) == NSSize(width: 1200, height: 724))
+        #expect(SettingsWindow.fitted(NSSize(width: 1470, height: 923))
+                == NSSize(width: 1200, height: 724))
+        #expect(SettingsWindow.fitted(NSSize(width: 1024, height: 640))
+                == NSSize(width: 1024, height: 612))
+        #expect(SettingsWindow.fitted(NSSize(width: 600, height: 400)) == SettingsWindow.minSize)
+    }
+
+    // ── 頁面 ───────────────────────────────────────────────────
+
+    @Test("左欄一類一張卡，點了捲到那一段", arguments: [false, true])
+    func theSidebarScrolls(smallest: Bool) throws {
+        let size = smallest ? SettingsWindow.minSize : Self.pageSize
+        let store = try store(), view = page(store, Calls())
+        #expect(view.categories.map(\.title) == ["選單列面板", "額度", "通知", "電腦", "一般"])
+        let host = Host(view, size: size)
+        defer { host.close() }
+        let scroll = try #require(host.views(NSScrollView.self).first)
+        func offset() -> CGFloat { scroll.contentView.bounds.origin.y }
+        let top = offset()
+        #expect(host.press("settings.category.machines"))
+        for _ in 0..<10 { Host.settle() }
+        #expect(abs(offset() - top) > 100)
+    }
+
+    @Test("登入時啟動：照系統的狀態畫，按了走傳進來的那一支")
+    func theLoginRow() throws {
+        let calls = Calls(), host = Host(page(try store(), calls), size: Self.pageSize)
+        defer { host.close() }
+        #expect(host.press("login.toggle"))
+        #expect(calls.actions == [.register])
+        #expect(host.press("login.toggle"))
+        #expect(calls.actions == [.register, .unregister])
+
+        let blocked = Calls()
+        blocked.login = .blockedBySystem
+        let other = Host(page(try store(), blocked), size: Self.pageSize)
+        defer { other.close() }
+        other.press("login.toggle")
+        #expect(blocked.actions == [.openSystemSettings])
+
+        let bare = Calls()
+        bare.login = .unavailable
+        let none = Host(page(try store(), bare), size: Self.pageSize)
+        defer { none.close() }
+        #expect(!none.ids.contains("login.toggle"))
+    }
+
+    @Test("電腦清單：小視窗不寫狀態，設定頁寫")
+    func theChecklistIsTerseInTheQuickView() throws {
+        let store = try store()
+        func picture(detailed: Bool) throws -> Data {
+            let host = Host(MachineChecklist(store: store, detailed: detailed)
+                                .frame(width: 600, height: 120))
+            defer { host.close() }
+            return try host.picture()
+        }
+        #expect(try picture(detailed: true) != picture(detailed: false))
+    }
+}

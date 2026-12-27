@@ -400,7 +400,8 @@ struct PanelMachinesTests {
         }
         let natural = size(nil)
         #expect(natural.width == 380)
-        #expect(size(600) == CGSize(width: 380, height: 600))
+        let cap = (natural.height - 40).rounded(.down)
+        #expect(size(cap) == CGSize(width: 380, height: cap))
         #expect(size(891).height == min(natural.height, 891))
         // 放得下的時候不被撐高。
         #expect(size(5000).height == natural.height)

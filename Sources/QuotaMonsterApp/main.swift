@@ -247,6 +247,15 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-prefs") {
     exit(0)
 }
 
+// `--render-settings <png>`：設定頁（走視窗取圖，一律深色）。搭 `--demo-accounts <1|2|3>`、
+// `--demo-machines <情境>`；`--size <寬>x<高>` 預設是視窗的預設尺寸。
+if let i = CommandLine.arguments.firstIndex(of: "--render-settings") {
+    let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./settings.png"
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { RenderPreferences.settings(path: path) }
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--probe-login") {
     _ = NSApplication.shared
     // 傳 --register / --unregister 才會真的動手。

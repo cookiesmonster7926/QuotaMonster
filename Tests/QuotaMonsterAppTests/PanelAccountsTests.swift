@@ -395,26 +395,11 @@ struct PanelAccountsTests {
         let s = store(three())
         defer { try? FileManager.default.removeItem(at: Preferences.defaultURL(
             home: FileManager.default.temporaryDirectory)) }
-        let view = PreferencesView(store: s, sounds: [])
-        view.setReadsUsageReport(false)
+        s.setReadsUsageReport(false)
         #expect(s.preferences.usageReportOn == false)
-        view.setNickname("工作 帳號", key: ".claude-b")
+        s.setNickname("工作 帳號", key: ".claude-b")
         #expect(s.preferences.accountNicknames == [".claude-b": "工作 帳號"])
-        view.setNickname("  ", key: ".claude-b")
+        s.setNickname("  ", key: ".claude-b")
         #expect(s.preferences.accountNicknames == nil)
-    }
-
-    @Test("暱稱欄只在兩個以上帳號時出現")
-    func nicknameFieldsNeedTwoAccounts() {
-        func prefs(_ b: AccountBoard) -> CGFloat {
-            height(PreferencesView(store: store(b), sounds: []))
-        }
-        let rows = [row(.sevenDay, 20)]
-        let one = prefs(board([spec(nil, "Plan A", rows)]))
-        let two = prefs(board([spec(nil, "Plan A", rows), spec(".claude-b", "Plan B", rows)]))
-        let three = prefs(board([spec(nil, "Plan A", rows), spec(".claude-b", "Plan B", rows),
-                                 spec(".claude-c", "Plan C", rows)]))
-        #expect(two > one + 20)
-        #expect(three > two)
     }
 }

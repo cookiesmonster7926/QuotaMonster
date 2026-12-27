@@ -110,8 +110,7 @@ enum DemoAccounts {
         return store
     }
 
-    /// 偏好視窗。⚠️ 不用 `ImageRenderer`：暱稱欄是 AppKit 包的 `TextField`，它畫不出來，
-    /// 所以放進一扇**不顯示**的視窗再取圖。
+    /// 偏好小視窗。跟設定頁走同一支視窗取圖（`RenderPreferences.snapshot`）。
     static func renderPreferences(path: String, count: Int, dark: Bool,
                                   machines: String? = nil, visibleHeight: CGFloat = 923) {
         let store = store(count: count, now: Date())
@@ -120,27 +119,8 @@ enum DemoAccounts {
         let view = PreferencesView(store: store, sounds: AlertSound.available(),
                                    maxHeight: visibleHeight - 32)
             .background(Color(nsColor: .windowBackgroundColor))
-        let hosting = NSHostingView(rootView: view)
-        let size = hosting.fittingSize
-        hosting.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.contentView = hosting
-        hosting.layoutSubtreeIfNeeded()
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2,
-            pixelsHigh: Int(size.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-            bytesPerRow: 0, bitsPerPixel: 0) else { print("render failed"); return }
-        rep.size = size
-        hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        guard let png = rep.representation(using: .png, properties: [:]) else {
-            print("render failed"); return
-        }
-        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-        try? png.write(to: url)
+        guard let size = RenderPreferences.snapshot(view, dark: dark, path: path) else { return }
         print("⚠️ 帳號是**合成**的（\(count) 個）")
-        print("偏好視窗已渲染 → \(url.path)  (\(Int(size.width))×\(Int(size.height))pt)")
+        print("偏好視窗已渲染 → \(path)  (\(Int(size.width))×\(Int(size.height))pt)")
     }
 }
