@@ -43,7 +43,19 @@ enum RenderPanel {
             }
             demoAccounts = n
         }
-        let store = demoAccounts.map { DemoAccounts.store(count: $0, now: Date()) } ?? DataStore()
+        // `--demo-machines <情境>` 也整份換成合成資料（沒指定帳號數就用一個合成帳號）。
+        var demoMachines: String?
+        if let i = CommandLine.arguments.firstIndex(of: "--demo-machines") {
+            let state = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : ""
+            guard DemoMachines.states.contains(state) else {
+                FileHandle.standardError.write(Data(
+                    "--demo-machines 認得的情境：\(DemoMachines.states.joined(separator: "|"))\n".utf8))
+                exit(2)
+            }
+            demoMachines = state
+        }
+        let synthetic = demoAccounts ?? (demoMachines == nil ? nil : 1)
+        let store = synthetic.map { DemoAccounts.store(count: $0, now: Date()) } ?? DataStore()
         // `--panel simple|full` 與 `--chart` 一樣只覆寫記憶體，不碰使用者的偏好檔。
         if let i = CommandLine.arguments.firstIndex(of: "--panel"),
            CommandLine.arguments.count > i + 1,
@@ -78,7 +90,7 @@ enum RenderPanel {
         FileHandle.standardError.write(
             Data("圖表樣式：\(store.chartStyle.label)（\(store.chartStyle.rawValue)）\n".utf8))
         // 合成帳號那份已經讀過一次了；再讀一次會把帳號換回這台機器的。
-        if demoAccounts == nil { store.refresh() }
+        if synthetic == nil { store.refresh() }
         if let note = readUsageReports(store, arguments: CommandLine.arguments) {
             FileHandle.standardError.write(Data((note + "\n").utf8))
         }
@@ -93,6 +105,9 @@ enum RenderPanel {
                 exit(2)
             }
             store.seedSyntheticRemote(t)
+            var p = store.preferences
+            p.showsRemoteSessions = true      // 沒開的話 herdr 的機器算沒勾
+            store.setPreferences(p, persist: false)
             FileHandle.standardError.write(Data(
                 "⚠️ 遠端機器（\(state)）是**合成**的：機器名、專案、標題都是編的\n".utf8))
         }
@@ -125,6 +140,15 @@ enum RenderPanel {
             }
             FileHandle.standardError.write(Data(
                 ("⚠️ \(n) 個帳號、百分比、session 清單、歷史全部是**合成**的\n").utf8))
+        }
+
+        if let state = demoMachines {
+            DemoMachines.apply(state, to: store, now: store.lastRefresh)
+            listState.synthetic = state == "off"
+                ? [] : DemoSections.items("mixed", now: store.lastRefresh)
+            listState.idleExpanded = true
+            FileHandle.standardError.write(Data(
+                ("⚠️ 電腦（\(state)）、電腦名、session 清單全部是**合成**的；沒有連任何機器\n").utf8))
         }
 
         // `--demo-sections <情境>` 塞一份合成的 session 清單（走真的 `PanelSections` 與 view）。

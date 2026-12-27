@@ -20,6 +20,8 @@ struct SessionRow: View {
     var origin: SessionOrigin = .unknown
     /// 帳號短標。nil ＝ 只有一個帳號，或判不出來 —— 不畫。
     var account: String? = nil
+    /// 電腦短標。nil ＝ 清單上只有一台 —— 不畫。
+    var machine: String? = nil
     /// ⚠️ 從外面注入，**不在這裡呼叫 `Date()`** —— 同一次繪製裡的所有時間
     /// 要來自同一個時刻，否則鮮度線與「N 分前完成」會各自對著不同的現在。
     let now: Date
@@ -136,8 +138,9 @@ struct SessionRow: View {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1).truncationMode(.tail).layoutPriority(2)
-            RowProject(name: session.project, size: 10, droppable: account != nil)
+            RowProject(name: session.project, size: 10, droppable: account != nil || machine != nil)
             OriginBadge(origin: origin)
+            if let machine { MachineBadge(name: machine) }
             if let account { AccountBadge(name: account) }
             Spacer(minLength: 4)
             // 狀態與時間永遠不被擠掉 —— 它們比完整路徑重要。
