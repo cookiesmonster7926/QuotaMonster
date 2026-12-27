@@ -137,6 +137,7 @@ struct SectionRows: View {
                            finish: item.finish,
                            headline: item.headline,
                            origin: item.origin,
+                           account: item.account,
                            now: now,
                            contextThresholds: contextThresholds)
             }
@@ -248,11 +249,9 @@ struct CompactSessionRow: View {
             .frame(width: 10, height: 10)
             Text(item.title)
                 .font(.system(size: 11)).lineLimit(1).truncationMode(.tail).layoutPriority(2)
-            Text(item.session.project)
-                .font(.system(size: 9.5, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle)
+            RowProject(name: item.session.project, size: 9.5, droppable: item.account != nil)
             OriginBadge(origin: item.origin)
+            if let account = item.account { AccountBadge(name: account) }
             Spacer(minLength: 4)
             Text(PanelCaption.idleAge(item.idleSeconds))
                 .font(.system(size: 9.5, design: .monospaced)).monospacedDigit()
@@ -278,6 +277,94 @@ struct OriginBadge: View {
                 .fixedSize()
                 .layoutPriority(1)
         }
+    }
+}
+
+/// 列上的專案名。有帳號標的列放不下時，專案名整個不畫（截成「d…o」比沒有更糟），
+/// 標題永遠最先拿到寬度。
+struct RowProject: View {
+    let name: String
+    let size: CGFloat
+    let droppable: Bool
+
+    var body: some View {
+        if droppable {
+            DroppedWhenNarrow(min: 44) { text }
+        } else {
+            text
+        }
+    }
+
+    private var text: some View {
+        Text(name)
+            .font(.system(size: size, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.middle)
+    }
+}
+
+/// 帳號短標：外框，跟實心膠囊的來源標分得開。
+struct AccountBadge: View {
+    let name: String
+
+    var body: some View {
+        ClampedWidth(min: 30, max: 76) {
+            Text(name)
+                .font(.system(size: 8.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .overlay(Capsule().strokeBorder(.tertiary, lineWidth: 0.8))
+        }
+        .layoutPriority(1)
+    }
+}
+
+/// 寬度夾在 `min`…`max` 之間（內容本來就比 `min` 窄時用內容的寬度）。
+struct ClampedWidth: Layout {
+    let min: CGFloat
+    let max: CGFloat
+
+    private func width(_ proposal: ProposedViewSize, ideal: CGFloat) -> CGFloat {
+        let most = Swift.min(ideal, max)
+        guard let offered = proposal.width else { return most }
+        return Swift.max(Swift.min(ideal, min), Swift.min(offered, most))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let ideal = view.sizeThatFits(.unspecified)
+        return CGSize(width: width(proposal, ideal: ideal.width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// 剩下的寬度不到 `min`（也放不下整個內容）就寬度給 0。
+struct DroppedWhenNarrow: Layout {
+    let min: CGFloat
+
+    private func width(_ proposal: ProposedViewSize, ideal: CGFloat) -> CGFloat {
+        guard let offered = proposal.width else { return ideal }
+        return offered < Swift.min(ideal, min) ? 0 : Swift.min(offered, ideal)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let ideal = view.sizeThatFits(.unspecified)
+        return CGSize(width: width(proposal, ideal: ideal.width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        // `Layout` 沒有「不放」這個選項；寬度 0 時丟到畫面外。
+        let x = bounds.width < 1 ? -10_000 : bounds.minX
+        subviews.first?.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                              proposal: ProposedViewSize(bounds.size))
     }
 }
 

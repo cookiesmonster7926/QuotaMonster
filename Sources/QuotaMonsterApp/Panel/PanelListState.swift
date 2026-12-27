@@ -13,6 +13,8 @@ struct SessionListItem {
     var headline: TurnHeadline? = nil
     /// 來源（`DataStore.origin(of:)`）。`.unknown` 不畫標。
     var origin: SessionOrigin = .unknown
+    /// 帳號短標。只有兩個以上帳號、而且判得出這個 session 是哪一個時才有。
+    var account: String? = nil
     let idleSeconds: TimeInterval?
 
     var id: String { session.session.sessionId }
@@ -74,11 +76,17 @@ final class PanelListState {
     /// ⚠️ 不被觀察：`sections(for:)` 在 view 的 body 裡呼叫，而它會記下第一次看到的列。
     @ObservationIgnored private var freeze: PanelSectionsFreeze?
 
+    /// 額度大欄放哪個帳號。同樣在 body 裡寫入，所以不被觀察。
+    @ObservationIgnored private var pinnedAccount: String?
+    /// 大欄是使用者點過來的。
+    @ObservationIgnored private(set) var pickedByUser = false
+
     /// 面板打開：凍住這一刻的分區。
     func open(with items: [SessionListItem]) {
         var f = PanelSectionsFreeze()
         _ = f.sections(for: items.map(\.summary))
         freeze = f
+        unpinAccount()
         generation += 1
     }
 
@@ -86,6 +94,29 @@ final class PanelListState {
     func close() {
         freeze = nil
         idleExpanded = false
+        unpinAccount()
+        generation += 1
+    }
+
+    private func unpinAccount() {
+        pinnedAccount = nil
+        pickedByUser = false
+    }
+
+    /// 面板開著時，第一次問到的人選就定下來，之後最緊的換人也不換；
+    /// 沒打開過（診斷）每次照當下。選定的帳號不見了才退回最緊的。
+    func featuredAccount(in board: AccountBoard) -> AccountUsage {
+        _ = generation
+        let chosen = board.featured(pinned: pinnedAccount)
+        if chosen.id != pinnedAccount { pickedByUser = false }
+        if freeze != nil { pinnedAccount = chosen.id }
+        return chosen
+    }
+
+    /// 使用者點了某個帳號的小行。
+    func feature(_ id: String) {
+        pinnedAccount = id
+        pickedByUser = true
         generation += 1
     }
 
@@ -111,7 +142,7 @@ struct SessionListModel {
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
-        items = state.synthetic ?? store.sessionListItems
+        items = store.taggingAccounts(state.synthetic ?? store.sessionListItems)
         sections = state.sections(for: items)
         current = PanelSections(items.map(\.summary))
         idleExpanded = state.idleExpanded

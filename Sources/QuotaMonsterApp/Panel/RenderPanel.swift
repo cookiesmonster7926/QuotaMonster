@@ -15,7 +15,18 @@ enum RenderPanel {
         // 偏好在 `DataStore.init` 就讀進來了 —— popover 會照偏好畫，
         // 所以離線渲染也要照偏好畫，否則這張圖不是「它長什麼樣」，
         // 是「它在預設值下長什麼樣」。
-        let store = DataStore()
+        // `--demo-accounts <1|2|3>` 整份換成合成資料：家目錄是暫存資料夾，
+        // 這台機器的偏好、額度、歷史、session 一個都不讀。
+        var demoAccounts: Int?
+        if let i = CommandLine.arguments.firstIndex(of: "--demo-accounts") {
+            guard CommandLine.arguments.count > i + 1,
+                  let n = Int(CommandLine.arguments[i + 1]), DemoAccounts.counts.contains(n) else {
+                FileHandle.standardError.write(Data("--demo-accounts 要接 1、2 或 3\n".utf8))
+                exit(2)
+            }
+            demoAccounts = n
+        }
+        let store = demoAccounts.map { DemoAccounts.store(count: $0, now: Date()) } ?? DataStore()
         // `--panel simple|full` 與 `--chart` 一樣只覆寫記憶體，不碰使用者的偏好檔。
         if let i = CommandLine.arguments.firstIndex(of: "--panel"),
            CommandLine.arguments.count > i + 1,
@@ -49,7 +60,8 @@ enum RenderPanel {
         }
         FileHandle.standardError.write(
             Data("圖表樣式：\(store.chartStyle.label)（\(store.chartStyle.rawValue)）\n".utf8))
-        store.refresh()
+        // 合成帳號那份已經讀過一次了；再讀一次會把帳號換回這台機器的。
+        if demoAccounts == nil { store.refresh() }
 
         // `--demo-remote <狀態>` 塞一份合成的遠端機器（走真的 `RemoteTracker`，只有資料是編的）。
         if let i = CommandLine.arguments.firstIndex(of: "--demo-remote"),
@@ -82,6 +94,18 @@ enum RenderPanel {
         }
 
         let listState = PanelListState()
+        if let n = demoAccounts {
+            listState.synthetic = DemoSections.items("mixed", now: store.lastRefresh)
+            // `--demo-featured <第幾個>`：模擬點了那個帳號的小行。
+            if let i = CommandLine.arguments.firstIndex(of: "--demo-featured"),
+               CommandLine.arguments.count > i + 1,
+               let k = Int(CommandLine.arguments[i + 1]),
+               let accounts = store.accountBoard?.accounts, accounts.indices.contains(k - 1) {
+                listState.feature(accounts[k - 1].id)
+            }
+            FileHandle.standardError.write(Data(
+                ("⚠️ \(n) 個帳號、百分比、session 清單、歷史全部是**合成**的\n").utf8))
+        }
 
         // `--demo-sections <情境>` 塞一份合成的 session 清單（走真的 `PanelSections` 與 view）。
         if let i = CommandLine.arguments.firstIndex(of: "--demo-sections") {
