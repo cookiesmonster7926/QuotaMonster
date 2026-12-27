@@ -21,13 +21,32 @@
 ## 這是什麼
 
 macOS 選單列 app（Swift 6 / AppKit / SwiftPM），看 Claude Code 的額度與 session。
-**零 token** —— 額度與本機 session 全部是讀既有的檔案。
-外部程式只有三個：通知用的 `/usr/bin/osascript`；**偏好打開時（預設關）**才執行的 herdr ——
+**零 token** —— 本機 session 全部是讀既有的檔案；額度另外有一條 `claude` 的 `/usage`
+（〔實測，Claude Code 2.1.358〕token 與費用都是 0）。
+外部程式只有四個：通知用的 `/usr/bin/osascript`；**偏好沒關掉時（預設開）**每個帳號每 5 分鐘一次的
+`claude -p /usage`（`UsageReportMonitor`，排程與解讀在 Core 的 `UsageReportTracker`／`UsageReport`，
+由 `claude` 連到 Anthropic）；**偏好打開時（預設關）**才執行的 herdr ——
 它回答「herdr 連著的其他機器上有哪些 Claude session」（`RemoteMonitor`，判斷在 Core 的 `RemoteTracker`），
 不在 3 秒一拍的 `refresh()` 裡（遠端一次 2–5 秒〔實測〕）；以及**裝了 Rex 且偏好沒關掉時（預設開）**
 的 `rex` —— 用唯讀腳本問本機的 Rex 每個 pane 裡的 Claude 在做什麼（`RexMonitor`，判斷在 Core 的
-`SessionOriginTracker`，同樣自己的 3 秒計時器、不在 `refresh()` 裡，不連網）。
+`SessionOriginTracker`，同樣自己的 3 秒計時器、不在 `refresh()` 裡，不連網），
+以及使用者**勾了的別台電腦**經 `rex -S <https 位址>` 讀標題與狀態（`RexHostsMonitor`，判斷在 Core 的
+`RexHostsTracker`／`MachineBoard`）。
 完整說明見 `.github/SECURITY.md` 第 4 節。
+
+**多帳號與多台電腦**（不可違反的幾條；理由見 SECURITY.md 第 4 節）：
+
+- 帳號＝設定資料夾（`~/.claude.json`、`~/.claude-*/.claude.json`，有 `oauthAccount`；同一個
+  `accountUuid` 只算一個）。額度每個帳號一份（`AccountBoard`），不跨帳號合併。畫哪幾欄由報表的列
+  決定，不由方案名稱推。
+- session 屬於哪個帳號只看行程的 `CLAUDE_CONFIG_DIR`（`SessionAccountResolver`）。讀不到、桌面 App、
+  遠端是「不知道」，不猜；只有一個帳號不畫帳號標。明寫 `CLAUDE_CONFIG_DIR=<家目錄>/.claude` 的
+  **不**併成預設帳號（讀的是另一個設定檔），所以也標不出來。
+- ⚠️ session 清單與 transcript 只讀 `~/.claude/`。別的設定資料夾的 session 要靠它的 `sessions`、
+  `projects` 指回 `~/.claude` 才看得到。
+- 歷史、每日圖、預測只記預設帳號。面板大欄是最緊的（含分模型列）；選單列圖示只比 5 小時與 7 天。
+- 沒勾的電腦一次都不連；遠端只走 `https://`（經 ssh 會在對方機器啟動 server〔文件說〕）。
+  勾了的同時進面板與選單列計數，不跳通知。
 ⚠️ 0.4.0 起**不再是零網路**：`ReleaseChecker.swift` 會對 GitHub 發一個 GET 查新版，
 偏好設定可關。〔讀碼〕全 `Sources/` 只有這個檔案碰 `URLSession`；
 完整說明見 `.github/SECURITY.md` 第 4 節。
@@ -198,9 +217,12 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
   〔實測 2026-12-26〕見到了（80 份上下的快取裡 `five_hour` 鍵 0 份）：那種帳號永遠
   過期，歷史不寫、不預測、門檻通知不發。
 
-**33. `~/.claude.json` 的 `cachedUsageUtilization` 不可以再被當成額度來源。
-statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面都必須說得出
-「去裝 tee」以及確切的指令。**
+**33. `~/.claude.json` 的 `cachedUsageUtilization` 不可以指望。額度來源是兩個
+（每個帳號的 `/usage` 報表、statusline tee）；沒裝 tee 又沒有任何數字時，畫面必須說得出
+兩個來源以及安裝 tee 的確切指令。**
+
+（原本寫「tee 是唯一的來源」：額度報表接上之後不成立。下面的證據是那之前量的。
+執行過 `/usage` 之後這個欄位又出現、`fetchedAtMs` 就是執行的時間〔推論，時間吻合〕。）
 
 - **為什麼**：〔實測 2026-09-21，單一機器〕那個檔案還在被 Claude Code 持續重寫
   （mtime 是當下），但 `fetchedAtMs` **凍在 3.9 天前**。把 tee 的快取目錄移開
@@ -269,7 +291,8 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
   外掛有自己的一套 UI（模型選擇器、計時器），不呼叫 `statusLine` 命令。
 - **後果**：`context_window.used_percentage` 只存在於 payload 裡，磁碟上沒有第二處 ——
   所以外掛的 session 永遠沒有 ctx 壓力細條。而配合規矩 33
-  （`~/.claude.json` 已經不再更新），**只用外掛的使用者完全拿不到額度數字**。
+  （`~/.claude.json` 不可指望），只用外掛的使用者要靠額度報表（預設開）才有數字；
+  報表關掉就沒有。
 - ⚠️ 這一條**修不了**（我們無法讓外掛去跑 statusline），只能寫在文件裡。
 
 **38. 「那一天沒有用量」與「那一天我們沒在看」必須分得開，而且心跳要寫在
@@ -860,11 +883,14 @@ statusline tee 是**唯一**的來源，所以任何「沒有讀數」的畫面�
 **8. 不對 statusline 來源做帳號檢查，也不拿 `hook_event_name` 當「這是 statusline payload」的判斷依據；statusline 這條路不裝 hook。**
 
 - **為什麼**：payload 裡沒有任何帳號識別（二進位裡 `accountEpoch` 有被追蹤，但從不序列化）—— `expectedAccount` 這條防線對這個來源不存在，原文的用字是「不要假裝有」。`hook_event_name` 根本不存在（二進位 `rg -ac 'hook_event_name:"Status"'` → 0），那是 hook payload 才有的欄位。而 `statusLine` 是 settings.json 自己的 key、不是 hook（只是同受 `disableAllHooks` 開關管轄），所以不違反這個專案「不裝 hook」的硬性限制。
+- **多帳號之後**：payload 仍然沒有帳號。它算在誰頭上，看寫它的那個**還活著的** session 的
+  `CLAUDE_CONFIG_DIR`（`AccountUsageAttribution`）；歸不出來的不算給任何帳號。只有一個帳號、
+  也沒有 session 指到別的目錄時，全部算它的。
 - **證據**：StatusLinePayload.swift:12-13；ClaudeJSONUsageReader.swift:25-39(對照)；docs/build-log.md:585-586、594
 
 **9. `spendLimit` 刻意不算進「這筆 payload 能不能當額度來源」（`hasAnyWindow`）；讀分模型額度時刻意不檢查新鮮度。**
 
-- **為什麼**：`UsageSnapshot` 只帶 five_hour 與 seven_day，所以一筆只有 spend_limit 的 payload 若勝出，換算出來的快照三個數字全是「—」，那比顯示一個 16 小時前的舊數字更糟；`spendLimit` 仍然解析並保留在型別上，只是還沒有人消費它〔程式碼註解，計畫書未寫〕。分模型那條：過期的分模型數字仍然比沒有好，但代價是呼叫端一定要把 `fetchedAt` 一起呈現出來 —— 面板那一欄因此要標自己的年齡，它與另外兩欄不同來源。
+- **為什麼**：`UsageSnapshot` 只帶 five_hour 與 seven_day，所以一筆只有 spend_limit 的 payload 若勝出，換算出來的快照三個數字全是「—」，那比顯示一個 16 小時前的舊數字更糟；`spendLimit` 仍然解析並保留在型別上，只是還沒有人消費它〔程式碼註解，計畫書未寫〕。分模型那條：過期的分模型數字仍然比沒有好，但代價是呼叫端一定要把 `fetchedAt` 一起呈現出來 —— 面板那一欄因此要標自己的年齡，它與另外兩欄不同來源。（多帳號之後面板的分模型列來自 `/usage` 報表；`~/.claude.json` 的分模型只剩 `--dump` 與還沒算出帳號時的退路在讀。）
 - **證據**：StatusLinePayload.swift:57-65；ClaudeJSONUsageReader.swift:69-71；PanelView.swift:184-188、214-226；docs/build-log.md:1606-1609
 
 **10. 安裝腳本對看不懂的設定一律拒絕，不猜；預設只印 diff，要 `--apply` 才動手，而且安裝前先把 diff 拿給使用者看（使用者定的規則，不是建議）。只改 `statusLine.command` 一個字串，其餘 byte 完全不動。**
@@ -1325,7 +1351,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 
 | 指令 | 它能證明什麼 | 它**不能**證明什麼 |
 |---|---|---|
-| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），`TurnHeadline.shown` 藏掉的註明「忙碌中，不畫」（字樣是舊的：之後又動過的也算在裡面），再加一行各種類個數。⚠️ 會執行一次 `rex`（唯讀，同 `--probe-rex`）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」 | 任何 UI 的事；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
+| `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），`TurnHeadline.shown` 藏掉的註明「忙碌中，不畫」（字樣是舊的：之後又動過的也算在裡面），再加一行各種類個數。⚠️ 會執行兩次本機的 `rex`（唯讀掃描，同 `--probe-rex`；以及 `rex hosts` 主機清單）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」。另印每台電腦一行（**不連任何別台電腦**、不印遠端標題）與每個帳號的列、來源、年齡、每列 session 算在哪個帳號；**不執行 `claude`**，所以沒有分模型列 | 任何 UI 的事；額度報表拿不拿得到（那是 `--render-panel --with-usage-report`）；別台電腦連不連得上；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
 | `--render <dir> --dark` | 選單列圖示每個狀態長什麼樣（1x / 2x / 8x） | 它在真的選單列上會不會被別的項目擠掉 |
 | `--render-panel <f> --dark` | 面板剛打開（清單捲在最上面、照螢幕高度夾過）長什麼樣、自然高度幾 pt；整份清單另外輸出 `panel-rows.png`，並印出清單的估算高度與實際高度 | 捲動與按鈕按不按得到、`Menu` 之類離屏會壞的元件 |
 | `--render-panel … --demo-sections mixed\|expanded\|calm\|crowded\|finished\|arrived\|arrived-empty` | 「需要你／執行中／閒置」三區在各種情境下的版面（**合成**的 session，但經真的 `PanelSections` 與出貨的 view，會印出來說明）。`finished` 是剛完成的列；`arrived`／`arrived-empty` 模擬面板開著時有人開始等你（「＋N 個剛出現」）。加 `--visible-height <n>` 假裝螢幕可用高度是 n，看矮螢幕怎麼分高度 | 真的 session 會分到哪一區 —— 那要不帶 demo 跑；捲動時「還有 N 個在下面」的 N 會不會跟著變 |
@@ -1335,9 +1361,13 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | `--probe-panel-switch` | popover 開著時翻版面，`fittingSize` / `contentSize` / `window` 在四個時點各是多少（規矩 50） | 使用者按不按得到那顆鍵 |
 | `--render-panel … --chart daily\|cumulative` | 額度底下那兩種圖各自長什麼樣（**只覆寫記憶體，不碰偏好檔**） | 哪一種比較好用 —— 那是使用者的事 |
 | `--render-panel … --demo-quota 5h\|no5h` | 有／沒有 5 小時窗口兩種額度版面（**合成**的數字，會印出來說明；分模型那一欄仍是這台機器的） | 這台帳號實際被判成哪一種 —— 那是 `--dump` |
+| `--render-panel … --with-usage-report` | 出貨的建構點真的替每個帳號執行一次 `/usage`，畫完就結束，不寫歷史；只印帳號數與失敗原因。⚠️ **會連網、會執行 `claude`**；偏好關掉時不執行；不能與 `--demo-accounts` 併用 | app 裡 5 分鐘一次的排程與退避 |
+| `--render-panel … --demo-accounts 1\|2\|3 [--demo-featured <第幾個>]` | 一到三個帳號的額度版面（**合成**的帳號、百分比、session、歷史；歸戶與誰最緊走真的 `AccountBoard`，家目錄是暫存資料夾） | 真的帳號找不找得到 —— 那是 `--dump` |
+| `--render-panel … --demo-machines two\|offline\|loading\|off\|long` | 別台電腦的列、標籤與讀不到那一行的版面（**合成**的，不連任何機器） | 真的連不連得上 |
+| `--render-prefs <f> --demo-accounts <n> / --demo-machines <情境> [--visible-height <n>]` | 暱稱欄與電腦勾選清單的偏好視窗（合成的），高度照假裝的螢幕夾 | 暱稱欄打字、勾選框按下去 |
 | `--render-panel … --demo-finish` | 完成那一列的版面，**並自己斷言列高 Δ=0pt**（不是 0 就 exit 1） | 那一列在真的有完成時會不會出現 |
-| `--render-panel … --demo-remote live\|offline\|cut\|loading\|never\|empty\|server\|none\|two\|stale` | 「遠端 REMOTE」那一區每一種狀態的版面（**合成**的資料，但經真的 `RemoteTracker` 推進，會印出來說明） | herdr 真的讀不讀得到 —— 那是 `--probe-remote` |
-| `--probe-remote` | 真的問一次 herdr：找到哪個執行檔、每次呼叫的 exit 與秒數、面板那一區會說什麼。⚠️ **會真的執行 herdr**（它再經 SSH 去問遠端；使用者主動下的指令，與偏好無關）。exit 0 ＝每台都讀到、1 ＝有讀不到的、2 ＝沒裝 herdr | 面板畫得對不對、2 秒一拍的排程在 app 裡跑起來對不對 |
+| `--render-panel … --demo-remote live\|offline\|cut\|loading\|never\|empty\|server\|none\|two\|stale` | herdr 機器每一種狀態下面板長什麼樣：session 併進三區、讀不到或 herdr 說不出話時清單底下一行（原本的「遠端 REMOTE」卡片已移除）。**合成**的資料，但經真的 `RemoteTracker` 推進，會印出來說明 | herdr 真的讀不讀得到 —— 那是 `--probe-remote` |
+| `--probe-remote` | 真的問一次 herdr：找到哪個執行檔、每次呼叫的 exit 與秒數、herdr 那邊的狀態字串。⚠️ **會真的執行 herdr**（它再經 SSH 去問遠端；使用者主動下的指令，與偏好無關）。exit 0 ＝每台都讀到、1 ＝有讀不到的、2 ＝沒裝 herdr | 面板畫得對不對、2 秒一拍的排程在 app 裡跑起來對不對 |
 | `--probe-rex` | 真的掃一次本機的 Rex：`rex do` 的 exit 與秒數、pane 各狀態幾個、活的 session 幾個對得上 pane、對不上的原因（**只印計數**）。⚠️ 會真的執行 `rex`（腳本只有讀取、`--autostart=false` 不啟動 server；使用者主動下的指令，與偏好無關）；`REX_*` 環境變數不會傳給它。掃描走 `RexMonitor.scan`、父行程鏈走 `SessionActivator.hostEvidence`（與 app 同一支）。exit 0 ＝讀到了、1 ＝跑不起來／逾時／回錯／讀不懂、2 ＝找不到 rex | 面板的任何事、app 裡的輪詢（`RexMonitor`，由 `DataStore.start()` 啟動）、遠端主機、`blocked`／`error` 在真的 Rex 上長什麼樣 |
 | `--render-alert <f> --dark` | T1 浮窗五種情況的版面 | 它會不會真的出現在螢幕上 |
 | `--demo-alert` | 浮窗**真的**開得出來（印 isVisible / level / frame / NSApp.isActive / keyWindow） | 有沒有事件走到它 |
@@ -1638,8 +1668,8 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 - **「跳過去」只到 app 層級，到不了分頁**（見第二節的拒絕 4）。
 - **VS Code 外掛的 session 對額度數字沒有任何貢獻**（規矩 36）。
   〔實測 2026-09-22〕它不呼叫 `statusLine` 命令，所以永遠沒有 payload ——
-  沒有 ctx 細條，而且配合規矩 33（`~/.claude.json` 已經不再更新），
-  **只用外掛的使用者完全拿不到額度數字**。我們無法讓外掛去跑 statusline。
+  沒有 ctx 細條；額度靠規矩 33 的報表那一個來源，報表關掉的話
+  **只用外掛的使用者拿不到額度數字**。我們無法讓外掛去跑 statusline。
 - **macOS 14／15／16 上沒有人跑過。** binary 的 `minos` 是 14.0，
   但開發機是 macOS 27。〔推論，非實測〕Release 說明已標明。
 - **Intel Mac 不支援**（`lipo -info` → `arm64`）。這是刻意的取捨。

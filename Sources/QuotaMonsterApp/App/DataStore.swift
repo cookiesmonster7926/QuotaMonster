@@ -16,7 +16,7 @@ import QuotaMonsterCore
 ///   1. 官方 `/usage` 報表 —— 唯一有分模型列的地方
 ///   2. statusline tee 的快取 —— 跟著 API 回應走，秒級，而且是**唯一**
 ///      拿得到每個 session 的 context 壓力的地方。歸給寫它的那個 session 的帳號
-///   3. `~/.claude.json` 的 `cachedUsageUtilization` —— 實測已經不再更新
+///   3. `~/.claude.json` 的 `cachedUsageUtilization` —— 不會自己更新，不能指望
 ///
 /// 整份取一邊，**不做欄位層級的合併**（理由見 `UsageSourceSelector`、`AccountUsage`）。
 @MainActor
@@ -31,8 +31,8 @@ final class DataStore {
     private(set) var statusLine: [String: StatusLinePayload] = [:]
     /// 分模型的 7 天用量，**連同它自己的擷取時間**。
     ///
-    /// 這份只有 `~/.claude.json` 有（statusLine payload 沒有這個欄位），
-    /// 所以它的新鮮度與上面那個 `usage` 是分開的 —— 面板一定要標出年齡。
+    /// 這份讀自 `~/.claude.json`（面板平常用的是 `accountBoard` 裡報表的分模型列），
+    /// 所以它的新鮮度與上面那個 `usage` 是分開的 —— 畫它時一定要標出年齡。
     private(set) var scoped: ScopedBreakdown?
     /// 每個帳號各自的額度。nil ＝ 還沒算過第一拍。
     private(set) var accountBoard: AccountBoard?
@@ -300,7 +300,7 @@ final class DataStore {
 
     // ── 有沒有新版 ─────────────────────────────────────────────
 
-    /// ⚠️ app 自己唯一會連網的東西。見 `ReleaseChecker` 的檔頭。
+    /// ⚠️ app 自己的程式碼裡唯一會連網的東西。見 `ReleaseChecker` 的檔頭。
     /// 另外額度報表會執行 `claude`，由它連到 Anthropic（`usageReportOn`，預設開）。
     @ObservationIgnored private let updates: ReleaseChecker
     @ObservationIgnored private var updateTimer: Timer?
@@ -308,7 +308,7 @@ final class DataStore {
     private(set) var updateCaption: String?
     private(set) var updateURL: String?
 
-    /// 要不要去問。**預設開**，但關得掉 —— 關掉之後一個網路呼叫都不會發出。
+    /// 要不要去問。**預設開**，但關得掉 —— 關掉之後 app 自己的程式碼一個網路呼叫都不會發出。
     var checksForUpdates: Bool { preferences.checksForUpdates ?? true }
 
     func setChecksForUpdates(_ on: Bool) {
@@ -426,7 +426,7 @@ final class DataStore {
     /// 要不要問 herdr。預設關，見 `Preferences.showsRemoteSessions`。
     var showsRemoteSessions: Bool { preferences.remoteSessionsOn }
 
-    /// 面板的「遠端 REMOTE」那一區。⚠️ `now` 用 `lastRefresh`，與 session 列同一個「現在」 ——
+    /// herdr 那邊的機器狀態（併進面板清單）。⚠️ `now` 用 `lastRefresh`，與 session 列同一個「現在」 ——
     /// 「N 秒前看到」跟著 3 秒一拍走，不另外起計時器。
     var remoteView: RemoteView { remoteTracker?.view(now: lastRefresh) ?? .hidden }
 

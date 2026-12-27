@@ -336,8 +336,8 @@ struct PanelView: View {
 
     /// 第三欄：分模型的 7 天用量。
     ///
-    /// ⚠️ 這一欄與左邊兩欄**不是同一個來源**。分模型只有 `~/.claude.json` 有
-    /// （statusLine payload 沒有這個欄位），而那份快取實測可以 16 小時不更新。
+    /// ⚠️ 只在還沒有 `accountBoard` 時走到。這裡的分模型讀自 `~/.claude.json`，與左邊兩欄
+    /// **不是同一個來源**，而那份快取實測可以 16 小時不更新。
     /// 所以它一定要標出自己的年齡 —— 否則使用者會以為它跟旁邊的總量一樣新。
     private var perModelCell: some View {
         let entry = store.scoped?.scoped.max { $0.percent < $1.percent }

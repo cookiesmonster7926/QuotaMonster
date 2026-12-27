@@ -24,14 +24,15 @@
 
 ## 它解決什麼問題
 
-Claude Code 的額度資訊散在三個地方，而且每一個都不完整：
+Claude Code 的額度資訊散在幾個地方，而且每一個都不完整：
 
-- **`~/.claude.json` 的 `cachedUsageUtilization`** —— 實測可以整整 16 小時不更新，
+- **`~/.claude.json` 的 `cachedUsageUtilization`** —— 不會自己更新（打過 `/usage` 之後看得到它被寫回〔推論〕），
   而且已經重置的窗口還留在裡面。
 - **狀態列** —— 是活的，但只看得到**你正在看的那一個** session。
+- **`/usage`** —— 有分模型的列，但要自己打，一次一個帳號。
 - **磁碟上沒有任何地方**記錄額度**隨時間**的變化。Claude Code 只存「現在是多少」。
 
-QuotaMonster 把這三件事收成一個選單列圖示：還剩多少、誰在跑、誰在等你。
+QuotaMonster 把這些收成一個選單列圖示：還剩多少、誰在跑、誰在等你。
 
 <div align="center">
   <img src="docs/images/panel-full.png" width="420" alt="面板">
@@ -53,10 +54,11 @@ QuotaMonster 把這三件事收成一個選單列圖示：還剩多少、誰在�
 | **外弧** | 5 小時窗口還剩多少 |
 | **內弧** | 7 天窗口還剩多少 |
 | **只有一條弧** | 讀不到任何 5 小時窗口的帳號：7 天畫在外弧，面板也不畫 5 小時那一欄 |
+| **有多個帳號時** | 兩條弧是 5 小時／7 天用得最兇的那個帳號（分模型的列不參與）；滑鼠停在圖示上看得到每個帳號 |
 | **顏色** | 藍 = 寬裕（>50%）、綠 = 偏緊（>20%）、紅 = 快沒了 |
 | **單色不上色** | **讀數不可信**（沒有讀數，或已過期）。對不知道的值塗綠色是說謊 |
 | **底部那排點** | 幾個 agent 在跑（4 個以上合併成一條橫槓） |
-| **琥珀色滿環 + 箭頭**（會呼吸） | **有人在等你輸入。** 琥珀色只有這一個意思 |
+| **琥珀色滿環 + 箭頭**（會呼吸） | **有人在等你輸入**（含你勾選的別台電腦）。琥珀色只有這一個意思 |
 | **生物染成丁香紫** | 剛剛有一個長工作結束了 |
 
 ---
@@ -110,16 +112,74 @@ open ~/Applications/QuotaMonster.app
 
 ---
 
-## statusline tee（**必要**，不是加分項）
+## 額度從哪裡來
 
-> ### ⚠️ 沒有它就沒有額度數字
-> 〔實測 2026-09-21，單一機器〕`~/.claude.json` 的 `cachedUsageUtilization`
-> **已經不再更新**：那個檔案還在被 Claude Code 持續重寫（mtime 是當下），
-> 但裡面的 `fetchedAtMs` 凍在 **3.9 天前**。把 tee 的快取目錄移開實跑 `--dump`，
-> 兩個額度窗口都變成「沒有讀數」。
->
-> repo 的舊文件寫「實測可以整整 16 小時不更新」—— 現在是根本不再更新。
-> 所以這一步不是加分項。**不裝的話，面板的額度欄位會是三個「—」。**
+兩個主要來源，外加一個不能指望的舊快取：
+
+1. **官方 `/usage` 報表**（預設開）。app 開著時，每個帳號每 5 分鐘執行一次（一次只問一個帳號；
+   失敗就拉長間隔，最長 30 分鐘；超過 30 秒收掉）：
+
+   ```
+   claude -p /usage --output-format stream-json --verbose --no-session-persistence --setting-sources "" --strict-mcp-config
+   ```
+
+   〔實測，Claude Code 2.1.358〕不花 token。連到 Anthropic 的是 `claude`，不是這個 app。
+   有哪幾個窗口（5 小時、7 天、分模型）照報表回的列畫，不從方案名稱推。分模型的列只有這裡有。
+   偏好設定 →「每個帳號的額度報表」→ 關，就一次都不執行。
+2. **statusline tee**（選用，見下一節）：跟著 API 回應更新，也是唯一拿得到每個 session
+   context 壓力的地方。
+3. `~/.claude.json` 的 `cachedUsageUtilization`：〔實測，單一機器〕它不會自己更新，整個欄位也可能不在；
+   執行過 `/usage` 之後又出現〔推論，時間吻合〕。寫它的是 Claude Code，不是這個 app。
+
+5 小時與 7 天這兩個總量，報表與另外兩個來源之間整份取一邊（沒過期的優先，再比誰新），不混欄位。
+
+> ⚠️ 已發布的 0.4.0 **沒有**額度報表（見 [CHANGELOG](CHANGELOG.md) 的「未發布」），下載版仍然要裝 tee。
+
+---
+
+## 多個帳號
+
+用 `CLAUDE_CONFIG_DIR` 分開登入的帳號，面板各算各的額度。
+
+- **怎麼找到帳號**：`~/.claude.json` 與 `~/.claude-*/.claude.json`，裡面有登入資料（`oauthAccount`）
+  的各算一個；同一個帳號登入兩個資料夾只算一個。放在別處的設定資料夾找不到。
+- **叫什麼**：暱稱 → 方案名稱 → 資料夾名 →「預設」，撞名會補上資料夾名。不讀也不顯示 email。
+  暱稱在偏好設定裡改（兩個以上帳號才出現，最多 24 字）。
+- **面板**：大欄是目前用得最兇的帳號，其他帳號各一行；點小行可以換到大欄，面板關掉就回到預設選法。
+  歷史、每日圖與預測只記預設帳號（`~/.claude.json` 那一個），大欄是別人時不畫。
+  額度門檻通知每個帳號各自判斷。
+- **session 是哪個帳號的**：app 讀那個 `claude` 行程的環境變數 `CLAUDE_CONFIG_DIR`。
+  判不出來就**不標**：桌面 App、別台電腦、環境讀不到、指到沒被找到的資料夾。只有一個帳號時一律不標。
+- ⚠️ session 清單與 transcript **只讀 `~/.claude/` 底下的**。別的設定資料夾如果有自己獨立的
+  `sessions`、`projects`（沒有用符號連結指回 `~/.claude`），那個帳號的 session 不會出現在清單裡，
+  額度照樣問得到。
+- tee 的安裝腳本只改 `~/.claude/settings.json`。
+
+---
+
+## 多台電腦
+
+偏好設定 →「顯示哪幾台電腦」。**預設只有這台 Mac，沒勾的電腦一次都不連。**
+
+- 清單來自 `rex hosts`（[Rex](#隱私) 裡設好的主機）與 herdr 連著的機器（herdr 那一格打開時）。
+- 勾了之後約每 10 秒經 Rex 連過去一次（連不上拉長到最多 60 秒），讀那台上 Claude session 的
+  **分頁標題與狀態**。需要「讀取 Rex 的 session 狀態」是開的。
+- **只用 `https://` 位址**。只有 `ssh://` 位址的主機會列出來但不能勾：經 ssh 連線時，對方沒有
+  Rex server 的話 Rex 會在對方機器上啟動一個〔文件說〕，而清單裡可能有別人的共用機器。
+- **herdr 照舊**（「顯示 herdr 連著的遠端機器」，預設關）。同一台兩邊都看得到時只算一份：
+  Rex 讀得到就用 Rex，否則用 herdr。因為 herdr 開著而已經打勾的機器，app 不會自己改用 Rex 去連；
+  要取消再勾一次。
+- 遠端的 session 併進同一份清單的三區，列上標電腦名；表頭與選單列的計數只算勾選的電腦。
+- 遠端列**點了不能跳過去**，沒有 context、agent、時間與帳號（目錄名只有 herdr 給得出來），
+  **也不跳通知**。讀不到的電腦另外出一行「連不上」。
+- 這台 Mac 也可以取消勾選：本機 session 就不列、不計數、不通知，額度照常。
+
+---
+
+## statusline tee（建議裝）
+
+不裝也有額度數字（靠上面的報表，5 分鐘一次）。裝了之後數字跟著每次回應更新，session 列上才有
+context 壓力。把報表關掉的人**要裝它**，否則通常沒有額度數字。
 
 做法是在 Claude Code 與你的狀態列腳本之間夾一支 wrapper：payload 收下來寫進快取，
 然後**一個 byte 不差**地交棒給你原本的腳本。
@@ -141,7 +201,7 @@ wrapper 自己印出 `Opus 5 (1M context) · ctx 26% · 5h 31% · 7d 15%`。
 
 ## 隱私
 
-**這個 app 只發一種網路請求，而且關得掉：**每隔幾小時去 GitHub 問一次有沒有新版。
+**app 自己的程式碼只發一種網路請求，而且關得掉：**每隔幾小時去 GitHub 問一次有沒有新版。
 
 ```
 GET https://api.github.com/repos/cookiesmonster7926/QuotaMonster/releases/latest
@@ -150,35 +210,45 @@ GET https://api.github.com/repos/cookiesmonster7926/QuotaMonster/releases/latest
 送出去的就是這個請求本身 —— 沒有識別碼、沒有遙測、沒有崩潰回報。
 它**不會**自動下載或自動安裝任何東西：有新版時面板上多一行字，點了用瀏覽器打開
 release 頁面，要不要裝還是你決定。
-偏好設定裡可以關掉，關掉之後它一個請求都不會發出。
 
 〔實測〕`git grep -nE "URLSession|URLRequest|NWConnection|socket\(" -- Sources/`
 只命中 `ReleaseChecker.swift` 一個檔案（0.3.0 以前是零命中）。
-其餘它讀本機檔案、只寫自己的資料夾；裝了 Rex 的話另外定時問本機的 Rex（見下）。
-完整清單見 [SECURITY.md](.github/SECURITY.md)。
+
+**但它執行的外部程式裡，有些會連網：**
+
+| 程式 | 什麼時候 | 連到哪裡 | 怎麼關 |
+|---|---|---|---|
+| `claude` 的 `/usage` | 預設開，每個帳號 5 分鐘一次 | Anthropic | 「每個帳號的額度報表」→ 關 |
+| `rex -S <https 位址>` | 只有你勾了別台電腦 | 那台電腦 | 取消勾選 |
+| herdr | 預設關 | herdr 用你設好的 SSH 連到你的機器 | 「顯示 herdr 連著的遠端機器」保持關 |
+
+更新檢查、額度報表、herdr 都關著，而且沒有勾任何別台電腦，就沒有網路請求。
+另外它讀本機檔案與 `claude` 行程的 `CLAUDE_CONFIG_DIR`，自己只寫
+`~/Library/Application Support/QuotaMonster/`。完整清單見 [SECURITY.md](.github/SECURITY.md)。
 
 **Rex（預設開）**：如果你用 Rex 終端機，app 開著時約每 3 秒執行一次 `rex`（唯讀腳本，
-`--autostart=false` 不替你啟動 server），讀每個 pane 裡的 Claude 是在工作、做完了還是在等你。
-只呼叫四個讀取類 API（`server.status`、`session.attach_all`、`session.list_blocks`、
-`com.superlogical.terminal.program_status`），不讀畫面內容、分頁標題或訊息，不連網；
-原始輸出短暫寫在 `~/Library/Application Support/QuotaMonster/rex/`，讀完就刪。
+`--autostart=false` 不替你啟動 server），讀**本機**每個 pane 裡的 Claude 是在工作、做完了還是在等你。
+這支腳本只呼叫四個讀取類 API（`server.status`、`session.attach_all`、`session.list_blocks`、
+`com.superlogical.terminal.program_status`），不讀畫面內容、分頁標題或訊息，不連網。
+另外每分鐘用 `rex hosts` 讀一次本機的主機清單。勾了別台電腦時跑的是另一支腳本，多讀分頁標題
+（`com.superlogical.terminal.title`）；標題只留在記憶體裡畫面板，原始輸出短暫寫在
+`~/Library/Application Support/QuotaMonster/rex/`，讀完就刪。
 沒裝 Rex 就一次都不執行；不想要的話偏好設定 →「讀取 Rex 的 session 狀態」→ 關。
 
-**遠端機器（預設關）**：如果你用 [herdr](https://herdr.dev) 連著其他電腦，偏好設定裡可以打開
-「顯示 herdr 連著的遠端機器」，面板會多一區，每台機器一行計數，有 session 在等你回覆時把它列出來。
-打開之後 app 會定期執行 herdr，由 herdr 用你自己設好的 SSH 去問那台機器 ——
-app 本身沒有新增任何網路程式碼，但你那台機器上的 session 狀態會被讀回這台 Mac，所以它預設關。
-只看得到 herdr 分頁裡的 session，而且只有狀態、目錄名與分頁標題（沒有 context、agent 或跑了多久）。
+**herdr（預設關）**：打開「顯示 herdr 連著的遠端機器」之後 app 會定期執行
+[herdr](https://herdr.dev)，由 herdr 去問那台機器。只看得到 herdr 分頁裡的 session，
+只有狀態、目錄名與分頁標題。
 
 ---
 
 ## 偏好設定
 
-點面板右下的齒輪。**只有四項**，而那是設計不是省事：
+點面板右下的齒輪。**項目刻意很少**，而那是設計不是省事：
 
-音效 · 「靜音到明早」的明早是幾點 · context 的黃/紅門檻 · 額度的緊張門檻
+- 開關與清單：版面、更新檢查、額度報表、帳號暱稱、herdr、Rex、顯示哪幾台電腦、圖表樣式
+- 其餘：音效 · 「靜音到明早」的明早是幾點 · context 的黃/紅門檻 · 額度的緊張門檻
 
-這個 app 有將近三十個門檻，其餘的都不給調。判準是
+這個 app 有將近三十個門檻，可以調的只有最後那一行裡的幾個。判準是
 **「這個量測是一條曲線，還是一條界線」** —— 曲線可以調（動它只是沿著量過的線移動），
 界線不行（動它讓量測作廢）。而且**使用者親自選過不等於它是口味**：
 調壞的方向如果是**無聲**的，就不該做成旋鈕。
@@ -194,6 +264,9 @@ QuotaMonsterApp --render ./glyph-out [--dark]                    # 選單列圖�
 QuotaMonsterApp --render-icon ./AppIcon.iconset                  # app icon
 QuotaMonsterApp --trace-alerts 120                               # 通知決策的影子量測
 QuotaMonsterApp --probe-login                                    # 開機自動啟動的狀態
+QuotaMonsterApp --render-panel out.png --with-usage-report       # ⚠️ 真的替每個帳號執行一次 /usage
+QuotaMonsterApp --render-panel out.png --demo-accounts 3         # 合成的多帳號版面（1–3）
+QuotaMonsterApp --render-panel out.png --demo-machines two       # 合成的多台電腦（two|offline|loading|off|long）
 ```
 
 ⚠️ **配色一律用 `--dark` 檢查，而且判配色要看 2x** —— Retina 的選單列是 2x，
