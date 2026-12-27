@@ -107,6 +107,8 @@ struct SimplePanelBody: View {
             activity
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16).padding(.vertical, 11)
+            // 讀不到的電腦，與完整版面同一份。沒事時什麼都不畫、不佔高度。
+            MachineLines(lines: MachineLine.lines(store.machineBoard, herdr: store.remoteView))
         }
     }
 

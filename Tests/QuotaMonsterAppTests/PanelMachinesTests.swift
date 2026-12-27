@@ -299,6 +299,30 @@ struct PanelMachinesTests {
         #expect(try differs(header(offline), header(unticked), height: 900))
     }
 
+    @Test("簡易版面也畫讀不到那一行；高度只多那一行")
+    func theSimplePageSaysWhatIsOffline() throws {
+        func page(_ s: DataStore) -> some View {
+            let state = PanelListState()
+            return PanelView(store: s, listState: state)
+                .simpleContent(SessionListModel(store: s, state: state))
+                .frame(width: 380)
+        }
+        func height(_ view: some View) -> CGFloat {
+            NSHostingController(rootView: view).view.fittingSize.height
+        }
+        let offline = store("offline", style: .simple)
+        let unticked = store("offline", style: .simple)
+        var p = unticked.preferences
+        p.setMachine("rex:demo-2", shown: false)
+        unticked.setPreferences(p, persist: false)
+
+        let lines = MachineLine.lines(offline.machineBoard, herdr: offline.remoteView)
+        #expect(lines.count == 1)
+        #expect(height(page(offline)) - height(page(unticked))
+                == height(MachineLines(lines: lines).frame(width: 380)))
+        #expect(try differs(page(offline), page(unticked), height: 500))
+    }
+
     @Test("原本遠端那一區說得出來的原因還看得到")
     func herdrReasonsSurvive() {
         var down = RemoteTracker()

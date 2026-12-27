@@ -183,4 +183,46 @@ struct RexHostsTrackerTests {
         #expect(t.readings.map(\.key) == [lab])
         #expect(t.readings.map(\.failure) == [.timedOut])
     }
+
+    // MARK: - Rex 不見了
+
+    private func readOnce() -> RexHostsTracker {
+        var t = tracker([win])
+        t.listStarted(now: t0)
+        t.listRead(.success(hosts), now: t0)
+        let token = t.scanStarted(win, now: t0)
+        t.scanned(win, token: token, ok([row], hostId: "h1"), now: t0)
+        #expect(t.readings.first?.sessions == [row])
+        return t
+    }
+
+    @Test("沒裝 Rex：清單與各台讀到的一起丟掉；裝回來馬上重讀")
+    func notInstalledForgetsEverything() {
+        var t = readOnce()
+        t.listRead(.failure(.notInstalled), now: at(5))
+        #expect(t.hosts == nil)
+        #expect(t.listFailure == .notInstalled)
+        #expect(t.readings == [])
+        #expect(t.due(now: at(100)) == [])
+        #expect(t.listDue(now: at(6)))
+        // 畫面：勾著的那台寫得出「沒裝 Rex」，它的 session 與計數不在
+        var p = Preferences.empty
+        p.setMachine(win, shown: true, name: "WIN-DESKTOP")
+        let board = MachineBoard(preferences: p, rex: t, herdr: nil, local: MachineCounts(), now: at(5))
+        #expect(board.offline.map(\.caption) == ["沒裝 Rex"])
+        #expect(board.sessions == [])
+        #expect(board.remoteCounts == MachineCounts())
+        // 清單回來，那一台從「沒讀過」開始，不是舊資料
+        t.listRead(.success(hosts), now: at(7))
+        #expect(t.readings.map(\.sessions) == [nil])
+    }
+
+    @Test("清單的其他失敗照舊保留", arguments: [RexMiss.timedOut, .launchFailed, .unreadable, .failed(4)])
+    func otherListFailuresKeep(miss: RexMiss) {
+        var t = readOnce()
+        t.listRead(.failure(miss), now: at(5))
+        #expect(t.hosts == hosts)
+        #expect(t.readings.first?.sessions == [row])
+        #expect(!t.listDue(now: at(6)))
+    }
 }

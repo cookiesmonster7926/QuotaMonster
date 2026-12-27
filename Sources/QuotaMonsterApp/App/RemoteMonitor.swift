@@ -22,7 +22,7 @@ final class RemoteMonitor {
 
     /// 找執行檔與執行一次。測試換成替身 —— 才不會真的執行 `herdr`。
     typealias Find = @Sendable (URL) -> URL?
-    typealias Run = @Sendable (URL, [String], URL, RunningProcesses) async -> HerdrRun
+    typealias Run = @Sendable (URL, [String], URL, ProcessHandle) async -> HerdrRun
 
     private let find: Find
     private let execute: Run
@@ -37,9 +37,15 @@ final class RemoteMonitor {
         self.execute = run ?? { await RemoteMonitor.run($0, $1, home: $2, running: $3) }
     }
 
-    /// 使用者取消勾選的機器：不讀、不畫。
+    /// 使用者取消勾選的機器：不讀、不畫，在途的 herdr 收掉。
     func hide(_ keys: Set<String>) {
         tracker.hide(keys)
+        for (id, running) in processes where keys.contains(MachineCatalog.herdrKey(id)) {
+            running.cancelAll()
+            // 收掉的那一次不回報（見 `pollMachines`），「在途」記號要在這裡清，勾回來才讀得了。
+            // 這台已經藏起來了：`agentsRead` 只清記號、不收內容。
+            tracker.agentsRead(machineId: id, .failure(.timedOut), now: Date())
+        }
         onChange?(tracker)
     }
 
@@ -68,7 +74,8 @@ final class RemoteMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
-        running.terminateAll()
+        listProcesses.cancelAll()
+        for running in processes.values { running.cancelAll() }
         tracker = freshTracker()
         generation += 1
         reportedMissing = false
@@ -78,7 +85,9 @@ final class RemoteMonitor {
     private var generation = 0
     private var reportedMissing = false
     /// 在途的 herdr 行程，`stop()` 時收掉。
-    private let running = RunningProcesses()
+    private let listProcesses = RunningProcesses()
+    /// 一台一份（machine id）：取消勾選時只收那一台的。
+    private var processes: [String: RunningProcesses] = [:]
 
     /// 這一拍該讀的都啟動，**不等它們**。
     func poll() {
@@ -101,8 +110,10 @@ final class RemoteMonitor {
         let gen = generation
         if tracker.machineListDue(now: now) {
             tracker.machineListStarted(now: now)
+            let handle = listProcesses.begin()
             Task {
-                let result = await execute(exe, HerdrCommand.machineList, home, running)
+                let result = await execute(exe, HerdrCommand.machineList, home, handle)
+                listProcesses.end(handle)
                 guard gen == generation else { return }
                 tracker.machinesRead(HerdrOutput.machines(result), now: Date())
                 onChange?(tracker)
@@ -120,9 +131,14 @@ final class RemoteMonitor {
             // 這一行就是「把字串交給另一個程式」的那一刻。
             guard let argv = HerdrCommand.agentList(machineId: id) else { continue }
             tracker.agentsStarted(machineId: id, now: now)
+            let running = processes[id] ?? RunningProcesses()
+            processes[id] = running
+            let handle = running.begin()
             Task {
-                let result = await execute(exe, argv, home, running)
-                guard gen == generation else { return }
+                let result = await execute(exe, argv, home, handle)
+                running.end(handle)
+                // 收掉的那一次回來是「失敗」，但那不是機器連不上：不記。
+                guard gen == generation, !handle.isCancelled else { return }
                 tracker.agentsRead(machineId: id, HerdrOutput.agents(result), now: Date())
                 onChange?(tracker)
             }
@@ -140,7 +156,7 @@ final class RemoteMonitor {
     /// SECURITY.md 第 2 節對使用者說「只寫 `~/Library/Application Support/QuotaMonster/` 底下」。
     /// 目錄 0700、檔案 0600：裡面是別台機器的分頁標題與目錄名（code review：原本跟著 umask 是 0755／0644）。
     /// app 在 herdr 跑到一半時被結束或當掉，`defer` 不會跑 —— 殘留的由下次 `start()` 的 `sweepScratch` 清掉。
-    nonisolated static func run(_ exe: URL, _ args: [String], home: URL, running: RunningProcesses? = nil,
+    nonisolated static func run(_ exe: URL, _ args: [String], home: URL, running: ProcessHandle? = nil,
                                 timeout: TimeInterval = HerdrCommand.timeout) async -> HerdrRun {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .utility).async {
@@ -169,7 +185,7 @@ final class RemoteMonitor {
     }
 
     nonisolated private static func runBlocking(_ exe: URL, _ args: [String], home: URL,
-                                                running: RunningProcesses?,
+                                                running: ProcessHandle?,
                                                 timeout: TimeInterval) -> HerdrRun {
         let fm = FileManager.default
         let dir = scratchRoot(home: home).appendingPathComponent(UUID().uuidString)
@@ -196,11 +212,15 @@ final class RemoteMonitor {
         p.standardError = err
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
+        // 派出來到這裡之間被取消：不啟動。
+        if running?.isCancelled == true {
+            return HerdrRun(exitCode: nil, stdout: Data(), stderr: Data(), timedOut: false, launchFailed: true)
+        }
         do { try p.run() } catch {
             return HerdrRun(exitCode: nil, stdout: Data(), stderr: Data(), timedOut: false, launchFailed: true)
         }
-        running?.add(p)
-        defer { running?.remove(p) }
+        running?.attach(p)
+        defer { running?.detach() }
         var timedOut = false
         if done.wait(timeout: .now() + timeout) == .timedOut {
             timedOut = true
@@ -215,17 +235,52 @@ final class RemoteMonitor {
     }
 }
 
-/// 在途的 herdr 行程。背景執行緒加、減，主執行緒 `stop()` 時全部收掉 —— 所以要鎖。
+/// 一次派工的把手。`cancel()` 可能比子行程啟動得早（派出去了、背景佇列還沒跑到），
+/// 所以要記住「已經取消」：`runBlocking` 在 `run()` 之前看一次，`attach` 時再看一次。
+final class ProcessHandle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var process: Process?
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    /// SIGTERM。`runBlocking` 會等到它結束、照常刪暫存資料夾。
+    func cancel() {
+        lock.withLock {
+            cancelled = true
+            if let process, process.isRunning { process.terminate() }
+        }
+    }
+
+    func attach(_ p: Process) {
+        lock.withLock {
+            process = p
+            if cancelled, p.isRunning { p.terminate() }
+        }
+    }
+
+    func detach() { lock.withLock { process = nil } }
+}
+
+/// 在途的那幾次派工。主執行緒派工時 `begin()`、要收的時候 `cancelAll()`；背景跑完 `end()` —— 所以要鎖。
 final class RunningProcesses: @unchecked Sendable {
     private let lock = NSLock()
-    private var procs: [ObjectIdentifier: Process] = [:]
+    private var handles: [ObjectIdentifier: ProcessHandle] = [:]
 
-    func add(_ p: Process) { lock.withLock { procs[ObjectIdentifier(p)] = p } }
-    func remove(_ p: Process) { lock.withLock { _ = procs.removeValue(forKey: ObjectIdentifier(p)) } }
+    /// ⚠️ 要在**派工的當下**拿，不是等子行程啟動：`cancelAll()` 只收得到拿過把手的。
+    func begin() -> ProcessHandle {
+        let handle = ProcessHandle()
+        lock.withLock { handles[ObjectIdentifier(handle)] = handle }
+        return handle
+    }
 
-    /// SIGTERM 每一個還在跑的。各自的 `runBlocking` 會等到它結束、照常刪暫存資料夾。
-    func terminateAll() {
-        let all = lock.withLock { Array(procs.values) }
-        for p in all where p.isRunning { p.terminate() }
+    func end(_ handle: ProcessHandle) {
+        lock.withLock { _ = handles.removeValue(forKey: ObjectIdentifier(handle)) }
+    }
+
+    /// 收掉現在在途的每一次；之後新派的不受影響。
+    func cancelAll() {
+        let all = lock.withLock { Array(handles.values) }
+        for handle in all { handle.cancel() }
     }
 }

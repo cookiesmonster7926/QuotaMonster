@@ -262,6 +262,20 @@ struct DataStoreMachinesTests {
         #expect(s.sessionAccounts[Self.sid] != nil)
     }
 
+    @Test("取消勾選這台：還掛著的完成標記清掉（勾著時留著）")
+    func untickingThisMacClearsFinishes() throws {
+        let w = try World { $0.readsRexStatus = false }
+        defer { w.cleanUp() }
+        let s = w.store()
+        s.start()
+        defer { s.stop() }
+        s.seedSyntheticFinish(SessionFinish(sessionId: Self.sid, finishedAt: w.now, ranFor: 60))
+        s.refresh()
+        #expect(s.finishes[Self.sid] != nil)
+        s.setMachine(try choice(s, ""), shown: false)
+        #expect(s.finishes.isEmpty)
+    }
+
     @Test("這台勾著：同一個 session 會列、會通知（上一則的正向對照）")
     func thisMacTickedNotifies() throws {
         let w = try World { $0.readsRexStatus = false }

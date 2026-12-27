@@ -16,7 +16,7 @@ import QuotaMonsterCore
 final class RexHostsMonitor {
 
     typealias Find = @Sendable (URL) -> URL?
-    typealias Run = @Sendable (URL, [String], URL, RunningProcesses, TimeInterval) -> HerdrRun
+    typealias Run = @Sendable (URL, [String], URL, ProcessHandle, TimeInterval) -> HerdrRun
 
     private(set) var tracker = RexHostsTracker()
     /// 讀到新東西時叫一次。
@@ -52,7 +52,7 @@ final class RexHostsMonitor {
         preferences = p
         guard p.rexStatusOn else { return reset() }
         for (key, running) in processes where !p.tickedMachineKeys.contains(key) {
-            running.terminateAll()
+            running.cancelAll()
         }
         tracker.select(p.tickedMachineKeys)
         onChange?(tracker)
@@ -80,8 +80,8 @@ final class RexHostsMonitor {
     /// 收掉在途的行程、忘掉讀到的東西（勾選留著）。
     private func reset() {
         generation += 1
-        listProcesses.terminateAll()
-        for running in processes.values { running.terminateAll() }
+        listProcesses.cancelAll()
+        for running in processes.values { running.cancelAll() }
         let localHostId = tracker.localHostId
         tracker = RexHostsTracker()
         tracker.localHostId = localHostId
@@ -137,8 +137,10 @@ final class RexHostsMonitor {
         let home = home
         let run = run
         let gen = generation
+        let handle = running.begin()
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let result = run(exe, args, home, running, timeout)
+            let result = run(exe, args, home, handle, timeout)
+            running.end(handle)
             Task { @MainActor in
                 guard let self, gen == self.generation else { return }
                 then(self, result)

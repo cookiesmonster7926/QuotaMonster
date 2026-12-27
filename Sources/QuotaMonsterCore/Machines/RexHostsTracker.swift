@@ -100,6 +100,13 @@ public struct RexHostsTracker: Sendable {
             forgetMovedHostIds()
         case .failure(let miss):
             listFailure = miss
+            // 沒裝 Rex 不是「這次沒讀到」，是這些機器現在沒有路可讀：舊的整份丟掉（不然選單列一直亮），
+            // 裝回來馬上重讀。其他失敗照留。
+            if miss == .notInstalled {
+                hosts = nil
+                states = [:]
+                listStartedAt = nil
+            }
         }
     }
 
