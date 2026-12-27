@@ -328,6 +328,30 @@ struct AccountBoardTests {
                       statusLine: [payload("sb", seven: 0)]).tightest.id == b.id)
     }
 
+    @Test("圖示的帳號只比沒過期的 5 小時與 7 天")
+    func iconAccount() {
+        // 分模型列讓 a 成為最緊的，但圖示畫不出分模型，所以畫 b。
+        let scoped = board([a, b], reports: tracker([
+            (a, 20, [row(.fiveHour, 10), row(.sevenDay, 10), row(.scoped(name: "M"), 95)]),
+            (b, 10, [row(.fiveHour, 60), row(.sevenDay, 20)])]))
+        #expect(scoped.tightest.id == a.id)
+        #expect(scoped.iconAccount.id == b.id)
+        // 任一個總量窗口高就算。
+        #expect(board([a, b], reports: tracker([(a, 20, [row(.fiveHour, 40)]),
+                                                (b, 10, [row(.sevenDay, 41)])])).iconAccount.id == b.id)
+        #expect(board([a, b], reports: tracker([(a, 20, [row(.sevenDay, 40)]),
+                                                (b, 10, [row(.fiveHour, 41)])])).iconAccount.id == b.id)
+        // 過期的不算。
+        #expect(board([a, b], reports: tracker([(a, 20, [row(.sevenDay, 40)]),
+                                                (b, 7200, [row(.sevenDay, 99)])])).iconAccount.id == a.id)
+        // 平手取前面的；全都沒讀數取第一個；有讀數的贏沒讀數的。
+        #expect(board([a, b], reports: tracker([(a, 20, [row(.sevenDay, 40)]),
+                                                (b, 10, [row(.sevenDay, 40)])])).iconAccount.id == a.id)
+        #expect(board([a, b]).iconAccount.id == a.id)
+        #expect(board([a, b], reports: tracker([(a, 20, [row(.scoped(name: "M"), 90)]),
+                                                (b, 10, [row(.sevenDay, 0)])])).iconAccount.id == b.id)
+    }
+
     @Test("大欄照外部選定的帳號；那個帳號不見了才退回最緊的")
     func featured() {
         let out = board([a, b], reports: tracker([(a, 20, [row(.sevenDay, 40)]),

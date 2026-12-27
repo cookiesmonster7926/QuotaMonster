@@ -44,12 +44,46 @@ struct QuotaGauge: View {
                 }
             }
             QuotaBar(percent: percent, accent: accent)
+            // 高度固定：字縮小時那一格會矮一點，三格置中排列就對不齊標題與百分比。
             Text(caption).font(.system(size: 9)).foregroundStyle(.tertiary)
                 .lineLimit(1).minimumScaleFactor(0.75)
+                .frame(height: 11)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
         .opacity(dimmed ? 0.5 : 1)
+    }
+}
+
+/// 小字量表的百分比顏色（其他帳號的小行、簡易版的分模型行）。
+private func smallGaugeColour(_ percent: Int?, _ thresholds: QuotaThresholds,
+                              onDark: Bool) -> Color {
+    guard let percent else { return .secondary }
+    return QuotaPalette.color(.forUsed(percent: percent, thresholds: thresholds), onDark: onDark)
+}
+
+/// 簡易版面大讀數底下的分模型一行。字級與顏色跟 `AccountLine` 同一套。
+struct ScopedReadingLine: View {
+    let reading: AccountQuota.ScopedReading
+    let thresholds: QuotaThresholds
+    let onDark: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 3) {
+                Text("\(reading.title) · 已用")
+                    .font(.system(size: 9.5)).foregroundStyle(.tertiary).lineLimit(1)
+                Text(reading.percent.map { "\($0)%" } ?? "—")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(smallGaugeColour(reading.percent, thresholds, onDark: onDark))
+                    .fixedSize()
+            }
+            .opacity(reading.dimmed ? 0.5 : 1)
+            if let age = reading.age {
+                Text(age).font(.system(size: 9)).foregroundStyle(.tertiary).fixedSize()
+            }
+        }
     }
 }
 
@@ -113,7 +147,7 @@ struct AccountLine: View {
                         Text(row.percent.map { "\($0)%" } ?? "—")
                             .font(.system(size: 12, weight: .medium, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(colour(row.percent))
+                            .foregroundStyle(smallGaugeColour(row.percent, thresholds, onDark: onDark))
                     }
                     .opacity(row.freshness == .expired ? 0.5 : 1)
                     .fixedSize()
@@ -128,11 +162,6 @@ struct AccountLine: View {
         .buttonStyle(.plain)
         .help(account.failure.map { "沒拿到額度報表：\(AccountUsageCaption.text(for: $0))" }
               ?? "換到上面看")
-    }
-
-    private func colour(_ percent: Int?) -> Color {
-        guard let percent else { return .secondary }
-        return QuotaPalette.color(.forUsed(percent: percent, thresholds: thresholds), onDark: onDark)
     }
 }
 

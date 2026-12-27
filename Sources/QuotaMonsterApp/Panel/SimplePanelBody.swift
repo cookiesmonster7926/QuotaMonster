@@ -92,7 +92,9 @@ struct SimplePanelBody: View {
             if let hint = UsageSourceCaption.setupHint(
                 usage: reading, source: store.usageSource,
                 statusLinePayloadCount: store.statusLinePayloadCount,
-                installCommand: store.installCommand) {
+                installCommand: store.installCommand,
+                usageReportOn: store.preferences.usageReportOn,
+                hasRowReading: accounts?.hasRowReading ?? false) {
                 Text(hint)
                     .font(.system(size: 9.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -108,7 +110,8 @@ struct SimplePanelBody: View {
         }
     }
 
-    /// 大欄那個帳號的兩個總量。分模型的列這一頁不畫。
+    /// 大欄那個帳號的兩個總量是大讀數；分模型的列在底下各一行小的 ——
+    /// 大欄可能就是因為那一列最高才被選中，不畫就看不出原因。
     @ViewBuilder
     private func accountReadouts(_ accounts: AccountQuota) -> some View {
         let totals = accounts.gauges(now: store.lastRefresh, samples: store.recentSamples)
@@ -127,6 +130,15 @@ struct SimplePanelBody: View {
                             .first { $0.kind == gauge.kind }?.resetsAt),
                     dimmed: gauge.dimmed)
                 .help(gauge.kind == .fiveHour ? gauge.help : "")
+        }
+        let scoped = accounts.scopedReadings(now: store.lastRefresh)
+        if !scoped.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(scoped.enumerated()), id: \.offset) { _, reading in
+                    ScopedReadingLine(reading: reading, thresholds: store.quotaThresholds,
+                                      onDark: onDark)
+                }
+            }
         }
     }
 

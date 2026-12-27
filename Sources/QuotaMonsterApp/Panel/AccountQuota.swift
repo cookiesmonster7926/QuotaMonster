@@ -36,6 +36,30 @@ struct AccountQuota {
         return featured.peakPercent != nil && featured.id == board.tightest.id ? "目前最緊" : nil
     }
 
+    /// 有沒有任何帳號的任何一列有數字。
+    var hasRowReading: Bool {
+        board.accounts.contains { $0.drawnRows.contains { $0.percent != nil } }
+    }
+
+    /// 簡易版面大讀數底下的一行：分模型的列（兩個總量已經是大讀數）。
+    struct ScopedReading: Equatable {
+        let title: String
+        /// nil ＝ 不知道，畫「—」。
+        let percent: Int?
+        /// 新的讀數不寫。這一列只有報表有，可能比表頭那句舊。
+        let age: String?
+        let dimmed: Bool
+    }
+
+    func scopedReadings(now: Date) -> [ScopedReading] {
+        featured.drawnRows.compactMap { row in
+            guard case .scoped = row.kind else { return nil }
+            return ScopedReading(title: Self.title(row.kind), percent: row.percent,
+                                 age: row.percent == nil ? nil : Self.age(row, now: now),
+                                 dimmed: row.freshness == .expired)
+        }
+    }
+
     // ── 大欄的格子 ─────────────────────────────────────────────
 
     /// - Parameters:

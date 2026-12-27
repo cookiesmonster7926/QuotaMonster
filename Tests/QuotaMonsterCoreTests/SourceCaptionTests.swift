@@ -40,13 +40,43 @@ struct SourceCaptionTests {
 
     @Test("完全沒有讀數而且沒有 tee → 空狀態提示要說得出確切的指令")
     func noReadingGivesAnActionableHint() {
-        let h = UsageSourceCaption.setupHint(usage: nil, source: nil, statusLinePayloadCount: 0, installCommand: "bash /x/install_statusline_tee.sh --apply")
+        let h = UsageSourceCaption.setupHint(usage: nil, source: nil, statusLinePayloadCount: 0, installCommand: "bash /x/install_statusline_tee.sh --apply",
+                                             usageReportOn: false, hasRowReading: false)
         let hint = try! #require(h)
         #expect(hint.contains("install_statusline_tee"), "指令由呼叫端給，這裡只驗它有被放進去")
         // ⚠️〔實測 2026-09-21〕~/.claude.json 那個來源已經不更新了
         //（檔案一直被重寫，但 fetchedAtMs 凍了 3.9 天），所以提示不可以把 tee
-        // 講成「可選的加強」—— 它是額度數字的**唯一**來源。
-        #expect(hint.contains("唯一"))
+        // 講成「可選的加強」—— 它是兩個來源之一。
+        #expect(hint.contains("兩個來源"))
+    }
+
+    func hint(_ usage: UsageSnapshot?, on: Bool, rows: Bool = false) -> String? {
+        UsageSourceCaption.setupHint(usage: usage, source: nil, statusLinePayloadCount: 0,
+                                     installCommand: "bash /x/tee.sh",
+                                     usageReportOn: on, hasRowReading: rows)
+    }
+
+    @Test("額度報表開著而且有讀數（過期的也算、只有分模型列也算）就不出現提示")
+    func noHintWhenTheReportHasAReading() {
+        for f: Freshness in [.live, .aging(minutes: 9), .expired] {
+            #expect(hint(snapshot(f), on: true) == nil)
+        }
+        #expect(hint(nil, on: true, rows: true) == nil)
+        // 對照：報表關著，過期的讀數照舊要提示。
+        #expect(hint(snapshot(.expired), on: false) != nil)
+        #expect(hint(nil, on: false, rows: true) != nil)
+    }
+
+    @Test("沒有任何讀數時照實說兩個來源")
+    func theHintNamesBothSources() throws {
+        for on in [true, false] {
+            let text = try #require(hint(nil, on: on))
+            #expect(text.contains("兩個來源"))
+            #expect(text.contains("每個帳號的額度報表"))
+            #expect(text.contains("statusline tee"))
+            #expect(text.contains("bash /x/tee.sh"))
+            #expect(!text.contains("唯一"))
+        }
     }
 
     @Test("沒有讀數但 tee 有在寫 → 不可以叫他去裝一個已經裝好的東西")
@@ -54,7 +84,8 @@ struct SourceCaptionTests {
         let c = UsageSourceCaption.text(usage: nil, source: nil, statusLinePayloadCount: 2)
         #expect(c.contains("還沒帶到額度"))
         #expect(UsageSourceCaption.setupHint(usage: nil, source: nil,
-                                             statusLinePayloadCount: 2, installCommand: "bash /x/install_statusline_tee.sh --apply") == nil,
+                                             statusLinePayloadCount: 2, installCommand: "bash /x/install_statusline_tee.sh --apply",
+                                             usageReportOn: false, hasRowReading: false) == nil,
                 "tee 明明在寫卻叫他重裝，是最糟的謊")
     }
 
@@ -68,7 +99,8 @@ struct SourceCaptionTests {
             for src: UsageSource in [.statusLine, .claudeJSON] {
                 #expect(UsageSourceCaption.setupHint(usage: snapshot(f), source: src,
                                                      statusLinePayloadCount: 1,
-                                             installCommand: "bash /x/install_statusline_tee.sh --apply") == nil,
+                                             installCommand: "bash /x/install_statusline_tee.sh --apply",
+                                             usageReportOn: false, hasRowReading: false) == nil,
                         "tee 有在寫就不該叫他去裝")
             }
         }
@@ -76,13 +108,15 @@ struct SourceCaptionTests {
         for f: Freshness in [.live, .aging(minutes: 9)] {
             #expect(UsageSourceCaption.setupHint(usage: snapshot(f), source: .claudeJSON,
                                                  statusLinePayloadCount: 0,
-                                             installCommand: "bash /x/install_statusline_tee.sh --apply") == nil,
+                                             installCommand: "bash /x/install_statusline_tee.sh --apply",
+                                             usageReportOn: false, hasRowReading: false) == nil,
                     "數字是活的就沒有東西要修，提示只會變成雜訊")
         }
         // 對照組：同樣沒有 payload，但讀數過期 → **要**提示（證明上面不是恆真）
         #expect(UsageSourceCaption.setupHint(usage: snapshot(.expired), source: .claudeJSON,
                                              statusLinePayloadCount: 0,
-                                             installCommand: "bash /x/install_statusline_tee.sh --apply") != nil)
+                                             installCommand: "bash /x/install_statusline_tee.sh --apply",
+                                             usageReportOn: false, hasRowReading: false) != nil)
     }
 
     // ── 有讀數：既有行為不可退步 ──────────────────────────────────
@@ -123,7 +157,8 @@ struct SourceCaptionTests {
         #expect(c.contains("沒裝 statusline tee"))
         let h = UsageSourceCaption.setupHint(usage: snapshot(.expired), source: .claudeJSON,
                                              statusLinePayloadCount: 0,
-                                             installCommand: "bash /x/install_statusline_tee.sh --apply")
+                                             installCommand: "bash /x/install_statusline_tee.sh --apply",
+                                             usageReportOn: false, hasRowReading: false)
         #expect(h != nil, "過期又沒有 tee，等於沒有活的數字 —— 這種人最需要提示")
     }
 
