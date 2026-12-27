@@ -32,7 +32,8 @@ struct UsageReportMonitorTests {
         return url
     }
 
-    private nonisolated func waitUntil(_ limit: TimeInterval = 20, _ done: @MainActor () -> Bool) async throws {
+    /// 上限只是「真的壞了」的保險：成立就立刻往下走。整套平行跑、機器又忙時 20 秒不夠〔實測〕。
+    private nonisolated func waitUntil(_ limit: TimeInterval = 60,_ done: @MainActor () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(limit)
         while await !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     }
@@ -97,7 +98,7 @@ struct UsageReportMonitorTests {
                                    find: { _ in Self.fakeExe }, ask: { _, account, _, handle in
             handles.set(handle)
             c.enter(account.id)
-            _ = release.wait(timeout: .now() + 30)
+            _ = release.wait(timeout: .now() + 90)
             c.leave()
             return .success(UsageReport(rows: []))
         })
@@ -180,13 +181,13 @@ struct UsageReportMonitorTests {
         let started = Date()
         async let run = Task.detached {
             UsageReportMonitor.runBlocking(URL(fileURLWithPath: "/bin/sh"), ["-c", script, pidFile.path],
-                                           home: h, environment: [:], handle: handle, timeout: 20)
+                                           home: h, environment: [:], handle: handle, timeout: 90)
         }.value
         try await waitUntil { (try? String(contentsOf: pidFile, encoding: .utf8))?.hasSuffix("\n") == true }
         handle.cancel()
         let result = await run
         #expect(!result.timedOut)
-        #expect(Date().timeIntervalSince(started) < 15)
+        #expect(Date().timeIntervalSince(started) < 80)     // 比逾時早：是 cancel 收掉的
         let child = try #require(pid(in: pidFile))
         #expect(kill(child, 0) == -1 && errno == ESRCH)
 

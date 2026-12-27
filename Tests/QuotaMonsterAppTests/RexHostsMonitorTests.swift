@@ -30,7 +30,7 @@ struct RexHostsMonitorTests {
 
         func run(_ args: [String]) -> HerdrRun {
             lock.withLock { log.append(args) }
-            if let stuck, args.contains(stuck) { _ = release.wait(timeout: .now() + 30) }
+            if let stuck, args.contains(stuck) { _ = release.wait(timeout: .now() + 90) }
             let json: String
             if args.contains("hosts") {
                 json = #"{"home":{"label":"MAC-HOME"},"hosts":[{"host":{"id":"1","label":"WIN-DESKTOP","endpoints":["https://win.example.invalid"]}},{"host":{"id":"2","label":"LAB-BOX","endpoints":["ssh://lab","https://lab.example.invalid"]}},{"host":{"id":"3","label":"SSH-BOX","endpoints":["ssh://ssh-box"]}}]}"#
@@ -60,7 +60,7 @@ struct RexHostsMonitorTests {
     }
 
     private func waitUntil(_ done: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = Date().addingTimeInterval(60)     // 保險，見 `UsageReportMonitorTests.waitUntil`
         while !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(done())
     }
