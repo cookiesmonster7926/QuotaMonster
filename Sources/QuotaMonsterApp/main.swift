@@ -263,6 +263,10 @@ if CommandLine.arguments.contains("--dump") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--dump-tokens") {
+    DumpTokens.run(arguments: CommandLine.arguments)
+}
+
 if CommandLine.arguments.contains("--probe-panel-switch") {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
