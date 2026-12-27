@@ -166,6 +166,12 @@ public struct Preferences: Equatable, Sendable, Codable {
     /// 實際要不要問 Rex。**預設只定義在這裡**（規矩 2）：沒調過 ＝ 開。
     public var rexStatusOn: Bool { readsRexStatus ?? true }
 
+    /// 「顯示哪幾台」：使用者明確勾過或取消過的那幾台（key 見 `MachineCatalog`，讀法見同一個檔的 extension）。
+    ///
+    /// nil／沒有那個 key ＝ 沒調過：這台顯示；其他機器只有「開過遠端、而且 herdr 看得到」的顯示
+    /// —— 那是加這一格之前就看得到的，不可以因為升級而默默消失。
+    public var shownMachines: [String: Bool]?
+
     public init(alertSound: AlertSoundChoice? = nil, morningHour: Int? = nil,
                 contextYellow: Int? = nil, contextRed: Int? = nil,
                 quotaCritical: Double? = nil, quotaTight: Double? = nil) {
