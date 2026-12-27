@@ -2,7 +2,8 @@
 # 為什麼需要這支腳本：
 # ~/.claude.json 的 cachedUsageUtilization 不是每回合刷新。實測它可以整整 16 小時
 # 沒更新，而且裡面那筆 five_hour 的 resets_at 早就過去了 —— 它描述的是一個已經不存在
-# 的窗口。要拿到活的額度數字，唯一的途徑是旁聽 Claude Code 餵給 statusLine 的 payload。
+# 的窗口。要拿到跟著每次回應更新的額度數字，途徑是旁聽 Claude Code 餵給 statusLine 的
+# payload（另一個來源是 app 每 5 分鐘問一次的額度報表，可以關）。
 # 那份 payload 同時是唯一能拿到 context_window.used_percentage 的地方。
 #
 # 這支腳本夾在 Claude Code 與使用者原本的狀態列腳本之間：把 stdin 收下來寫進快取，
@@ -188,8 +189,8 @@ fi
 # ── 沒有內層：自己印一行 ─────────────────────────────────────────
 #
 # 為什麼要有這條路：〔實測 2026-09-21〕`~/.claude.json` 的 `cachedUsageUtilization`
-# 已經**不再更新**（檔案一直被重寫，但 fetchedAtMs 凍了 3.9 天），所以
-# **沒有 tee 就沒有額度數字**。而 tee 原本要求使用者已經有自訂 statusLine ——
+# **不會自己更新**（檔案一直被重寫，但 fetchedAtMs 凍了 3.9 天），所以沒有 tee 的話
+# 只剩 app 定時問的額度報表（可以關）。而 tee 原本要求使用者已經有自訂 statusLine ——
 # 沒有的人（多數新使用者）連裝都裝不了。現在「沒有內層」是合法狀態。
 #
 # ⚠️ 用純 bash 抽欄位，不叫 python3：這條路每次渲染都會跑，

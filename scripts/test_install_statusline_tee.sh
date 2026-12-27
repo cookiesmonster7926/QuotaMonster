@@ -205,9 +205,9 @@ set +e; QM_CLAUDE_DIR="$R1" "$INSTALLER" --apply > "$WORK/r1.out" 2>&1; R1RC=$?;
 #    現在：沒有 statusLine 就**幫忙建一個**（wrapper 自己會印一行最小狀態列）。
 #    為什麼不算違反「不猜」：沒有東西可以保留，就沒有東西會被猜壞。
 #    那條規矩擋的是「看不懂既有的設定卻硬要包」，不是「從零建立」。
-#    為什麼非改不可：〔實測〕~/.claude.json 的額度欄位已經不再更新，
-#    所以沒有 tee 就沒有額度數字 —— 而多數新使用者沒有自訂 statusLine，
-#    原本的拒絕等於把他們擋在門外。
+#    為什麼非改不可：〔實測〕~/.claude.json 的額度欄位不會自己更新，沒有 tee 的話
+#    只剩 app 定時問的額度報表（可以關）—— 而多數新使用者沒有自訂 statusLine，
+#    原本的拒絕等於讓他們裝不了 tee。
 assert "沒有 statusLine 設定時改成幫忙建一個（離開碼 0）" "[[ ${R1RC} -eq 0 ]]"
 assert "建出來的 command 走 tee" "grep -q 'quotamonster-tee.sh' '$R1/settings.json'"
 assert "建出來的 command type 是 command" \

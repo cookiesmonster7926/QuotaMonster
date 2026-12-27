@@ -83,11 +83,20 @@ enum DemoAccounts {
         return out
     }
 
-    /// 一個只讀合成資料的 `DataStore`：家目錄是暫存資料夾，裡面放編的狀態列快取與歷史，
-    /// 這樣預設帳號的每日圖畫得出來，又不會把這台機器的東西畫進 PNG。
-    static func store(count: Int, now: Date) -> DataStore {
+    /// 一個新的暫存家目錄。行程結束時會刪掉（渲染指令中途 `exit` 的也一樣）。
+    static func temporaryHome() -> URL {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("qm-demo-accounts-\(UUID().uuidString)")
+        DemoHomes.add(home)
+        return home
+    }
+
+    /// 不等行程結束，現在就刪。只刪 `temporaryHome()` 給出去的。
+    static func discard(_ home: URL) { DemoHomes.remove(home) }
+
+    /// 一個只讀合成資料的 `DataStore`：家目錄是暫存資料夾，裡面放編的狀態列快取與歷史，
+    /// 這樣預設帳號的每日圖畫得出來，又不會把這台機器的東西畫進 PNG。
+    static func store(count: Int, now: Date, home: URL = temporaryHome()) -> DataStore {
         let cache = StatusLineCacheReader.defaultDirectory(home: home)
         try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         let t = Int(now.timeIntervalSince1970)
@@ -123,4 +132,23 @@ enum DemoAccounts {
         print("⚠️ 帳號是**合成**的（\(count) 個）")
         print("偏好視窗已渲染 → \(path)  (\(Int(size.width))×\(Int(size.height))pt)")
     }
+}
+
+/// 這個行程建過、還沒刪的暫存家目錄。`atexit` 的回呼不在任何 actor 上，所以用鎖。
+private enum DemoHomes {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var pending: Set<URL> = []
+    private static let atExit: Void = { _ = atexit { DemoHomes.removeAll() } }()
+
+    static func add(_ home: URL) {
+        _ = atExit
+        lock.withLock { _ = pending.insert(home) }
+    }
+
+    static func remove(_ home: URL) {
+        guard lock.withLock({ pending.remove(home) }) != nil else { return }
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private static func removeAll() { lock.withLock { pending }.forEach(remove) }
 }

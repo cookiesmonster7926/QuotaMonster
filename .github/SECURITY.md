@@ -57,7 +57,8 @@
   `~/.claude/projects/` 的一部分（活著的 session 的 transcript 會整份讀過一次，之後只讀新增的部分，
   細節在第 1 節）、本機 `claude` 行程的環境變數（只取 `CLAUDE_CONFIG_DIR`），
   加上它自己的 Application Support 目錄。
-- **寫：** app 自己只寫 `~/Library/Application Support/QuotaMonster/` 底下。它執行的 `claude`
+- **寫：** app 自己只寫 `~/Library/Application Support/QuotaMonster/` 底下（更新檢查的那個請求，
+  macOS 另外會替它留網路快取，見第 2 節）。它執行的 `claude`
   會照 Claude Code 自己的習慣更新自己的檔案（見第 4 節）。
 - **動到 `~/.claude/settings.json` 的只有** statusline tee 的安裝腳本，它只改
   `statusLine.command` 一個字串，動手前留時間戳備份，
@@ -136,16 +137,22 @@ session 名稱與自動標題；`--render-panel` 產生的圖就是面板的樣�
 
 ## 2. 它寫哪些東西
 
-app 自己寫的全部在 `~/Library/Application Support/QuotaMonster/` 底下，它的程式碼一個 byte
-都不寫到 `~/.claude/`〔讀碼〕。它執行的 `claude` 是另一個程式，寫什麼由 Claude Code 決定（第 4 節）。
+app 的程式碼自己指定路徑寫的檔全部在 `~/Library/Application Support/QuotaMonster/` 底下，
+它一個 byte 都不寫到 `~/.claude/`〔讀碼〕。它執行的 `claude` 是另一個程式，寫什麼由 Claude Code
+決定（第 4 節）。另外，更新檢查用的是系統的網路 API，macOS 會替它寫
+`~/Library/Caches/com.cookiesmonster.QuotaMonster/` 與
+`~/Library/HTTPStorages/com.cookiesmonster.QuotaMonster/`〔實測：資料夾在，內容沒有打開看；
+是那個 API 寫的屬〔推論〕〕。
 
 | 檔案 | 內容 | 誰寫的 |
 |---|---|---|
 | `statusline/<session_id>.json` | Claude Code 餵給狀態列的那份 payload **原文**，一個 byte 不改 | statusline tee 這支 shell script（第 5 節） |
 | `preferences.json` | 你在偏好設定裡選的東西（音效名稱、門檻、開關），包括**帳號暱稱**（依設定資料夾名記）與**勾過或取消過的電腦**（那台在 Rex 或 herdr 裡的 id，加上勾的當下它叫什麼） | app |
+| `preferences.json.bad` | 只有 `preferences.json` 整份不是 JSON 物件（例如手改壞了）、而 app 又要寫偏好時才出現：原檔改名留一份，下一次再發生就蓋掉。內容就是那份原檔 | app |
 | `notify-state.json` | 只有 `mutedUntil`（靜音到什麼時候） | app |
-| `usage-history.jsonl` | 額度時間序列，一行就是 `{時間, 5h%, 7d%}`，**沒有任何文字內容** | app |
-| `watch-log.jsonl` | **只有時間戳與一個 `hb`／`boot` 標記**，沒有任何額度數字、路徑或內容。用途是分辨「那天你沒用」與「那天 app 沒開」——每日長條圖靠它才不會把後者畫成前者。300 秒一行，保留 30 天 | app |
+| `update-state.json` | 更新檢查**成功**後寫，只有一個時間（上次問到是什麼時候） | app |
+| `usage-history.jsonl` | 額度時間序列，一行就是 `{時間, 5h%, 7d%}`，**沒有任何文字內容**。清舊資料時短暫多一個 `.qm-tmp` 暫存檔 | app |
+| `watch-log.jsonl` | **只有時間戳與一個 `hb`／`boot` 標記**，沒有任何額度數字、路徑或內容。用途是分辨「那天你沒用」與「那天 app 沒開」——每日長條圖靠它才不會把後者畫成前者。300 秒一行，保留 30 天。清舊資料時短暫多一個 `.tmp` 暫存檔 | app |
 | `trace-usage.log` | 選用的量測記錄。**預設完全不寫** —— 只有你自己 `touch trace-usage.on` 才會開始記 | statusline tee |
 | `herdr/<隨機>/out`、`err` | 執行 herdr 時它印出來的**原文**（第 1 節那兩份清單的完整輸出，包括 app 不讀的欄位，例如 herdr 記的 SSH 目標）。資料夾 0700、檔案 0600。正常情況**每次執行完整個資料夾立刻刪掉**；app 在 herdr 跑到一半時被結束或當掉的話會留下，**下次打開這個功能時清掉**（超過 1 分鐘的）。只在「遠端機器」那一格打開時才有。用檔案而不是 pipe，是因為 herdr 背後常駐的 ssh 可能拿著 pipe 不放，app 會等它 | app |
 | `rex/<隨機>/out` | 執行 `rex` 時它印出來的原文：本機掃描是 id、狀態、pid（沒有標題與訊息）；主機清單是名稱與位址；**勾了別台電腦時，那台的掃描結果含 session 的分頁標題**。資料夾 0700、檔案 0600。正常情況**每次執行完整個資料夾立刻刪掉**；app 在 rex 跑到一半時被結束或當掉的話會留下，**下次啟動這個掃描時清掉**（超過 1 分鐘的）。`rex` 的 stderr 直接丟掉（只有 `--probe-rex` 會暫存到同一個資料夾的 `err`，只印長度、跟著一起刪） | app |
@@ -168,8 +175,12 @@ bug 修好之前，早一步用寬權限建出來了；新建的目錄應該是 
 
 ### 診斷指令會寫檔嗎
 
-會，但只寫到**你自己在命令列上指定的那個路徑**：`--render` / `--render-panel` /
-`--render-alert` / `--render-prefs` 會把 PNG 寫到你給的目錄或檔名〔讀碼〕。
+會，但只寫到**你自己在命令列上指定的那個路徑**：`--render` / `--render-icon` /
+`--render-panel`（完整版面另外在旁邊寫一張 `panel-rows.png`）/ `--render-alert` /
+`--render-prefs` / `--render-settings` 會把 PNG 寫到你給的目錄或檔名〔讀碼〕。
+`--render-panel` / `--render-prefs` / `--render-settings` 加上 `--demo-accounts`／`--demo-machines`
+時，另外在系統暫存資料夾建一個
+`qm-demo-accounts-<隨機>/` 放合成資料，指令結束時刪掉（中途被強制結束的會留下）。
 例外是會真的執行外部程式的那幾支，暫存檔與 app 本身同一個位置、執行完就刪：
 `--probe-remote` 執行一次 herdr（`herdr/<隨機>/`）；`--probe-rex` 執行一次 `rex`
 （`rex/<隨機>/`，它是你主動下的指令，不受偏好設定影響）；`--dump` 在
