@@ -4,8 +4,9 @@
 
 # QuotaMonster
 
-**看著 Claude Code 的額度與工作階段的 macOS 選單列 app。**
-不出聲地待在選單列，只在真的有人在等你的時候才叫你。
+**同時開十個 Claude Code，也知道該先去看哪一個。**
+
+住在 macOS 選單列：額度剩多少、誰在跑、誰在等你，抬頭就看到。
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg)](#系統需求)
@@ -22,6 +23,76 @@
 
 ---
 
+# 0.5.0：從一個圖示，變成你的 Claude Code 控制台
+
+以前它告訴你額度剩多少。現在它還告訴你：哪個 session 卡在你身上、token 花去哪個專案、
+派出去的工作做到第幾張，而且不只這台 Mac、不只一個帳號。
+
+<div align="center">
+  <img src="docs/images/panel-full.png" width="380" alt="完整面板：兩個帳號的額度、用量、釘選與分區的 session 清單">
+  <img src="docs/images/panel-simple.png" width="380" alt="簡易面板：放大的圖示、兩個額度數字與釘選">
+</div>
+
+<div align="center"><sub>左：完整版面。右：簡易版面，一鍵切換。這一頁的畫面都由 app 自己畫出來，內容是示範資料。</sub></div>
+
+### 先看等你的那一個
+
+清單分成「等你」「執行中」「可以看」「閒置」。卡住的排最上面，做完的不再跟它混在一起。
+最在意的 session 按圖釘，**最多 5 個固定在最上面**；現在不想處理的，按「先放著」。
+
+### token 花到哪去了，一扇視窗看完
+
+<div align="center">
+  <img src="docs/images/window-usage.png" width="820" alt="用量頁：日曆熱度圖、各專案、每日用量、時段與 token 種類">
+</div>
+
+全新的主視窗。每一天、每個專案、每個時段、每種模型，主線與 subagent 各用多少，都從你電腦上的
+對話紀錄算出來。**不上傳、不連網。**
+
+### 派出去的工作，跟選單列連在一起
+
+<div align="center">
+  <img src="docs/images/window-tickets.png" width="820" alt="工單頁：每張工單的派工時間軸、模型、時間、呼叫數與 token">
+</div>
+
+工單看板（ticket-board）是一個跑在 Claude Code 裡的 mod，在終端機旁邊列出這個 session 派了哪些 subagent。
+0.5.0 讓它跟選單列連動：
+
+- 面板的 session 列直接寫「工單 9 / 10」，不用切回終端機數。
+- 主視窗的工單頁把每一張畫成時間軸：誰先誰後、用哪個模型、花多久、哪一張呼叫超標。
+- 看板清掉的舊紀錄，app 替你留 180 天。
+
+> 工單看板**還沒有公開**，目前裝不到。沒有它，工單頁是空的，其他功能都照常。
+
+### 點一下，就到那個 Rex 分頁
+
+用 [Rex](#隱私) 終端機的話，面板會標出哪些 session 開在裡面。點那一列，或按提醒卡上的「跳過去」，
+Rex 就到前面、停在對的分頁。
+
+### 好幾台電腦，同一份清單
+
+勾選你在 Rex 或 herdr 設好的其他電腦，那邊的 Claude session 就併進來，每一列標著電腦名。
+預設只看這台 Mac，沒勾的一次都不連。
+
+### 好幾個帳號，額度各算各的
+
+用得最兇的帳號放大欄，其他各一行，點一下就換過來。5 小時、7 天、分模型的額度都有，
+每個 session 也標出算在誰頭上。
+
+### 更省
+
+最長的對話紀錄改成分段讀。讀紀錄的記憶體尖峰從 1,648 MB 降到 22 MB，每次更新從約 82 毫秒降到
+15 毫秒〔實測，一台 Mac 的真資料，在加上用量功能之前量的〕。
+
+### 更新前要知道的兩件事
+
+- **打開就會讀 `~/.claude/projects` 底下全部的對話紀錄算用量，沒有開關。** 對話內容不取、不存，也不連網。
+- **預設每 5 分鐘替每個帳號執行一次 `claude -p /usage`** 拿官方額度，不花 token，可以關掉。
+
+讀了什麼、存了什麼、怎麼刪，見[隱私](#隱私)。每一項變更見 [CHANGELOG](CHANGELOG.md)。
+
+---
+
 ## 它解決什麼問題
 
 Claude Code 的額度資訊散在幾個地方，而且每一個都不完整：
@@ -32,16 +103,7 @@ Claude Code 的額度資訊散在幾個地方，而且每一個都不完整：
 - **`/usage`** —— 有分模型的列，但要自己打，一次一個帳號。
 - **磁碟上沒有任何地方**記錄額度**隨時間**的變化。Claude Code 只存「現在是多少」。
 
-QuotaMonster 把這些收成一個選單列圖示：還剩多少、誰在跑、誰在等你。
-
-<div align="center">
-  <img src="docs/images/panel-full.png" width="420" alt="面板">
-</div>
-
-> 上面那張圖是舊版面（session 清單還沒分區）用 `--render-panel` 產出來的。⚠️ 它是**接**出來的：
-> SwiftUI 的 `ImageRenderer` 畫不出 `ScrollView`，當時 session 列另外渲染再接回中段的空白帶。
-> 沒有任何內容被蓋住，但它不是一張截圖。現在的清單分「等你／執行中／可以看／閒置」四區，
-> `--render-panel` 也直接畫出面板剛打開時的那一框。
+QuotaMonster 把這些收成一個選單列圖示。
 
 ---
 
@@ -217,7 +279,7 @@ open ~/Applications/QuotaMonster.app
   這是從本機對話紀錄算的 token 數，不是額度百分比，也不是帳單。只算 `~/.claude/projects` 底下的，
   不分帳號（紀錄裡沒有帳號）。
 - **工單**：派過工單的 session、完成張數與派工時間軸。資料來自工單看板（ticket-board）這個
-  Claude Code mod 寫的共用檔；沒裝它，這一頁沒有東西可列，其他功能照常。「呼叫超標」只看呼叫數。
+  Claude Code mod 寫的共用檔（mod 還沒公開）；沒裝它，這一頁沒有東西可列，其他功能照常。「呼叫超標」只看呼叫數。
 - **設定**：原本「更多設定…」那一頁，多一類「用量」：
 
   | 項目 | 選項（第一個是預設） |
