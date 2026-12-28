@@ -24,7 +24,7 @@ struct PanelUsageContent: Equatable {
         // 準備中與讀不到：手上就算有東西也不畫。
         let readable: UsagePanelSummary? = switch status {
         case .preparing, .unavailable: nil
-        case .ready, .stale, .logsMissing: summary
+        case .ready, .stale, .logsMissing, .incomplete: summary
         }
         // 整段都不知道才是 nil：有任何一天有紀錄，這 7 天就有值。
         let hasRecords = readable?.week != nil
@@ -37,6 +37,7 @@ struct PanelUsageContent: Equatable {
         case .stale(let reason): hasRecords ? "資料是舊的：\(reason)" : "讀不到：\(reason)"
         case .unavailable(let reason): "讀不到：\(reason)"
         case .logsMissing: hasRecords ? "找不到紀錄資料夾，資料是舊的" : "找不到紀錄資料夾"
+        case .incomplete(let note): note
         }
     }
 

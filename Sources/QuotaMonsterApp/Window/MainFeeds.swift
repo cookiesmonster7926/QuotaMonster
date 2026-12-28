@@ -76,32 +76,38 @@ final class MainFeeds {
     /// - Parameters:
     ///   - ledgerStore: 帳本的資料夾；nil ＝ 正式的位置。
     ///   - boardHome: 派工紀錄讀寫用的家目錄；nil ＝ `home`。
-    static func live(home: URL, ledgerStore: URL? = nil, boardHome: URL? = nil) -> MainFeeds {
+    static func live(home: URL, ledgerStore: URL? = nil, boardHome: URL? = nil,
+                     zone: @escaping @Sendable () -> TimeZone = { .current },
+                     now: @escaping @Sendable () -> Date = { Date() }) -> MainFeeds {
         let grouping = ProjectGroupingSetting()
         return MainFeeds(
-            usage: UsageLedgerMonitor<UsageBook>(home: home, store: ledgerStore,
-                                                 build: usageBuild(home: home, grouping: grouping)),
+            usage: UsageLedgerMonitor<UsageBook>(
+                home: home, store: ledgerStore, now: now,
+                // 指紋與切日用同一個時區：換了時區，紀錄檔沒動也要重做。
+                fingerprint: { LogFingerprint.of($0, zone: zone().identifier) },
+                build: usageBuild(home: home, grouping: grouping, zone: zone)),
             board: BoardMonitor(home: boardHome ?? home),
             homeFolderName: home.lastPathComponent,
             grouping: grouping)
     }
 
     /// 切日與小時照本機時區；西曆（系統設成民國曆時月份標題與比較不可以跟著變）。
-    nonisolated static func calendar() -> Calendar {
+    nonisolated static func calendar(zone: TimeZone = .current) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
+        calendar.timeZone = zone
         return calendar
     }
 
     /// 帳本 → 用量頁的原料。結果不含「現在幾點」：今天、近 30 天在畫面端算。
-    nonisolated static func usageBuild(home: URL, grouping: ProjectGroupingSetting)
+    nonisolated static func usageBuild(home: URL, grouping: ProjectGroupingSetting,
+                                       zone: @escaping @Sendable () -> TimeZone = { .current })
         -> UsageLedgerMonitor<UsageBook>.Build {
         let path = home.path
         return { (ledger: TokenLedger, resolved: ProjectGrouping) -> UsageBook in
             // 依資料夾：工作目錄自己就是專案（暫存目錄也一個一個列，不併）。
             // 依 repo 的記憶照樣每輪在做，換回來不會忘掉刪掉的工作樹。
             let folders = grouping.mode == .folder
-            return UsageBook(ledger: ledger, calendar: calendar(), home: path) {
+            return UsageBook(ledger: ledger, calendar: calendar(zone: zone()), home: path) {
                 folders ? $0 : resolved.id(of: $0)
             }
         }
@@ -141,9 +147,33 @@ extension UsagePageStatus {
         case .preparing: self = .preparing
         case .ready: self = .ready
         case .stale(_, _, .projectsMissing), .unavailable(.projectsMissing): self = .logsMissing
+        case .stale(_, _, .incomplete(let files, let folders, let setAside)):
+            self = .incomplete(note: Self.gaps(files: files, folders: folders, setAside: setAside))
+        case .stale(_, _, .afterSetAside(let failure)):
+            // 重點放前面：面板那一行放不下會截尾。
+            let what = switch failure {
+            case .forbiddenLocation, .io: "更新失敗（\(Self.words(failure))）"
+            default: Self.words(failure)
+            }
+            self = .incomplete(note: what + "，看到的是舊資料；" + Self.setAsideWords)
+        // 那一輪可能只是還沒回來，不說「更新失敗」。
+        case .stale(_, _, .overdue):
+            self = .incomplete(note: Self.words(.overdue) + "，看到的是舊資料")
         case .stale(_, _, let failure): self = .stale(reason: Self.words(failure))
         case .unavailable(let failure): self = .unavailable(reason: Self.words(failure))
         }
+    }
+
+    private static let setAsideWords = "以前的帳本有一部分讀不懂，已另存"
+
+    private static func gaps(files: Int, folders: Int, setAside: Bool) -> String {
+        let missing: String? = switch (files > 0, folders > 0) {
+        case (true, true): "有 \(files) 個紀錄檔、\(folders) 個資料夾讀不到，數字偏少"
+        case (true, false): "有 \(files) 個紀錄檔讀不到，數字偏少"
+        case (false, true): "有 \(folders) 個紀錄資料夾讀不到，數字偏少"
+        case (false, false): nil
+        }
+        return [missing, setAside ? setAsideWords : nil].compactMap { $0 }.joined(separator: "；")
     }
 
     private static func words(_ failure: UsageLedgerFailure) -> String {
@@ -151,6 +181,11 @@ extension UsagePageStatus {
         case .projectsMissing: "找不到紀錄資料夾"
         case .forbiddenLocation: "帳本位置不對"
         case .io: "讀寫失敗"
+        case .overdue: "超過 30 分鐘沒更新"
+        case .afterSetAside(let failure): words(failure) + "；" + setAsideWords
+        // 走不到：沒算全的一定手上有結果，上面已經接走。
+        case .incomplete(let files, let folders, let setAside):
+            gaps(files: files, folders: folders, setAside: setAside)
         }
     }
 }

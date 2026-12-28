@@ -492,8 +492,10 @@ struct MainWindowTests {
         rig.advance(86_400)
         rig.feeds.usage.poll()
         try await rig.idle()
-        #expect(pages.usage.builds == builds + 1)
-        guard case .page(let next, _) = pages.usage.screen else { return }
+        // 兩次更新：放了一天先改成舊資料，那一輪回來再畫一次。
+        #expect(pages.usage.builds == builds + 2)
+        guard case .page(let next, let notice) = pages.usage.screen else { return }
+        #expect(notice == nil, "回來之後不再說是舊資料")
         #expect(next.today.amount != first.today.amount, "今天要照新的時間算")
     }
 
@@ -511,11 +513,13 @@ struct MainWindowTests {
         let builds = pages.usage.builds
         rig.advance(86_400)
         rig.window.show(tab: .usage)
-        #expect(pages.usage.builds == builds + 1)
-        guard case .page(let page, _) = pages.usage.screen else {
+        // 兩次：放了一天改成舊資料、切分頁。
+        #expect(pages.usage.builds == builds + 2)
+        guard case .page(let page, let notice) = pages.usage.screen else {
             Issue.record("沒畫：\(pages.usage.screen)")
             return
         }
+        #expect(notice == "超過 30 分鐘沒更新，看到的是舊資料。")
         #expect(page.today.amount != 1_000, "昨天的那一筆不可以還算在今天")
     }
 
