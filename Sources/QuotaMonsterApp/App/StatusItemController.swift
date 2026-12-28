@@ -93,7 +93,7 @@ final class StatusItemController {
 
         // 按本機的一列：跳過去、收起 popover。
         // ⚠️ 先跳再收是**推論**：協作式轉移（`yieldActivation`）要趁自己還在前景。沒有實機驗證。
-        panel.rootView.jump = SessionJump { [weak self] pid in
+        panel.rootView.jump = SessionJump(canReach: { !store.unreachablePids.contains($0) }) { [weak self] pid in
             SessionActivator.activate(pid: pid)
             self?.popover.performClose(nil)
         }

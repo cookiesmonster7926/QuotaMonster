@@ -813,6 +813,22 @@ struct TokenUsageUpdaterTests {
         #expect(try snapshot() == before)
     }
 
+    @Test("load：帳本整份壞掉就丟錯、檔案不動；下一次更新才另存並回報",
+          arguments: [("garbage\n", "corrupt"), ("qm-token-ledger\t7\nfuture\n", "newer")])
+    func loadLeavesABrokenLedger(_ content: String, _ kind: String) async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a"))
+        _ = try await s.update()
+        try Data(content.utf8).write(to: s.ledgerFile)
+        let names = try s.storeNames()
+        await #expect(throws: TokenStoreError.io("ledger.tsv: \(kind)")) {
+            _ = try await TokenUsageUpdater.load(projects: s.projects, store: s.store)
+        }
+        #expect(try s.storeNames() == names)
+        #expect(try Data(contentsOf: s.ledgerFile) == Data(content.utf8))
+        #expect(try await s.update().stats.ledgerDamaged)
+    }
+
     @Test("load：沒有帳本丟錯，不拿一本空的冒充")
     func loadWithoutALedgerFails() async throws {
         let s = try Sandbox(); defer { s.remove() }

@@ -53,7 +53,7 @@ public enum TokenUsageUpdater {
         let store = try TokenLedgerStore(directory: store, projects: projects)
         defer { store.close() }
         var ledger = TokenLedger()
-        let loaded = try store.loadLedger { ledger.add($0) }
+        let loaded = try store.loadLedger(renaming: false) { ledger.add($0) }
         guard !loaded.missing else { throw TokenStoreError.io("沒有帳本") }
         return ledger
     }

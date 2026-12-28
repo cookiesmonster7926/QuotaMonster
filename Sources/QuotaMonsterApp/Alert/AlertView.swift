@@ -13,7 +13,7 @@ struct AlertContent: Equatable {
     var now: Date
     /// 按了「跳過去」但沒叫到任何 app：卡片留著，寫一行原因。
     var jumpFailed = false
-    static let jumpFailure = "跳不過去：app 沒開，或 session 剛結束"
+    static let jumpFailure = "跳不過去：app 沒開，或找不到它在哪個 app 裡"
 
     var sessions: [WaitingSession] { [primary] + others }
 

@@ -131,12 +131,14 @@ struct TokenLedgerStore {
         var setAside: String?
     }
 
-    /// 逐筆交給 `record`。整份壞掉或版本較新的檔改名留著。
+    /// 逐筆交給 `record`。整份壞掉或版本較新的檔改名留著；`renaming` false 時改成丟錯、
+    /// 檔案不動：只讀的那條路沒辦法告訴使用者「已另存」，留給下一次更新處理。
     ///
     /// 一次只讀 `chunkSize` 個 byte：整份讀進來等於多佔一份帳本大小的記憶體，放掉之後
     /// 配置器也不一定還給系統。不用記憶體對映，檔案被別人截短時才不會在讀的途中崩潰。
     /// 讀到一半失敗會丟錯，這時前面幾筆已經交出去了，呼叫端要整份丟掉。
-    func loadLedger(chunkSize: Int = 256 << 10, _ record: (TokenRecord) -> Void) throws -> Loaded {
+    func loadLedger(chunkSize: Int = 256 << 10, renaming: Bool = true,
+                    _ record: (TokenRecord) -> Void) throws -> Loaded {
         var loaded = Loaded()
         guard FileManager.default.fileExists(atPath: ledger.path) else { return loaded }
         let fd = open(ledger.path, O_RDONLY)
@@ -169,6 +171,7 @@ struct TokenLedgerStore {
         /// 整份壞掉或版本較新的檔。
         func setAside(_ found: Int?) throws -> Loaded {
             let kind = (found ?? 0) > Self.version ? "newer" : "corrupt"
+            guard renaming else { throw TokenStoreError.io("\(Self.ledgerName): \(kind)") }
             return Loaded(setAside: try keep(ledger, as: kind, moving: true))
         }
 

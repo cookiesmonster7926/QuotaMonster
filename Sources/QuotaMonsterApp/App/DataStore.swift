@@ -54,6 +54,8 @@ final class DataStore {
     /// ⚠️ 面板只拿它畫來源標。BUSY／IDLE／等待只看註冊表，回覆標記只看 transcript
     /// （理由見 `TurnHeadline.shown`）；pane 狀態目前只有 `--dump` 印得出來。
     private(set) var placements: [String: SessionPlacement] = [:]
+    /// 「跳過去」叫不到任何 app 的行程。面板上這些列按不了。
+    private(set) var unreachablePids: Set<Int32> = []
     /// sessionId → 最後一則回覆的標記（`ReplyHeadline`），只看 transcript。
     /// ⚠️ 忙碌中的也在裡面 —— 畫不畫由 `TurnHeadline.shown` 決定。
     private(set) var headlines: [String: TurnHeadline] = [:]
@@ -879,6 +881,8 @@ final class DataStore {
         let next = origins.placements(for: localSessions, gather: hostEvidence)
         // 3 秒一拍；沒變就不驚動畫面。
         if next != placements { placements = next }
+        let unreachable = origins.unreachable
+        if unreachable != unreachablePids { unreachablePids = unreachable }
     }
 
     /// 切換版面。⚠️ 走 `setPreferences` 所以會落地 —— 這是使用者直接下的指令。

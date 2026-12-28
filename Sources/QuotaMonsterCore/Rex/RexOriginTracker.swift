@@ -75,6 +75,14 @@ public struct SessionOriginTracker: Sendable {
         for pid in held.keys { held[pid]?.pane = nil }
     }
 
+    /// 「跳過去」叫不到任何 app 的行程（例如 herdr 裡的：鏈上只有背景的 server）。
+    /// 判法與按下去的當下同一支。還沒收過證據的不在裡面：不知道不等於跳不過去。
+    public var unreachable: Set<Int32> {
+        Set(evidence.compactMap { pid, found in
+            ActivationPlan.decide(evidence: found.value) == .nothing ? pid : nil
+        })
+    }
+
     /// 一次掃描回來了。
     /// - Parameter pids: 現在活著的 session（要先過 `ProcessLiveness`）。
     public mutating func scanned(_ outcome: RexScanOutcome, pids: [Int32]) {

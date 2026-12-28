@@ -4,8 +4,12 @@ import SwiftUI
 @MainActor
 final class SessionJump {
     let run: (Int32) -> Void
+    /// false ＝ 叫不到任何 app，那一列按不了。
+    let canReach: (Int32) -> Bool
 
-    init(_ run: @escaping (Int32) -> Void) {
+    init(canReach: @escaping (Int32) -> Bool = { _ in true },
+         _ run: @escaping (Int32) -> Void) {
+        self.canReach = canReach
         self.run = run
     }
 }
@@ -29,7 +33,7 @@ struct RowJumpArea: ViewModifier {
     @State private var hovering = false
 
     func body(content: Content) -> some View {
-        if let pid, let jump {
+        if let pid, let jump, jump.canReach(pid) {
             content
                 .background(RoundedRectangle(cornerRadius: corner).fill(.quaternary)
                     .opacity(hovering || forcedHover == rowID ? 1 : 0))

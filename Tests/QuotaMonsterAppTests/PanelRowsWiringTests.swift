@@ -285,6 +285,22 @@ struct PanelRowsWiringTests {
         #expect(popover.closes == 1)
     }
 
+    @Test("跳得過去與否照行程鏈：herdr 的列不接，其他的接",
+          arguments: [(RexHosting.herdr, false, false), (.herdr, true, true),
+                      (.rex, false, true), (.other, true, true)])
+    func theControllerKnowsWhatItCanReach(hosting: RexHosting, app: Bool, reachable: Bool) throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let store = DataStore(home: rig.home)
+        store.hostEvidence = {
+            HostEvidence(entrypoint: $0.entrypoint, hosting: hosting, hasOwningApp: app)
+        }
+        store.refresh()
+        let item = StatusItemController(store: store, host: FakeHost(), popover: NSPopover())
+        let jump = try #require(item.probeHosting.rootView.jump)
+        #expect(jump.canReach(getpid()) == reachable)
+    }
+
     private final class Log {
         var pids: [Int32] = []
         var actions: [PinAction] = []
@@ -301,10 +317,12 @@ struct PanelRowsWiringTests {
     }
 
     /// 沿著一條橫線點過去。
-    private func press(y: CGFloat, _ view: (Log) -> some View) -> Log {
+    private func press(y: CGFloat, reach: Bool = true, _ view: (Log) -> some View) -> Log {
         let log = Log()
-        clicker.click(view(log).environment(\.sessionJump, SessionJump(log.jumped)),
-                      clicker.across(y: y))
+        clicker.click(
+            view(log).environment(\.sessionJump,
+                                  SessionJump(canReach: { _ in reach }, log.jumped)),
+            clicker.across(y: y))
         return log
     }
 
@@ -364,6 +382,37 @@ struct PanelRowsWiringTests {
         #expect(got.pids == [look.session.session.pid])
         #expect(got.actions == [.setAside(look.summary), .pin(PinnedSession(
             look.session, title: look.title, configDir: nil))])
+    }
+
+    @Test("跳不過去的列：空白處沒反應，圖釘與先放著照樣按得到")
+    func unreachableRowsKeepTheirButtons() throws {
+        let decide = try demo("示範：付款頁重構")
+        let header = press(y: 17, reach: false) { row(decide, $0) }
+        #expect(header.pids == [])
+        #expect(header.actions.count == 1, "圖釘")
+        let need = press(y: 37, reach: false) { row(decide, $0) }
+        #expect(need.pids == [])
+        #expect(need.actions == [.setAside(decide.summary)])
+
+        let look = try demo("示範：版面草稿")
+        let compact = press(y: PanelListLayout.compactRow / 2, reach: false) { log in
+            CompactSessionRow(item: look, note: look.lookNote, now: now,
+                              pinning: RowPinning(item: look, act: log.acted))
+        }
+        #expect(compact.pids == [])
+        #expect(compact.actions.count == 2, "先放著、圖釘")
+
+        for entry in pins("pinned-five") {
+            func tap(_ reach: Bool) -> Log {
+                press(y: 17, reach: reach) { log in
+                    PinnedRowView(entry: entry, now: now, contextThresholds: .standard,
+                                  act: log.acted)
+                }
+            }
+            let off = tap(false)
+            #expect(off.pids == [])
+            #expect(off.actions == tap(true).actions)
+        }
     }
 
     private func pins(_ scenario: String) -> [PinEntry] {
