@@ -19,11 +19,27 @@ final class Locked<T>: @unchecked Sendable {
     func mutate<R>(_ change: (inout T) -> R) -> R { lock.withLock { change(&stored) } }
 }
 
-/// 上限只是「真的壞了」的保險：成立就立刻往下走。整套平行跑、機器又忙時 20 秒不夠。
+/// 等背景工作的上限，只是「真的壞了」的保險。
+///
+/// ⚠️ 不可以只看牆上的時鐘：整套一起跑時，畫面測試佔住主執行緒四十秒以上〔實測〕，
+/// 這段時間一次都檢查不到，機器一忙就變成假的逾時。所以時間到了、而且真的檢查過
+/// 五百次，才算等不到。
+struct Patience {
+    private let deadline: Date
+    private var checks = 0
+    init(_ limit: TimeInterval = 60) { deadline = Date().addingTimeInterval(limit) }
+    /// 每檢查一次叫一次。false ＝ 不等了。
+    mutating func left() -> Bool {
+        checks += 1
+        return Date() < deadline || checks <= 500
+    }
+}
+
+/// 成立就立刻往下走，上限見 `Patience`。
 @MainActor
 func monitorWait(_ limit: TimeInterval = 60, _ done: () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(limit)
-    while !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    var patience = Patience(limit)
+    while !done() && patience.left() { try await Task.sleep(for: .milliseconds(5)) }
 }
 
 func monitorHome() throws -> URL {

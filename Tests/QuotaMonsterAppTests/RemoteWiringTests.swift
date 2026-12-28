@@ -99,11 +99,11 @@ private final class TestClock: @unchecked Sendable {
     func advance(_ s: TimeInterval) { lock.withLock { time += s } }
 }
 
-/// 上限只是保險：條件成立就馬上往下走（忙碌的機器不假紅）。
+/// 條件成立就馬上往下走，上限見 `Patience`。
 @MainActor
 private func waitUntil(_ done: () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(60)
-    while !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    var patience = Patience()
+    while !done() && patience.left() { try await Task.sleep(for: .milliseconds(10)) }
     try #require(done())
 }
 
