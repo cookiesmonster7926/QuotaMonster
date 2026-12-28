@@ -45,6 +45,36 @@ struct TicketsSidebar: View {
     }
 }
 
+/// 指標進出左欄。用 AppKit 的追蹤區：app 不在前景也要收得到。
+struct TicketsHover: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TicketsHoverView {
+        let view = TicketsHoverView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: TicketsHoverView, context: Context) {
+        view.onChange = onChange
+    }
+}
+
+final class TicketsHoverView: NSView {
+    var onChange: ((Bool) -> Void)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onChange?(true) }
+    override func mouseExited(with event: NSEvent) { onChange?(false) }
+}
+
 private struct TicketsSidebarRow: View {
     let row: BoardSessionRow
     let isSelected: Bool

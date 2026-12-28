@@ -42,6 +42,25 @@ enum TicketsSelection {
     }
 }
 
+/// 左欄的順序。指標停在左欄時凍結（`frozen`），正要點的那一列不可以在指標底下換人。
+enum TicketsOrder {
+    /// - Parameters:
+    ///   - natural: 現在該有的順序。
+    ///   - frozen: 凍結下來的順序；nil ＝ 沒凍結。
+    /// - Returns: 凍結時舊的照原位（不見的拿掉），新出現的接在最後。
+    static func ids(_ natural: [String], frozen: [String]?) -> [String] {
+        guard let frozen else { return natural }
+        let present = Set(natural), kept = frozen.filter(present.contains)
+        let known = Set(kept)
+        return kept + natural.filter { !known.contains($0) }
+    }
+
+    static func rows(_ rows: [BoardSessionRow], frozen: [String]?) -> [BoardSessionRow] {
+        let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids(rows.map(\.id), frozen: frozen).compactMap { byId[$0] }
+    }
+}
+
 /// 時間軸那一列的欄寬：名字、畫線區、尾端欄位。
 struct TicketsColumns: Equatable {
     static let gap: CGFloat = 12

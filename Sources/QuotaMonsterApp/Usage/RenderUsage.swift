@@ -8,7 +8,7 @@ enum RenderUsage {
     static func run(arguments: [String]) {
         guard let i = arguments.firstIndex(of: "--render-usage") else { return }
         var positional: [String] = []
-        var size = SettingsWindow.size
+        var size = MainWindow.size
         var rest = arguments[(i + 1)...].makeIterator()
         while let argument = rest.next() {
             if argument == "--size" {

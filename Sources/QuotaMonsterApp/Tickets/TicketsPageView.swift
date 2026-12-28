@@ -36,10 +36,14 @@ struct TicketsPageView: View {
 
     /// 只存 session id：`page` 換新的一份時選取不跳。
     @State private var selected: String?
+    /// 選取定下來就回報：整頁拆掉重建時（切分頁），呼叫端用 `initialSelection` 接回來。
+    private let onSelect: @MainActor (String) -> Void
 
-    init(page: BoardPage?, state: TicketsPageState, initialSelection: String? = nil) {
+    init(page: BoardPage?, state: TicketsPageState, initialSelection: String? = nil,
+         onSelect: @escaping @MainActor (String) -> Void = { _ in }) {
         self.page = page
         self.state = state
+        self.onSelect = onSelect
         _selected = State(initialValue: initialSelection)
     }
 
@@ -63,6 +67,9 @@ struct TicketsPageView: View {
         case .content(let boardMissing):
             if let page {
                 TicketsContent(page: page, boardMissing: boardMissing, selected: $selected)
+                    .onChange(of: selected, initial: true) { _, new in
+                        if let new { onSelect(new) }
+                    }
             }
         }
     }
@@ -95,12 +102,22 @@ private struct TicketsContent: View {
     let page: BoardPage
     let boardMissing: Bool
     @Binding var selected: String?
+    /// 指標在左欄時的順序；nil ＝ 照新的排。跟著這一頁，切走就解除。
+    @State private var frozen: [String]?
 
     var body: some View {
         let current = TicketsSelection.resolve(selected, ids: page.rows.map(\.id))
+        let rows = TicketsOrder.rows(page.rows, frozen: frozen)
         HStack(spacing: 0) {
-            TicketsSidebar(rows: page.rows, current: current, boardMissing: boardMissing) {
+            TicketsSidebar(rows: rows, current: current, boardMissing: boardMissing) {
                 selected = $0
+            }
+            .background(TicketsHover { inside in
+                frozen = inside ? rows.map(\.id) : nil
+            })
+            // 凍結中新出現的接在最後之後，位置就定下來。
+            .onChange(of: rows.map(\.id)) { _, ids in
+                if frozen != nil { frozen = ids }
             }
             Divider().opacity(0.6)
             if let current {

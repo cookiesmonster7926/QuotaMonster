@@ -31,7 +31,7 @@ struct UsagePageView: View {
             }
         case .preparing:
             UsageMessage(title: "正在整理過去的用量紀錄",
-                         detail: "第一次大約要半分鐘。整理完就會顯示，之後打開不用再等。", busy: true)
+                         detail: "第一次大約要一分鐘。整理完就會顯示，之後打開不用再等。", busy: true)
         case .noRecords:
             UsageMessage(title: "還沒有任何用量紀錄",
                          detail: "用 Claude Code 跟模型對話之後，這裡就會開始累計。")

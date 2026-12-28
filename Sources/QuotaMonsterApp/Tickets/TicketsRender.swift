@@ -20,7 +20,7 @@ enum TicketsRender {
             print("--scenario 認得的情境：\(TicketsDemo.names.joined(separator: "|"))")
             exit(2)
         }
-        var size = SettingsWindow.size
+        var size = MainWindow.size
         if let text = value(after: "--size") {
             let parts = text.split(separator: "x").compactMap { Double($0) }
             guard parts.count == 2 else { print("--size 要寫成 寬x高"); exit(2) }

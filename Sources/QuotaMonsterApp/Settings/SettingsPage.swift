@@ -22,7 +22,7 @@ struct SettingsCategory: Identifiable {
     }
 }
 
-/// 「設定」那一頁：左欄分類、右邊卡片。不帶視窗，放進哪裡都可以（現在是 `SettingsWindow`）。
+/// 「設定」那一頁：左欄分類、右邊卡片。不帶視窗，放進哪裡都可以（現在是主視窗的「設定」分頁）。
 ///
 /// ⚠️ 樣張只有深色，卡片與色塊是疊在深底上的半透明白 —— 所以整頁固定深色。
 struct SettingsPage: View {
