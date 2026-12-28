@@ -22,13 +22,10 @@ final class PreferencesWindow: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private let present: PresentWindow
-    /// 「更多設定…」開的那一扇。
-    private let settings: SettingsWindow
 
-    init(present: @escaping PresentWindow = WindowPresentation.front,
-         settings: SettingsWindow = SettingsWindow()) {
+    /// `present` 沒有預設值：見 `PresentWindow`。
+    init(present: @escaping PresentWindow) {
         self.present = present
-        self.settings = settings
         super.init()
     }
 
@@ -41,7 +38,8 @@ final class PreferencesWindow: NSObject, NSWindowDelegate {
         // 32＝標題列：內容蓋到標題列下面（`fullSizeContentView`），那一段也算進視窗高度。
         var view = PreferencesView(store: store, sounds: AlertSound.available(),
                                    maxHeight: NSScreen.main.map { $0.visibleFrame.height - 32 })
-        view.openSettings = { [settings] in settings.show(store: store) }
+        // 「更多設定…」開主視窗的設定分頁。
+        view.openSettings = { [weak store] in store?.openMainWindow?(.settings) }
         let hosting = FirstMouseHostingView(rootView: view)
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 300),
                          styleMask: [.titled, .closable, .fullSizeContentView],
@@ -55,7 +53,6 @@ final class PreferencesWindow: NSObject, NSWindowDelegate {
         w.isReleasedWhenClosed = false      // 關掉之後還要能再開
         w.delegate = self
         w.setContentSize(hosting.fittingSize)
-        w.center()
         window = w
         present(w)
     }

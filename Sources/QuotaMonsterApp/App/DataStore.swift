@@ -87,6 +87,9 @@ final class DataStore {
 
     private let home: URL
 
+    /// 打開主視窗的某一頁。app 啟動時接上（見 `MainShell`）；診斷指令與測試建的沒有。
+    @ObservationIgnored var openMainWindow: (@MainActor (MainTab) -> Void)?
+
     /// - Parameter home: 家目錄。測試會傳一個假的進來；正式路徑一律用預設值。
     ///
     /// ⚠️ **偏好在這裡就讀完。** 原本讀在 `start()` 裡，於是三個不走 `start()`

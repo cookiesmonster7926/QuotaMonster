@@ -256,6 +256,29 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-settings") {
     exit(0)
 }
 
+// `--render-usage <png> [情境] [--size 寬x高]`：用量頁，合成資料。情境見 `UsageDemo.scenarios`。
+if CommandLine.arguments.contains("--render-usage") {
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { RenderUsage.run(arguments: CommandLine.arguments) }
+    exit(0)
+}
+
+// `--render-tickets <png>`：工單頁（合成資料）。`--scenario <情境>`、`--size <寬>x<高>`。
+if let i = CommandLine.arguments.firstIndex(of: "--render-tickets") {
+    let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./tickets.png"
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { TicketsRender.run(path: path) }
+    exit(0)
+}
+
+// `--render-window <png> --tab usage|tickets|settings`：整扇主視窗（走出貨的接線，視窗不上螢幕）。
+if CommandLine.arguments.contains("--render-window") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in exit(await RenderWindow.run(arguments: CommandLine.arguments)) }
+    app.run()
+}
+
 if CommandLine.arguments.contains("--probe-login") {
     _ = NSApplication.shared
     // 傳 --register / --unregister 才會真的動手。
@@ -299,6 +322,10 @@ if CommandLine.arguments.contains("--dump") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--dump-tokens") {
+    DumpTokens.run(arguments: CommandLine.arguments)
+}
+
 if CommandLine.arguments.contains("--probe-panel-switch") {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -326,6 +353,6 @@ if CommandLine.arguments.contains("--probe-popover") {
 let app = NSApplication.shared
 // LSUIElement 的程式碼等價物：不出現在 Dock，也不出現在 Cmd-Tab。
 app.setActivationPolicy(.accessory)
-let controller = MainActor.assumeIsolated { AppController() }
+let controller = MainActor.assumeIsolated { AppController.shipping() }
 app.delegate = controller
 app.run()

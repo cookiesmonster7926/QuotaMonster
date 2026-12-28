@@ -39,8 +39,13 @@ struct SettingsPageTests {
         }
 
         static func show(_ window: NSWindow) {
-            window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-            window.orderFrontRegardless()
+            // ⚠️ 有標題列的視窗**不可以 order**：系統會把它拉回使用者的螢幕上。
+            // 可及性樹與按鈕在沒 order 的視窗裡一樣能用。
+            if !window.styleMask.contains(.titled) {
+                window.alphaValue = 0
+                window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+                window.orderFrontRegardless()
+            }
             // 沒有輔助工具連著時，SwiftUI 不建可及性樹。只影響這個測試行程。
             NSApp.accessibilitySetValue(
                 true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
@@ -136,7 +141,10 @@ struct SettingsPageTests {
             return try #require(rep.representation(using: .png, properties: [:]))
         }
 
-        func close() { window.close() }
+        func close() {
+            ScreenGuard.check()
+            window.close()
+        }
     }
 
     // ── 造資料 ─────────────────────────────────────────────────
@@ -473,58 +481,11 @@ struct SettingsPageTests {
         }
     }
 
-    // ── 開視窗 ─────────────────────────────────────────────────
-
-    final class Shown { var windows: [NSWindow] = [] }
-
-    @Test("「更多設定…」開設定視窗；再按帶到前面；關掉再開是新的")
-    func moreSettingsOpensTheWindow() throws {
-        let preferences = Shown(), settings = Shown()
-        let settingsWindow = SettingsWindow { settings.windows.append($0) }
-        let controller = PreferencesWindow(present: { preferences.windows.append($0) },
-                                           settings: settingsWindow)
-        controller.show(store: try store())
-        let small = Host(existing: try #require(preferences.windows.first))
-        defer { small.close() }
-
-        #expect(small.press("pref.more"))
-        try #require(settings.windows.count == 1)
-        let first = settings.windows[0]
-        #expect(first.contentView != nil)
-        #expect(first.title == "QuotaMonster 設定")
-        #expect(first.styleMask.contains(.resizable))
-        #expect(first.canBecomeKey)
-        #expect(first.level == .normal)
-        #expect(first.contentMinSize == SettingsWindow.minSize, "\(first.contentMinSize)")
-
-        small.press("pref.more")
-        #expect(settings.windows.count == 2)
-        #expect(settings.windows[1] === first)
-
-        first.close()
-        #expect(first.contentView == nil)
-        #expect(settingsWindow.window == nil)
-        small.press("pref.more")
-        try #require(settings.windows.count == 3)
-        #expect(settings.windows[2] !== first)
-        settings.windows[2].close()
-    }
-
-    @Test("視窗尺寸：放得下用 1200×724，螢幕小就縮，不小於下限")
-    func theWindowFitsTheScreen() {
-        #expect(SettingsWindow.fitted(nil) == NSSize(width: 1200, height: 724))
-        #expect(SettingsWindow.fitted(NSSize(width: 1470, height: 923))
-                == NSSize(width: 1200, height: 724))
-        #expect(SettingsWindow.fitted(NSSize(width: 1024, height: 640))
-                == NSSize(width: 1024, height: 612))
-        #expect(SettingsWindow.fitted(NSSize(width: 600, height: 400)) == SettingsWindow.minSize)
-    }
-
     // ── 頁面 ───────────────────────────────────────────────────
 
     @Test("左欄一類一張卡，點了捲到那一段", arguments: [false, true])
     func theSidebarScrolls(smallest: Bool) throws {
-        let size = smallest ? SettingsWindow.minSize : Self.pageSize
+        let size = smallest ? MainWindow.minSize : Self.pageSize
         let store = try store(), view = page(store, Calls())
         #expect(view.categories.map(\.title) == ["選單列面板", "額度", "通知", "電腦", "一般"])
         let host = Host(view, size: size)

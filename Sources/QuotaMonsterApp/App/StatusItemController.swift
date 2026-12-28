@@ -31,7 +31,7 @@ final class StatusItemController {
         lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
     private var animator: BreathAnimator?
     private var finishBlink = FinishBlinkController()
-    private let preferences = PreferencesWindow()
+    private let preferences = PreferencesWindow(present: WindowPresentation.front)
     private var pulseTimer: Timer?
     private var pulseFrames: [NSImage] = []
     private var pulseBase: NSImage?
