@@ -5,17 +5,14 @@ public enum PanelTickets {
 
     /// 要多新、算哪幾張照工單頁（`BoardPage.panelLine`）。
     ///
-    /// 只拿 `sessionIds` 那幾個去組：保存的紀錄會一直長，面板開著時每 5 秒算一次。
+    /// 只看 `live`（`BoardHistory.sync` 回傳的那一份，已經併過存下的紀錄）：
+    /// 面板開著時不必把整份歷史載進來。
     ///
     /// - Returns: 看板上有工單的那幾個；其餘不在裡面。
-    public static func progress(history: [BoardSession], live: [BoardSession]?,
-                                sessionIds: Set<String>, now: Date,
+    public static func progress(live: [BoardSession]?, sessionIds: Set<String>, now: Date,
                                 calendar: Calendar) -> [String: RowTicketProgress] {
-        func asked(_ sessions: [BoardSession]) -> [BoardSession] {
-            sessions.filter { sessionIds.contains($0.sessionId) }
-        }
-        let page = BoardPage(history: asked(history), live: live.map(asked), now: now,
-                             calendar: calendar)
+        let asked = live.map { $0.filter { sessionIds.contains($0.sessionId) } }
+        let page = BoardPage(history: [], live: asked, now: now, calendar: calendar)
         var out: [String: RowTicketProgress] = [:]
         for id in sessionIds {
             guard let line = page.panelLine(sessionId: id) else { continue }

@@ -35,18 +35,21 @@ struct TicketsPageView: View {
     let state: TicketsPageState
     /// token 用哪一套單位寫。
     let unit: TokenUnit
+    /// 這一輪有紀錄寫不進去。
+    let saveFailed: Bool
 
     /// 只存 session id：`page` 換新的一份時選取不跳。
     @State private var selected: String?
     /// 選取定下來就回報：整頁拆掉重建時（切分頁），呼叫端用 `initialSelection` 接回來。
     private let onSelect: @MainActor (String) -> Void
 
-    init(page: BoardPage?, state: TicketsPageState, unit: TokenUnit,
+    init(page: BoardPage?, state: TicketsPageState, unit: TokenUnit, saveFailed: Bool = false,
          initialSelection: String? = nil,
          onSelect: @escaping @MainActor (String) -> Void = { _ in }) {
         self.page = page
         self.state = state
         self.unit = unit
+        self.saveFailed = saveFailed
         self.onSelect = onSelect
         _selected = State(initialValue: initialSelection)
     }
@@ -70,8 +73,8 @@ struct TicketsPageView: View {
                            note: "在 Claude Code 派出第一張工單之後，這裡會列出每個 session 的進度與時間軸。")
         case .content(let boardMissing):
             if let page {
-                TicketsContent(page: page, boardMissing: boardMissing, unit: unit,
-                               selected: $selected)
+                TicketsContent(page: page, boardMissing: boardMissing, saveFailed: saveFailed,
+                               unit: unit, selected: $selected)
                     .onChange(of: selected, initial: true) { _, new in
                         if let new { onSelect(new) }
                     }
@@ -106,6 +109,7 @@ private struct TicketsMessage: View {
 private struct TicketsContent: View {
     let page: BoardPage
     let boardMissing: Bool
+    let saveFailed: Bool
     let unit: TokenUnit
     @Binding var selected: String?
     /// 指標在左欄時的順序；nil ＝ 照新的排。跟著這一頁，切走就解除。
@@ -115,7 +119,8 @@ private struct TicketsContent: View {
         let current = TicketsSelection.resolve(selected, ids: page.rows.map(\.id))
         let rows = TicketsOrder.rows(page.rows, frozen: frozen)
         HStack(spacing: 0) {
-            TicketsSidebar(rows: rows, current: current, boardMissing: boardMissing) {
+            TicketsSidebar(rows: rows, current: current, boardMissing: boardMissing,
+                           saveFailed: saveFailed) {
                 selected = $0
             }
             .background(TicketsHover { inside in

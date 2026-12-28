@@ -28,6 +28,7 @@ struct MainRootView: View {
         case .tickets:
             TicketsPageView(page: pages.boardPage, state: pages.boardState,
                             unit: store.preferences.tokenUnitChoice,
+                            saveFailed: pages.boardSaveFailed,
                             initialSelection: pages.ticketsSelection) { [pages] in
                 pages.ticketsSelection = $0
             }

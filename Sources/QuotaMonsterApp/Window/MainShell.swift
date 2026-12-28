@@ -23,6 +23,7 @@ final class MainShell {
         self.window = window
         panelUsage = PanelUsageModel(store: store, feeds: feeds)
         panelTickets = PanelTicketsModel(store: store, feeds: feeds)
+        feeds.onBoardPageUnwanted = { [weak window] in window?.pages?.releaseBoard() }
     }
 
     /// 正式的接法。`present` 一定要傳：見 `PresentWindow`。
