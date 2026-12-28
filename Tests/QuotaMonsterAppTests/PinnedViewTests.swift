@@ -170,6 +170,7 @@ struct PinnedViewTests {
         window.isReleasedWhenClosed = false
         window.contentView = hosting
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.animationBehavior = .none
         window.orderFrontRegardless()
         defer { window.close() }
         hosting.layoutSubtreeIfNeeded()
