@@ -97,16 +97,50 @@ public struct TranscriptCursor: Equatable, Sendable {
 
     public init() {}
 
-    /// 讀走 `url` 從 `offset` 之後新增的完整行。
+    /// `stream` 一次讀多少 byte。
+    ///
+    /// 〔代理量測，合成 150 MB、`swiftc -O`〕1 MB／256 KB／128 KB 耗時分不出差別（1.4–1.8 秒，
+    /// 機器忙的時候量的），行程尖峰是 20／16／16 MB（沒有超長行的檔：14／8／7 MB）。
+    public static let defaultChunkSize = 256 * 1024
+
+    /// 上一次讀到、還沒有換行的那半行。只給「一次讀完」的呼叫端（`WorkflowJournalReader`）用。
+    var unterminatedTail: Data { partial }
+
+    /// 讀走 `url` 從 `offset` 之後新增的完整行，一次收成陣列。
+    ///
+    /// ⚠️ 整批 `String` 同時活著 —— 大檔不要走這一支。app 走的是 `stream`
+    /// （這一支只剩測試在用）。
+    public mutating func read(_ url: URL) -> Read {
+        var lines: [String] = []
+        var fromStart = false
+        guard stream(url, begin: { fromStart = $0 },
+                     line: { lines.append(String(decoding: $0, as: UTF8.self)) })
+        else { return .unreadable }
+        return .advanced(lines: lines, fromStart: fromStart)
+    }
+
+    /// 讀走 `url` 從 `offset` 之後新增的完整行，**一段一段讀、一行一行交出去**。
+    ///
+    /// 〔實測，合成 150 MB、`swiftc -O`〕舊寫法整份 `readToEnd`、再接一份 buffer、
+    /// 再把每一行變成 `String` 一起交出去，行程尖峰 785 MB。這裡同一時間只留一段
+    /// 加上跨段的那半行。
     ///
     /// 讀不到時**不動 offset** —— 檔案暫時消失（rename 的空窗）之後回來，
     /// 不應該整份重播。真的被換掉的話 inode 會不一樣，下一句自己會抓到。
-    public mutating func read(_ url: URL) -> Read {
+    /// 讀到一半才失敗的話，已經交出去的那幾段算數（offset 只跟著它們走），下一次接著讀。
+    ///
+    /// - Parameter begin: 讀得到時，在任何一行之前呼叫**恰好一次**。`fromStart` 的意思
+    ///   同 `Read.advanced`。
+    /// - Parameter line: 一行的 bytes，不含換行，不會是空的。
+    /// - Returns: false ＝ 整個讀不到（`begin` 沒被呼叫）。
+    public mutating func stream(_ url: URL, chunkSize: Int = Self.defaultChunkSize,
+                                begin: (_ fromStart: Bool) -> Void,
+                                line: (Data) -> Void) -> Bool {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = (attrs[.size] as? NSNumber)?.uint64Value,
               let ino = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
               let handle = try? FileHandle(forReadingFrom: url)
-        else { return .unreadable }
+        else { return false }
         defer { try? handle.close() }
 
         // 換了一個檔案、或它變短了 → 這一份是新的，從頭讀。
@@ -115,7 +149,7 @@ public struct TranscriptCursor: Equatable, Sendable {
         if !rewritten, inode != nil, !head.isEmpty {
             guard (try? handle.seek(toOffset: 0)) != nil,
                   let now = try? handle.read(upToCount: head.count)
-            else { return .unreadable }
+            else { return false }
             rewritten = now != head
         }
         let first = inode == nil
@@ -126,32 +160,134 @@ public struct TranscriptCursor: Equatable, Sendable {
         }
         inode = ino
 
-        guard (try? handle.seek(toOffset: offset)) != nil else { return .unreadable }
-        // ⚠️ `readToEnd()` 在**已經在檔尾**時回 nil，不是回空的 Data。
-        // 把那個 nil 當成讀取失敗的話，「檔案沒長」與「空檔案」兩種正常情況
-        // 都會變成 `.unreadable` —— 也就是把正面證據講成「沒看到」。〔兩則測試抓到〕
-        let fresh = (try? handle.readToEnd()) ?? Data()
-        // 指紋跟著長，直到 `headLength`。這一批是從 `offset` 開始的，
+        guard (try? handle.seek(toOffset: offset)) != nil else { return false }
+        begin(rewritten || first)
+        // 半行長到 `longLineOver` 之後改接在這裡；只活在這一次呼叫裡。
+        var long: LongLine?
+        // 每一段自己一個 pool：`read` 回來的緩衝區與解 JSON 的暫時物件
+        // 不可以堆到整份讀完才放（app 的一拍是一個 runloop 回合，外層的 pool 那時才排乾）。
+        var more = true
+        while more {
+            more = autoreleasepool {
+                // ⚠️ 已經在檔尾時 `read` 回 nil。那是「沒有新東西」，不是讀取失敗。
+                guard let chunk = try? handle.read(upToCount: chunkSize), !chunk.isEmpty
+                else { return false }
+                take(chunk, long: &long, line: line)
+                return true
+            }
+        }
+        // 檔尾還是半行：複製回 `partial`，下一次接上去。
+        if let long { partial = Data([UInt8](long.data)) }
+        return true
+    }
+
+    /// 超過這麼長的行不用 `Data` 接。
+    static let longLineOver = 512 * 1024
+
+    /// 收下一段：offset、指紋、半行一起往前，完整的行交出去。
+    private mutating func take(_ chunk: Data, long: inout LongLine?, line: (Data) -> Void) {
+        // 指紋跟著長，直到 `headLength`。這一段是從 `offset` 開始的，
         // 而 head 永遠是「從第 0 個 byte 起、已經拿走的那一段」的前綴。
         if head.count < Self.headLength, UInt64(head.count) == offset {
-            head.append(fresh.prefix(Self.headLength - head.count))
+            head.append(contentsOf: [UInt8](chunk.prefix(Self.headLength - head.count)))
         }
         // bytes 一旦拿走就算數，不管它是不是完整的行。
-        offset += UInt64(fresh.count)
+        offset += UInt64(chunk.count)
 
-        var buffer = partial
-        buffer.append(fresh)
-        // 只交出到**最後一個換行**為止。後面那截留在 `partial`，下一次接上去。
-        guard let lastBreak = buffer.lastIndex(of: UInt8(ascii: "\n")) else {
-            partial = buffer
-            return .advanced(lines: [], fromStart: rewritten || first)
+        var start = 0
+        while let end = Self.newline(in: chunk, from: start) {
+            let piece = chunk[(chunk.startIndex + start)..<(chunk.startIndex + end)]
+            if long == nil, partial.isEmpty {
+                // 整行都在這一段裡（絕大多數）—— 不複製。
+                if !piece.isEmpty { line(piece) }
+            } else {
+                keep(piece, long: &long)
+                if let whole = long {
+                    long = nil
+                    line(whole.data)
+                } else {
+                    line(partial)
+                    partial = Data()
+                }
+            }
+            start = end + 1
         }
-        let complete = buffer[..<lastBreak]
-        partial = Data(buffer[buffer.index(after: lastBreak)...])
+        // 後面沒有換行的那截留到下一段（或下一次讀）。
+        if start < chunk.count {
+            keep(chunk[(chunk.startIndex + start)...], long: &long)
+        }
+    }
 
-        let lines = complete
-            .split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
-            .map { String(decoding: $0, as: UTF8.self) }
-        return .advanced(lines: lines, fromStart: rewritten || first)
+    /// 把一截還沒結束的行接起來：短的放 `partial`，長了就整條搬到 `long`。
+    /// ⚠️ 兩邊都是**複製**，不留著切片 —— 那會把整段緩衝區一起留住。
+    private mutating func keep(_ piece: Data, long: inout LongLine?) {
+        if long == nil, partial.count + piece.count > Self.longLineOver {
+            long = LongLine(starting: partial)
+            partial = Data()
+        }
+        if let long {
+            long.append(piece)
+        } else {
+            partial.append(contentsOf: [UInt8](piece))
+        }
+    }
+
+    /// 下一個換行離 `chunk` 開頭幾個 byte。
+    private static func newline(in chunk: Data, from start: Int) -> Int? {
+        chunk.withUnsafeBytes { raw in
+            guard start < raw.count, let base = raw.baseAddress,
+                  let hit = memchr(base + start, 0x0A, raw.count - start)
+            else { return nil }
+            return base.distance(to: UnsafeRawPointer(hit))
+        }
+    }
+}
+
+/// 接超長行用的匿名記憶體：放掉時整塊 `munmap`，直接還給系統。
+///
+/// 〔代理量測，`swiftc -O`〕重複用 `Data.append` 接約 6 MB 的行，行程的 footprint 每條多 6 MB、
+/// 20 條到 127 MB（釋放掉的大區塊留在 libmalloc 的快取裡）；同樣的事用 `mmap` 停在 2 MB。
+/// 放在整條讀取路徑上量（合成 150 MB、各含兩條 6 MB 行的檔連讀 10 份）是 133 MB 對 9 MB。
+/// ⚠️ 這只解掉「接行」那一半；解 JSON 那一半靠 `TranscriptFacts.slimmed`。
+///
+/// `@unchecked Sendable`：只活在一次 `stream` 呼叫裡，交出去之後不再寫。
+private final class LongLine: @unchecked Sendable {
+    private var base: UnsafeMutableRawPointer
+    private var capacity: Int
+    private var count = 0
+
+    init(starting head: Data) {
+        capacity = 2 * TranscriptCursor.longLineOver
+        base = Self.map(capacity)
+        append(head)
+    }
+
+    deinit { munmap(base, capacity) }
+
+    func append(_ piece: Data) {
+        if count + piece.count > capacity {
+            var bigger = capacity
+            while count + piece.count > bigger { bigger *= 2 }
+            let moved = Self.map(bigger)
+            memcpy(moved, base, count)
+            munmap(base, capacity)
+            (base, capacity) = (moved, bigger)
+        }
+        piece.withUnsafeBytes { raw in
+            if let from = raw.baseAddress { memcpy(base + count, from, raw.count) }
+        }
+        count += piece.count
+    }
+
+    /// 目前接到的內容，**不複製**。回傳的 `Data` 活多久，這塊記憶體就留多久。
+    var data: Data {
+        Data(bytesNoCopy: base, count: count, deallocator: .custom { _, _ in _ = self })
+    }
+
+    private static func map(_ size: Int) -> UnsafeMutableRawPointer {
+        guard let p = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+              p != MAP_FAILED
+        else { fatalError("mmap \(size) bytes") }
+        return p
     }
 }

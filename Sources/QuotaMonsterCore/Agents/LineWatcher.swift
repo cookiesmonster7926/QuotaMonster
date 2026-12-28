@@ -6,11 +6,55 @@ import Foundation
 /// 不是由它自己判斷。
 public protocol LineFacts: Sendable {
     init()
-    mutating func ingest(_ lines: [String])
+    /// 餵一行的 bytes（不含換行）。回傳有沒有為它解 JSON。
+    @discardableResult mutating func ingest(lineBytes: Data) -> Bool
 }
 
 extension TranscriptFacts: LineFacts {}
 extension WorkflowJournal: LineFacts {}
+
+/// jsonl 的一行還是 bytes 的時候：先看有沒有需要的線索，有才解。
+enum JSONLine {
+    /// 這一行**有沒有可能**含有 `clues` 裡的任何一個。false 才可以跳過；寧可多解。
+    ///
+    /// 線索用 bytes 比對，所以另外認一種情況：可印的 ASCII 被寫成 `\u00XX`
+    /// （JSON 允許，`JSON.stringify` 不這樣寫）—— 那樣的行一律回 true。
+    /// `\u001b` 之類的控制字元不算。
+    static func mightContain(_ line: Data, clues: [[UInt8]]) -> Bool {
+        line.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return false }
+            let count = raw.count
+            var i = 0
+            while i < count {
+                let byte = raw[i]
+                if byte == UInt8(ascii: "\\") {
+                    if i + 4 < count, raw[i + 1] == UInt8(ascii: "u"),
+                       raw[i + 2] == UInt8(ascii: "0"), raw[i + 3] == UInt8(ascii: "0"),
+                       (UInt8(ascii: "2")...UInt8(ascii: "7")).contains(raw[i + 4]) {
+                        return true
+                    }
+                } else if byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "<") {
+                    for clue in clues
+                    where clue[0] == byte && i + clue.count <= count
+                        && memcmp(base + i, clue, clue.count) == 0 {
+                        return true
+                    }
+                }
+                i += 1
+            }
+            return false
+        }
+    }
+
+    /// 原始 bytes 直接解。解不開再寬鬆解碼一次（壞的 UTF-8 換成 U+FFFD）——
+    /// 〔實測〕`JSONSerialization` 對壞 UTF-8 整行丟錯。
+    static func object(_ line: Data) -> [String: Any]? {
+        if let d = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] { return d }
+        let repaired = Data(String(decoding: line, as: UTF8.self).utf8)
+        guard repaired != line else { return nil }
+        return (try? JSONSerialization.jsonObject(with: repaired)) as? [String: Any]
+    }
+}
 
 /// 母 transcript 的游標 + 事實。名字留著，因為它是這個 repo 先有的那一個。
 public typealias TranscriptWatcher = LineWatcher<TranscriptFacts>
@@ -68,6 +112,8 @@ public struct LineWatcher<Facts: LineFacts>: Sendable {
     /// 675 則測試**全部照樣綠**。一個只在效能上有差別的不變式，
     /// 不會有人在改壞它的當下發現。
     public private(set) var linesIngested: Int = 0
+    /// 其中為了幾行解過 JSON。只給測試用：「不相干的行不解」也只在效能上看得出來。
+    public private(set) var linesDecoded: Int = 0
 
     /// 讀掉 `url` 新增的部分，回傳「到目前為止我們知道的事實」。
     ///
@@ -83,15 +129,24 @@ public struct LineWatcher<Facts: LineFacts>: Sendable {
         var cursor = cursors[url] ?? TranscriptCursor()
         defer { cursors[url] = cursor }
 
-        guard case .advanced(let lines, let fromStart) = cursor.read(url) else {
+        var facts = knowledge[url] ?? Facts()
+        var ingested = 0
+        var decoded = 0
+        let readable = cursor.stream(
+            url,
+            // 從頭開始 ＝ 第一次看到，或它被整個重寫了。兩種都要換一份新的事實。
+            begin: { if $0 { facts = Facts() } },
+            line: {
+                ingested += 1
+                if facts.ingest(lineBytes: $0) { decoded += 1 }
+            })
+        guard readable else {
             misses[url, default: 0] += 1
             return knowledge[url] ?? Facts()
         }
         misses[url] = nil
-        // 從頭開始 ＝ 第一次看到，或它被整個重寫了。兩種都要換一份新的事實。
-        var facts = fromStart ? Facts() : (knowledge[url] ?? Facts())
-        facts.ingest(lines)
-        linesIngested += lines.count
+        linesIngested += ingested
+        linesDecoded += decoded
         knowledge[url] = facts
         return facts
     }

@@ -59,11 +59,102 @@ public struct TranscriptFacts: Equatable, Sendable {
         for l in lines { ingest(l) }
     }
 
+    /// 一行要帶著下面其中一個才可能改變事實。
+    /// ⚠️ 新增一種事實時，這張表要跟著加，否則那種行根本不會被解。
+    ///
+    /// - `"user"`／`"assistant"`：`opener`、`reply`、`user` 載體的通知
+    /// - `"tool_use"`：`toolUseIds`
+    /// - `"toolUseResult"`：同步 agent 的下場
+    /// - `<task-notification>`：`queue-operation` 載體的通知
+    private static let clues: [[UInt8]] = [
+        #""user""#, #""assistant""#, #""tool_use""#, #""toolUseResult""#, "<task-notification>",
+    ].map { Array($0.utf8) }
+
+    /// app 走的這一支：bytes 上先篩，有線索才解。
+    @discardableResult
+    public mutating func ingest(lineBytes: Data) -> Bool {
+        guard JSONLine.mightContain(lineBytes, clues: Self.clues) else { return false }
+        let parsable = lineBytes.count > Self.slimLineOver ? Self.slimmed(lineBytes) : lineBytes
+        if let d = JSONLine.object(parsable) { apply(d) }
+        return true
+    }
+
+    /// 不篩、每一行都解。app 不走這一支；測試拿它當對照組。
     public mutating func ingest(_ line: String) {
         guard let data = line.data(using: .utf8),
               let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return }
+        apply(d)
+    }
 
+    /// 超過這個長度的行，解之前先瘦身。
+    static let slimLineOver = 256 * 1024
+    /// 超長行裡，比這個長、又沒人讀的字串清成 `""`。
+    private static let slimStringOver = 4 * 1024
+
+    /// 把這份事實（連同 `opener`、`reply`）**不會讀**的長字串換成 `""`，再拿去解 JSON。
+    ///
+    /// 解 JSON 會把每一個字串複製出來，而超長行的大頭是工具輸出、檔案內容、圖片 base64。
+    /// 解超長行配出來的大區塊，放掉之後還留在 libmalloc 的快取裡。
+    /// 〔代理量測，合成 150 MB、含兩條 6 MB 的行、`swiftc -O`〕單一檔尖峰 33 → 16 MB；
+    /// 這樣的檔連讀 10 份，不瘦身一路長到 135 MB，瘦身停在 9 MB。
+    ///
+    /// 讀到的欄位只在：最外兩層（`content`、`message.content`、`toolUseResult` 的
+    /// `agentId`／`status`…）與 `message.content[i]` 的 `type`／`id`／`text`。所以可清的是
+    /// `toolUseResult` 底下的、比 block 欄位更深的、block 裡那三個以外的。
+    /// `agentId`／`status` 很短，到不了門檻。
+    /// ⚠️ **新增一種要讀的欄位時，先看它在不在可清的範圍**，在的話這裡要跟著改。
+    /// 鍵名裡有跳脫（認不出是哪一個鍵）就不清。
+    static func slimmed(_ line: Data) -> Data {
+        line.withUnsafeBytes { raw -> Data in
+            let quote = UInt8(ascii: "\""), backslash = UInt8(ascii: "\\")
+            /// 走到目前位置外面包著的容器。`key` 是這個物件最近一個鍵的範圍。
+            var open: [(isObject: Bool, key: Range<Int>, wantsKey: Bool)] = []
+            var out = Data()
+            var copied = 0
+            var i = 0
+
+            func key(_ k: Range<Int>, is name: String) -> Bool { raw[k].elementsEqual(name.utf8) }
+            /// 目前這個字串值沒有人讀嗎。
+            func isUnread() -> Bool {
+                guard let top = open.last else { return false }
+                if open[0].isObject, key(open[0].key, is: "toolUseResult") { return true }
+                if open.count >= 5 { return true }
+                return open.count == 4 && !raw[top.key].contains(backslash)
+                    && !["type", "id", "text"].contains { key(top.key, is: $0) }
+            }
+
+            while i < raw.count {
+                switch raw[i] {
+                case UInt8(ascii: "{"): open.append((true, 0..<0, true))
+                case UInt8(ascii: "["): open.append((false, 0..<0, false))
+                case UInt8(ascii: "}"), UInt8(ascii: "]"): _ = open.popLast()
+                case UInt8(ascii: ","):
+                    if let t = open.indices.last { open[t].wantsKey = open[t].isObject }
+                case quote:
+                    var end = i + 1
+                    while end < raw.count, raw[end] != quote { end += raw[end] == backslash ? 2 : 1 }
+                    // 引號沒收掉：壞掉的行，原樣交給解析器去拒絕。
+                    guard end < raw.count else { return line }
+                    if let t = open.indices.last, open[t].wantsKey {
+                        open[t].key = (i + 1)..<end
+                        open[t].wantsKey = false
+                    } else if end - i - 1 > slimStringOver, isUnread() {
+                        out.append(contentsOf: raw[copied...i])
+                        copied = end
+                    }
+                    i = end
+                default: break
+                }
+                i += 1
+            }
+            guard copied > 0 else { return line }
+            out.append(contentsOf: raw[copied...])
+            return out
+        }
+    }
+
+    private mutating func apply(_ d: [String: Any]) {
         collectToolUseIds(d)
         collectSpawn(d)
         collectNotification(d)

@@ -59,27 +59,43 @@ public struct WorkflowJournal: Equatable, Sendable {
     /// 什麼都還沒讀到。
     public init() { self.init(spawns: [], finished: []) }
 
-    /// 依檔案裡的順序餵進一批行。**解析只定義在這裡** ——
-    /// 每拍增量讀的 `WorkflowJournalWatcher` 與一次讀完的 `WorkflowJournalReader` 都走它。
+    /// 沒有 `agentId` 的行不會改變任何事。
+    private static let clues: [[UInt8]] = [Array(#""agentId""#.utf8)]
+
+    /// 依檔案裡的順序餵進一行。每拍增量讀的 `WorkflowJournalWatcher` 與一次讀完的
+    /// `WorkflowJournalReader` 都走它；**解析只定義在 `apply`**。
     ///
     /// 實測所有真實 journal 的 type 只有四種：started / result / failed / launched。
     /// `launched` 沒有 agentId，會被自然忽略。〔讀碼 2.1.302〕程式碼裡還有
     /// `restoring` / `restored` / `resumed` 三種標記行，也都沒有 agentId，同樣忽略。
+    @discardableResult
+    public mutating func ingest(lineBytes: Data) -> Bool {
+        guard JSONLine.mightContain(lineBytes, clues: Self.clues) else { return false }
+        // 壞掉的行跳過：寫到一半的殘片，Claude Code 會在下一次 append 前補一個換行
+        // 把它封成獨立的一行〔讀碼 2.1.302〕，它就以「壞掉的完整行」的樣子到這裡。
+        if let d = JSONLine.object(lineBytes) { apply(d) }
+        return true
+    }
+
+    /// 不篩、每一行都解。app 不走這一支；測試拿它當對照組。
     public mutating func ingest(_ lines: [String]) {
         for line in lines {
-            // 壞掉的行跳過：寫到一半的殘片，Claude Code 會在下一次 append 前補一個換行
-            // 把它封成獨立的一行〔讀碼 2.1.302〕，它就以「壞掉的完整行」的樣子到這裡。
-            guard let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-                  let type = d["type"] as? String,
-                  let agentId = d["agentId"] as? String
+            guard let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
             else { continue }
+            apply(d)
+        }
+    }
 
-            switch type {
-            case "started":
-                spawns.append(Spawn(agentId: agentId, phase: d["phase"] as? String))
-            case "result", "failed": finished.insert(agentId)
-            default:                 break
-            }
+    private mutating func apply(_ d: [String: Any]) {
+        guard let type = d["type"] as? String,
+              let agentId = d["agentId"] as? String
+        else { return }
+
+        switch type {
+        case "started":
+            spawns.append(Spawn(agentId: agentId, phase: d["phase"] as? String))
+        case "result", "failed": finished.insert(agentId)
+        default:                 break
         }
     }
 }
@@ -88,17 +104,21 @@ public struct WorkflowJournal: Equatable, Sendable {
 ///
 /// ⚠️ **app 每拍走的不是這一支**，是 `WorkflowJournalWatcher`（增量游標）。
 /// 這一支今天只剩解析規則的測試在用（`WorkflowJournalReaderTests`）；解析本身在
-/// `WorkflowJournal.ingest`，兩條路共用，所以那些測試守的就是 app 實際在跑的規則。
+/// `WorkflowJournal.ingest(lineBytes:)`，兩條路共用，所以那些測試守的就是 app 實際在跑的規則。
 /// 兩者差在最後一行：這一支連**沒有換行結尾**的最後一行也試著解析，
 /// 游標則要等到換行才交出那一行（〔實測 2026-10-19〕117/117 個真實 journal 以換行結尾）。
 public struct WorkflowJournalReader: Sendable {
     public init() {}
 
-    public func read(_ url: URL) -> WorkflowJournal {
+    public func read(_ url: URL, chunkSize: Int = TranscriptCursor.defaultChunkSize) -> WorkflowJournal {
         var journal = WorkflowJournal()
-        guard let data = try? Data(contentsOf: url) else { return journal }
-        journal.ingest(data.split(separator: UInt8(ascii: "\n"))
-            .map { String(decoding: $0, as: UTF8.self) })
+        var cursor = TranscriptCursor()
+        guard cursor.stream(url, chunkSize: chunkSize, begin: { _ in },
+                            line: { journal.ingest(lineBytes: $0) })
+        else { return journal }
+        if !cursor.unterminatedTail.isEmpty {
+            journal.ingest(lineBytes: cursor.unterminatedTail)
+        }
         return journal
     }
 }
