@@ -92,6 +92,43 @@ struct ProjectMemoryTests {
         #expect(resolver.remembered == [Self.lane: Self.alpha])
     }
 
+    @Test(".git 檔讀不到：用記住的那筆，不蓋掉")
+    func anUnreadableGitFileDoesNotEraseTheMemory() {
+        let memory = Self.memory(of: [Self.lane, Self.lane + "/src"], on: Self.before())
+        let disk = Self.before()
+        disk.directory(Self.lane + "/src")
+        disk.unreadable = [Self.lane + "/.git"]
+        var resolver = Self.resolver(disk, memory)
+        let grouping = resolver.grouping(of: [Self.lane, Self.lane + "/src"])
+        #expect(grouping.id(of: Self.lane) == Self.alpha)
+        #expect(grouping.id(of: Self.lane + "/src") == Self.alpha)
+        #expect(resolver.remembered == memory)
+    }
+
+    @Test(".git 檔讀不到又沒記過：這次照舊算那一層自己，但不記")
+    func anUnreadableGitFileIsNotRemembered() {
+        let disk = Self.before()
+        disk.unreadable = [Self.lane + "/.git"]
+        var resolver = Self.resolver(disk)
+        let project = resolver.project(for: Self.lane)
+        let confirmed = resolver.isInGit(Self.lane)
+        // 刪掉的工作樹：往前半段找，撞到的是同一個讀不到的檔。
+        let inner = resolver.project(for: Self.lane + "/.claude/worktrees/gone")
+        #expect(project.id == Self.lane)
+        #expect(confirmed)
+        #expect(inner.id == Self.lane)
+        #expect(resolver.remembered.isEmpty)
+    }
+
+    @Test("讀得到但看不懂的 .git 檔：照舊以磁碟為準，連記憶一起更新")
+    func aMeaninglessGitFileStillUpdatesTheMemory() {
+        let disk = Disk()
+        disk.file(Self.lane + "/.git", "")
+        var resolver = Self.resolver(disk, [Self.lane: Self.alpha])
+        #expect(resolver.project(for: Self.lane).id == Self.lane)
+        #expect(resolver.remembered == [Self.lane: Self.lane])
+    }
+
     @Test("退路的結果不存")
     func fallbacksAreNotRemembered() {
         let plain = "/demo/home/work/plain"
@@ -268,6 +305,28 @@ struct ProjectMemoryTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: s.store.path)
         _ = try await TokenUsageUpdater.update(projects: s.projects, store: s.store)
         #expect(try s.attribute(s.store, .posixPermissions) == 0o700)
+    }
+
+    @Test("真的磁碟：.git 一時讀不到，projects.json 原本那筆不動")
+    func realUnreadableGitFile() throws {
+        let s = try Sandbox(); defer { s.remove() }
+        let fm = FileManager.default
+        let base = s.root.path
+        let admin = base + "/alpha/.git/worktrees/lane"
+        try fm.createDirectory(atPath: admin, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: base + "/lane", withIntermediateDirectories: true)
+        try "../..\n".write(toFile: admin + "/commondir", atomically: true, encoding: .utf8)
+        try "gitdir: \(admin)\n".write(toFile: base + "/lane/.git", atomically: true, encoding: .utf8)
+        let cwd = base + "/lane"
+        func group() -> ProjectGrouping {
+            ProjectMemory.grouping(of: [cwd], home: Self.home, store: s.store,
+                                   projects: s.projects).grouping
+        }
+        #expect(group().id(of: cwd) == base + "/alpha")
+        let saved = try Data(contentsOf: s.file)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: cwd + "/.git")
+        #expect(group().id(of: cwd) == base + "/alpha")
+        #expect(try Data(contentsOf: s.file) == saved)
     }
 
     @Test("真的磁碟：工作樹做完刪掉，歷史還在主 repo")

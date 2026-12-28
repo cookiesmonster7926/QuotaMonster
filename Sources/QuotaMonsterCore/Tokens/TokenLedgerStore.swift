@@ -104,6 +104,19 @@ struct TokenLedgerStore {
         }
     }
 
+    /// 掃描前先試寫：存不了的話整份掃完也是白做，下一輪又從頭。
+    /// 擋得住不能寫與完全沒空間；只剩一點點空間、帳本寫不下的情形試不出來。
+    func checkWritable() throws {
+        // 帳本在的話要能追加。
+        if access(ledger.path, W_OK) != 0, errno != ENOENT {
+            throw TokenStoreError.io("ledger: \(Self.reason())")
+        }
+        // 名字以 `progressName` 開頭：中途被砍掉留下來，資料夾仍認得是自己的。
+        let probe = directory.appendingPathComponent("\(Self.progressName).probe")
+        try replace(probe, with: Data(count: 4096))
+        unlink(probe.path)
+    }
+
     // MARK: - 帳本
 
     struct Loaded {
@@ -274,7 +287,7 @@ struct TokenLedgerStore {
         }
         func optional(_ i: Int) -> String? { text[i].isEmpty ? nil : unescaped(i) }
         guard !text[0].isEmpty, !text[1].isEmpty,
-              let millis = Int64(text[2]), millis.magnitude < 100_000_000_000_000,
+              let millis = Int64(text[2]), millis.magnitude < TokenLineParser.maxMillis,
               text[5] == "0" || text[5] == "1",
               let input = count(6), let creation = count(7), let read = count(8), let output = count(9)
         else { return nil }
@@ -361,12 +374,18 @@ struct TokenLedgerStore {
     }
 
     /// 把檔案另存成 `<原名>.<kind>`（已經有就加序號，不覆寫），回傳新檔名。
+    /// 只複製（`moving` false）而已經有內容相同的備份時不再複製，回傳那一份的檔名：
+    /// 原檔一直換不掉的話，不這樣每一輪多一份。
     func keep(_ url: URL, as kind: String, moving: Bool) throws -> String {
         let fm = FileManager.default
         let base = "\(url.lastPathComponent).\(kind)"
         var name = base
         var n = 0
         while fm.fileExists(atPath: directory.appendingPathComponent(name).path) {
+            if !moving, fm.contentsEqual(atPath: url.path,
+                                         andPath: directory.appendingPathComponent(name).path) {
+                return name
+            }
             n += 1
             name = "\(base)-\(n)"
         }

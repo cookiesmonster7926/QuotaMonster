@@ -35,7 +35,7 @@ public enum ProjectEntry: Equatable, Sendable { case directory, file }
 public struct ProjectFileSystem: Sendable {
     /// nil ＝ 那裡沒有東西（或看不到）。
     public var entry: @Sendable (String) -> ProjectEntry?
-    /// 讀一個小文字檔；讀不到是 nil。
+    /// 讀一個小文字檔；打不開或讀不出來是 nil。讀到了但是空的、不是文字，是空字串。
     public var text: @Sendable (String) -> String?
 
     public init(entry: @escaping @Sendable (String) -> ProjectEntry?,
@@ -55,8 +55,13 @@ public struct ProjectFileSystem: Sendable {
             // 只讀開頭：這裡要的兩種檔都只有一行路徑。
             guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
             defer { try? handle.close() }
-            guard let data = try? handle.read(upToCount: 4096) else { return nil }
-            return String(data: data, encoding: .utf8)
+            do {
+                // 空檔讀出來是 nil，不是錯誤。
+                let data = try handle.read(upToCount: 4096) ?? Data()
+                return String(data: data, encoding: .utf8) ?? ""
+            } catch {
+                return nil
+            }
         })
 }
 
@@ -75,6 +80,8 @@ public struct ProjectResolver: Sendable {
         let id: String
         /// `id` 是磁碟上的 git 資訊確認過的。
         let isInGit: Bool
+        /// false ＝ 這次有東西讀不到，不可以寫進記憶。
+        var isRecordable = true
     }
 
     private let home: String
@@ -150,7 +157,7 @@ public struct ProjectResolver: Sendable {
         let location = locate(cwd)
         known[cwd] = location
         // 退路的結果不記，也不拿它去蓋掉以前確認過的：刪掉的工作樹可能又被寫出一個空殼資料夾。
-        if location.isInGit { remembered[Self.normalized(cwd)] = location.id }
+        if location.isInGit, location.isRecordable { remembered[Self.normalized(cwd)] = location.id }
         return location
     }
 
@@ -167,25 +174,30 @@ public struct ProjectResolver: Sendable {
             if !prefix.isEmpty, prefix != home {
                 // 前半段也不在了就停在這裡，不往上併到別的 repo。
                 guard fileSystem.entry(prefix) != nil,
-                      let repository = repository(containing: prefix)
+                      let found = location(containing: prefix, for: path)
                 else { return Location(id: prefix, isInGit: false) }
-                return Location(id: repository, isInGit: true)
+                return found
             }
         }
         // 路徑不在了也走同一條：往上自然會走到還存在的祖先。
-        guard let repository = repository(containing: path)
-        else { return Location(id: path, isInGit: false) }
-        return Location(id: repository, isInGit: true)
+        return location(containing: path, for: path) ?? Location(id: path, isInGit: false)
     }
 
-    /// 往上找 `.git`。到家目錄或根目錄就停：家目錄本身是 repo 也不算專案。
-    private func repository(containing path: String) -> String? {
+    /// 往上找 `.git`。到家目錄或根目錄就停：家目錄本身是 repo 也不算專案。nil ＝ 沒找到。
+    /// `cwd` 是正在問的那一個，`.git` 讀不到時拿它查記憶。
+    private func location(containing path: String, for cwd: String) -> Location? {
         var directory = path
         // `count > 1`：停在 "/"；就算進來的是相對路徑，走到空字串也會停。
         while directory != home, directory.count > 1 {
             switch fileSystem.entry(directory + "/.git") {
-            case .directory: return directory
-            case .file: return mainRepository(of: directory)
+            case .directory: return Location(id: directory, isInGit: true)
+            case .file:
+                guard let contents = fileSystem.text(directory + "/.git") else {
+                    // 讀不到不是「磁碟說它自己就是專案」：用記住的，沒記過才算這一層，都不寫回。
+                    return Location(id: remembered[cwd] ?? directory, isInGit: true,
+                                    isRecordable: false)
+                }
+                return Location(id: mainRepository(of: directory, gitFile: contents), isInGit: true)
             case nil: directory = Self.parent(directory)
             }
         }
@@ -194,9 +206,9 @@ public struct ProjectResolver: Sendable {
 
     /// `.git` 是檔案：照 `gitdir:` 與它的 `commondir` 找回主 repo。
     /// 找不回去（子模組、分開放的 git 資料夾、看不懂的內容）就是這一層自己。
-    private func mainRepository(of directory: String) -> String {
+    private func mainRepository(of directory: String, gitFile: String) -> String {
         let marker = "gitdir:"
-        guard let line = firstLine(directory + "/.git"), line.hasPrefix(marker) else { return directory }
+        guard let line = Self.firstLine(of: gitFile), line.hasPrefix(marker) else { return directory }
         let target = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
         let gitDirectory = Self.absolute(target, from: directory)
 
@@ -215,7 +227,11 @@ public struct ProjectResolver: Sendable {
     }
 
     private func firstLine(_ path: String) -> String? {
-        fileSystem.text(path)?.split(whereSeparator: \.isNewline).first.map(String.init)
+        fileSystem.text(path).flatMap(Self.firstLine(of:))
+    }
+
+    private static func firstLine(of text: String) -> String? {
+        text.split(whereSeparator: \.isNewline).first.map(String.init)
     }
 
     private static func parent(_ path: String) -> String {

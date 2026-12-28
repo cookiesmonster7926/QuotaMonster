@@ -112,6 +112,21 @@ struct TokenLineParserTests {
         #expect(r.timestampMillis == Int64((expected * 1000).rounded()))
     }
 
+    @Test("時間超出帳本收得下的範圍 ＝ 壞時間戳", arguments: [
+        "5138-11-16T09:46:40.000Z", "9999-12-31T23:59:59.999Z",
+    ])
+    func timestampsBeyondTheLedger(_ raw: String) {
+        #expect(Self.skip(Self.line(timestamp: raw)) == .badTimestamp)
+    }
+
+    @Test("解析收的最後一毫秒，帳本讀得回來")
+    func theLastAcceptedInstantRoundTrips() throws {
+        let line = Self.line(timestamp: "5138-11-16T09:46:39.999Z")
+        let r = try #require(TokenLineParser.parse(line, isSubagent: false).record)
+        #expect(r.timestampMillis == 99_999_999_999_999)
+        #expect(TokenLedgerStore.decode(TokenLedgerStore.encode(r).dropLast()) == r)
+    }
+
     @Test("沒有小數秒、或小數超過三位也讀得到")
     func fractionLengths() {
         func millis(_ raw: String) -> Int64? {
