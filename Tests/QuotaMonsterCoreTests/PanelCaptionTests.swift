@@ -68,7 +68,7 @@ struct PanelCaptionTests {
         }
         let s = PanelSections([row("a", .idle, needs: true), row("b", .busy), row("c", .busy),
                                row("d", .idle), row("e", .idle), row("f", .idle)])
-        #expect(PanelCaption.totals(s) == "1 需要你 · 2 執行 · 3 閒置")
+        #expect(PanelCaption.totals(s) == "1 等你 · 2 執行 · 0 可以看 · 3 閒置")
     }
 
     @Test("超過三天沒動的後半句：0 個就不寫，不知道的不計入")

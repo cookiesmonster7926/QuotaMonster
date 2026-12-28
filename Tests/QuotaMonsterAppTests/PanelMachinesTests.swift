@@ -232,8 +232,8 @@ struct PanelMachinesTests {
         state.open(with: [finished])
         state.synthetic = [finished]
         let m = SessionListModel(store: s, state: state)
-        #expect(m.sections.needsYou.count == 2)
-        #expect(m.sections.needsYou.last?.id == finished.id)
+        #expect(m.sections.needsYou.count == 1)
+        #expect(m.sections.look.map(\.id) == [finished.id])
     }
 
     // ── 計數 ───────────────────────────────────────────────────

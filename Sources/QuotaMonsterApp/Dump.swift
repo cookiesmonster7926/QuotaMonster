@@ -272,6 +272,11 @@ enum Dump {
         print("標題     " + ["decide", "look", "noNeed", "—"].map {
             "\($0) \(headlineCounts[$0, default: 0])"
         }.joined(separator: " · ") + "（其中 \(hidden) 個忙碌中、不畫）")
+        // 分區與面板同一支。⚠️ 這裡沒有完成標記，所以「可以看」只含寫了標記的那幾列。
+        print("分區     " + PanelCaption.totals(PanelSections(live.map {
+            PanelRowSummary($0, finish: nil, headline: headlines[$0.session.sessionId],
+                            idleSeconds: nil)
+        })))
         switch rex {
         case nil:
             print("Rex      Rex 掃描已在偏好設定關閉（沒有 pane 狀態；標成 Rex 的只靠父行程鏈）")

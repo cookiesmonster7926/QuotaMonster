@@ -88,10 +88,10 @@ struct MainSection {
     init(kind: Kind, model: SessionListModel) {
         switch kind {
         case .needsYou:
-            title = PanelCaption.needsYou
+            title = PanelCaption.combinedTitle(model.sections)
             tint = .orange
             note = model.newlyAppeared
-            items = model.rows(in: model.sections.needsYou)
+            items = model.rows(in: model.sections.needsYou + model.sections.look)
         case .running:
             title = PanelCaption.running
             tint = .secondary

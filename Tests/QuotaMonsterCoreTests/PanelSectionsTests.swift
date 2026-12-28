@@ -32,12 +32,13 @@ struct PanelSectionsTests {
         #expect(s.running.isEmpty && s.idle.isEmpty)
     }
 
-    @Test("headline 要你決定或要你看、而且沒在跑 → 第一區",
+    @Test("沒在跑時：headline 要你決定 → 等你；要你看 → 可以看",
           arguments: [SessionRowStatus.idle, .finished(finish)])
     func headlineGoesFirst(status: SessionRowStatus) {
         let s = PanelSections([row("d", status, headline: Self.decide),
                                row("l", status, headline: Self.look)])
-        #expect(ids(s.needsYou) == ["d", "l"])
+        #expect(ids(s.needsYou) == ["d"])
+        #expect(ids(s.look) == ["l"])
     }
 
     // ── 回合已經停了、註冊表卻還報在跑 ─────────────────────────
@@ -115,7 +116,7 @@ struct PanelSectionsTests {
     func staleNoNeedDoesNotExempt() {
         let old = TurnHeadline(kind: .noNeed, text: "丙", turn: .movedOn)
         let s = PanelSections([row("done", .finished(Self.finish), headline: old)])
-        #expect(ids(s.needsYou) == ["done"])
+        #expect(ids(s.look) == ["done"])
     }
 
     /// 回合還沒確定停下來、而且在跑：手上那句是上一輪的。
@@ -136,7 +137,7 @@ struct PanelSectionsTests {
     }
 
     /// 完成標記還在＝剛講完、之後沒有再動過。收進閒置區（預設收合）就看不到了。
-    @Test("帶完成標記的列歸「需要你」，排在在等你與 headline 的列之後")
+    @Test("帶完成標記、沒寫標記的列歸「可以看」，排在寫了「需要你看」的之後")
     func finishedNeedsYou() {
         let s = PanelSections([
             row("done1", .finished(Self.finish)),
@@ -149,7 +150,8 @@ struct PanelSectionsTests {
             row("idle", .idle),
         ])
         // `done2` 第一行寫明「不需要你」：不進這一區。
-        #expect(ids(s.needsYou) == ["wait", "ask", "doneAsk", "done1"])
+        #expect(ids(s.needsYou) == ["wait", "ask"])
+        #expect(ids(s.look) == ["doneAsk", "done1"])
         #expect(ids(s.running) == ["run1", "run2"])
         #expect(ids(s.idle) == ["done2", "idle"])
         #expect(s.idleSummary.total == 2)
@@ -161,7 +163,8 @@ struct PanelSectionsTests {
             row("z", .busy), row("y", .idle, idle: 9 * Self.day), row("x", needsHuman: true),
             row("w", .busy), row("v", .idle, idle: 0), row("u", headline: Self.look),
         ])
-        #expect(ids(s.needsYou) == ["x", "u"])
+        #expect(ids(s.needsYou) == ["x"])
+        #expect(ids(s.look) == ["u"])
         #expect(ids(s.running) == ["z", "w"])
         #expect(ids(s.idle) == ["y", "v"])
     }
@@ -206,7 +209,7 @@ struct PanelSectionsTests {
         // 完成標記壓過註冊表的 busy（`SessionRowStatus`）
         let done = PanelRowSummary(live(.busy), finish: Self.finish,
                                    headline: Self.look, idleSeconds: 1)
-        #expect(ids(PanelSections([done]).needsYou) == ["s1"])
+        #expect(ids(PanelSections([done]).look) == ["s1"])
     }
 }
 
@@ -234,21 +237,24 @@ struct PanelSectionsFreezeTests {
         var freeze = PanelSectionsFreeze()
         let first = freeze.sections(for: [row("done", done), row("wait", .idle, needsHuman: true),
                                           row("run", .busy)])
-        #expect(ids(first.needsYou) == ["wait", "done"])
+        #expect(ids(first.needsYou) == ["wait"])
+        #expect(ids(first.look) == ["done"])
         let later = freeze.sections(for: [row("done", .idle), row("wait", .idle, needsHuman: true),
                                           row("run", done)])
-        #expect(ids(later.needsYou) == ["wait", "done"])
+        #expect(ids(later.look) == ["done"])
         #expect(ids(later.running) == ["run"])
     }
 
     /// 插到剛完成的列前面，會把它們從手指下移走。
-    @Test("中途出現的等你列排在整區最後，不插到剛完成的列前面")
-    func newAskerGoesToTheEnd() {
+    @Test("中途出現的可以看列排在整區最後，不插到剛完成的列前面")
+    func newLookerGoesToTheEnd() {
         let done = SessionRowStatus.finished(PanelSectionsTests.finish)
+        let look = PanelRowSummary(id: "new", status: .idle, needsHuman: false,
+                                   headline: PanelSectionsTests.look, idleSeconds: 0)
         var freeze = PanelSectionsFreeze()
         _ = freeze.sections(for: [row("done", done)])
-        let later = freeze.sections(for: [row("new", .idle, needsHuman: true), row("done", done)])
-        #expect(ids(later.needsYou) == ["done", "new"])
+        let later = freeze.sections(for: [look, row("done", done)])
+        #expect(ids(later.look) == ["done", "new"])
     }
 
     @Test("狀態變了、輸入順序也變了：區與順序不動，內容是新的")

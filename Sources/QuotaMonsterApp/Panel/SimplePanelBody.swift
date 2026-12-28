@@ -220,12 +220,7 @@ struct SimplePanelBody: View {
         }
     }
 
-    private var sessionLine: String {
-        let running = counts.running.count, idle = counts.idle.count
-        let needsYou = counts.needsYou.count
-        return "\(running + idle + needsYou) 個 session · \(running) 執行 · \(idle) 閒置 · "
-            + "\(needsYou) 需要你"
-    }
+    private var sessionLine: String { PanelCaption.simpleLine(counts) }
 
     private var agentLine: String {
         let total = store.runningAgents

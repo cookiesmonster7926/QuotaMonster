@@ -112,7 +112,7 @@ struct PanelView: View {
 
     private func header(_ model: SessionListModel) -> some View {
         // ⚠️ 與下面的區同一套分區規則，但**不凍結**（見 `SessionListModel.current`）。
-        let needsYou = model.current.needsYou.count
+        let needsYou = model.current.waitingCount
         return HStack(alignment: .center, spacing: 10) {
             Image(systemName: "chart.bar.doc.horizontal")
                 .font(.system(size: 13, weight: .semibold))
@@ -395,8 +395,9 @@ struct PanelView: View {
         VStack(spacing: 0) {
             HStack {
                 Text("工作階段 SESSIONS").sectionLabel()
-                // 「需要你」區是空的就沒有區標可以掛。寫在這裡：不加一行，下面的列不位移。
-                if model.sections.needsYou.isEmpty, let note = model.newlyAppeared {
+                // 「等你」那一塊是空的就沒有區標可以掛。寫在這裡：不加一行，下面的列不位移。
+                if model.sections.needsYou.isEmpty, model.sections.look.isEmpty,
+                   let note = model.newlyAppeared {
                     NewlyAppearedNote(text: note)
                 }
                 Spacer()

@@ -272,16 +272,16 @@ final class StatusItemController {
             return PanelRowSummary(s, finish: store.finishes[id],
                                    headline: store.headlines[id], idleSeconds: nil)
         }
-        let replies = GlyphTooltip.repliesToRead(rows)
+        let replies = GlyphTooltip.replies(rows)
         guard let accounts = store.accountBoard?.accounts, accounts.count > 1 else {
-            return GlyphTooltip.text(state, repliesToRead: replies)
+            return GlyphTooltip.text(state, replies: replies)
         }
         // 兩個以上帳號：每個一行，session 的那幾段自己一行。
         let activity = GlyphState(fiveHourRemaining: nil, sevenDayRemaining: nil,
                                   runningAgents: state.runningAgents,
                                   blockedSessions: state.blockedSessions,
                                   exhausted: false, freshness: .live)
-        return (accounts.map(accountLine) + [GlyphTooltip.text(activity, repliesToRead: replies)])
+        return (accounts.map(accountLine) + [GlyphTooltip.text(activity, replies: replies)])
             .joined(separator: "\n")
     }
 

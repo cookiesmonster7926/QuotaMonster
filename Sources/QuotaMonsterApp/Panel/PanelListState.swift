@@ -181,7 +181,8 @@ struct SessionListModel {
 
     /// 清單每一區的高度。
     var lists: PanelListLayout.Lists {
-        PanelListLayout.lists(needsYou: rows(in: sections.needsYou).map(\.shape),
+        // 「可以看」暫時跟「等你」畫在同一塊（`MainSection`），高度要一起算。
+        PanelListLayout.lists(needsYou: rows(in: sections.needsYou + sections.look).map(\.shape),
                               running: rows(in: sections.running).map(\.shape),
                               idleCount: sections.idle.count,
                               idleExpanded: idleExpanded)

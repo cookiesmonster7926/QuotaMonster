@@ -3,7 +3,8 @@ import Foundation
 /// 分區清單上的字。畫法在 App 層，「寫什麼」在這裡。
 public enum PanelCaption {
 
-    public static let needsYou = "需要你"
+    public static let needsYou = "等你"
+    public static let look = "可以看"
     public static let running = "執行中"
     public static let idle = "閒置"
     /// 在等你的列，header 右側取代 IDLE 的那三個字。
@@ -33,10 +34,10 @@ public enum PanelCaption {
         }
     }
 
-    /// 清單區標右側那一行。
+    /// 清單區標右側那一行。各區的數字含釘選的列。
     public static func totals(_ sections: PanelSections) -> String {
-        "\(sections.needsYou.count) 需要你 · \(sections.running.count) 執行 · "
-            + "\(sections.idle.count) 閒置"
+        "\(sections.waitingCount) \(needsYou) · \(sections.runningCount) 執行 · "
+            + "\(sections.lookCount) \(look) · \(sections.idleCount) \(idle)"
     }
 
     /// 清單底下那一行。nil ＝ 沒有東西在下面。
@@ -44,14 +45,14 @@ public enum PanelCaption {
         hidden > 0 ? "還有 \(hidden) 個在下面 ▾" : nil
     }
 
-    /// 「需要你」區標旁的小字。nil ＝ 不畫。
+    /// 「等你」區標旁的小字。nil ＝ 不畫。
     ///
     /// 表頭與總計行的數字（`current`）不凍結；區裡有哪幾列（`shown`）在面板開著時不動。
-    /// 現在要你、但區裡沒有的那幾列用這幾個字說明。
+    /// 現在等你、但「等你」區與釘選區都看不到的那幾列用這幾個字說明。
     /// ⚠️ 比的是 id，不是兩邊的數量 —— 一進一出的時候數量相同。
     public static func newlyAppeared(current: PanelSections, shown: PanelSections) -> String? {
-        let listed = Set(shown.needsYou.map(\.id))
-        let missing = current.needsYou.count { !listed.contains($0.id) }
+        let listed = Set((shown.needsYou + shown.pinned).map(\.id))
+        let missing = current.waiting.count { !listed.contains($0.id) }
         return missing > 0 ? "＋\(missing) 個剛出現" : nil
     }
 
@@ -111,5 +112,23 @@ extension ContextGauge {
         PanelCells(tokens: tokenLabel ?? "",
                    separator: tokenLabel != nil && windowLabel != nil ? "/" : "",
                    window: windowLabel ?? "")
+    }
+}
+
+extension PanelCaption {
+    /// 簡易版面的 session 那一行。
+    public static func simpleLine(_ sections: PanelSections) -> String {
+        let total = sections.waitingCount + sections.lookCount
+            + sections.runningCount + sections.idleCount
+        let line = "\(total) 個 session · \(sections.runningCount) 執行 · "
+            + "\(sections.idleCount) \(idle) · \(sections.waitingCount) \(needsYou)"
+        return sections.lookCount > 0 ? "\(line) · \(sections.lookCount) \(look)" : line
+    }
+
+    /// 完整版面現在把「等你」與「可以看」畫在同一塊；區標照裡面實際有什麼寫。
+    /// 兩區分開畫之後這一支就可以拿掉。
+    public static func combinedTitle(_ sections: PanelSections) -> String {
+        if sections.look.isEmpty { return needsYou }
+        return sections.needsYou.isEmpty ? look : "\(needsYou)・\(look)"
     }
 }
