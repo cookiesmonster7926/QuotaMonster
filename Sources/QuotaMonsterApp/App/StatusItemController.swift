@@ -18,7 +18,7 @@ extension NSStatusItem: StatusButtonHost {
 final class StatusItemController {
 
     private let item: any StatusButtonHost
-    private let popover = NSPopover()
+    private let popover: NSPopover
     private let panel: NSHostingController<PanelView>
     private let store: DataStore
     /// 清單的展開與凍結 —— 只活在「面板開著」這段時間。
@@ -42,9 +42,18 @@ final class StatusItemController {
         didSet { panel.rootView.usage = panelUsage }
     }
 
-    /// - Parameter host: 只有測試會給。正式路徑一律是 nil ＝ 在選單列建一個。
-    init(store: DataStore, host: (any StatusButtonHost)? = nil) {
+    /// 面板列上的工單進度。同樣是 `MainShell` 接好才有。
+    var panelTickets: PanelTicketsModel? {
+        didSet { listState.tickets = panelTickets }
+    }
+
+    /// - Parameters:
+    ///   - host: 只有測試會給。正式路徑一律是 nil ＝ 在選單列建一個。
+    ///   - popover: 只有測試會給，拿來看有沒有被叫去關。
+    init(store: DataStore, host: (any StatusButtonHost)? = nil,
+         popover: NSPopover = NSPopover()) {
         self.store = store
+        self.popover = popover
         panel = NSHostingController(rootView: PanelView(store: store, listState: listState))
         // ⚠️ 固定寬度，**絕不使用 .variableLength**。
         // 寬度會變的 status item 會在每次 agent 開始或結束時推動選單列上所有鄰居。
@@ -82,6 +91,13 @@ final class StatusItemController {
             store.openMainWindow?(.usage)
         }
 
+        // 按本機的一列：跳過去、收起 popover。
+        // ⚠️ 先跳再收是**推論**：協作式轉移（`yieldActivation`）要趁自己還在前景。沒有實機驗證。
+        panel.rootView.jump = SessionJump { [weak self] pid in
+            SessionActivator.activate(pid: pid)
+            self?.popover.performClose(nil)
+        }
+
         Self.unfreezeOnClose(of: popover, listState: listState)
         followPopover()
 
@@ -92,7 +108,8 @@ final class StatusItemController {
         checkWidthGuard()
     }
 
-    /// 面板開、關告訴用量段。掛在通知上的理由同 `unfreezeOnClose`。
+    /// 面板開、關告訴用量段；關也告訴工單進度（開在 `prepareToShow`，量尺寸之前）。
+    /// 掛在通知上的理由同 `unfreezeOnClose`。
     private func followPopover() {
         let center = NotificationCenter.default
         center.addObserver(forName: NSPopover.willShowNotification, object: popover,
@@ -101,7 +118,10 @@ final class StatusItemController {
         }
         center.addObserver(forName: NSPopover.didCloseNotification, object: popover,
                            queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.panelUsage?.close() }
+            MainActor.assumeIsolated {
+                self?.panelUsage?.close()
+                self?.panelTickets?.close()
+            }
         }
     }
 
@@ -340,6 +360,8 @@ final class StatusItemController {
     var probePopover: NSPopover { popover }
     var probeHosting: NSHostingController<PanelView> { panel }
     var probeScreen: NSScreen? { currentScreen }
+    /// 只給測試：拿出貨的那一份清單狀態走展開路徑。
+    var probeListState: PanelListState { listState }
 
     @objc private func togglePanel() {
         guard let button = item.statusButton else { return }
@@ -362,6 +384,8 @@ final class StatusItemController {
                               panel: NSHostingController<PanelView>,
                               visibleHeight: CGFloat?) -> NSSize {
         store.refresh()
+        // 進度那一行佔高度：要在量之前填好。
+        listState.tickets?.open()
         listState.open(with: store.sessionListItems, in: store)
         return fit(panel, visibleHeight: visibleHeight)
     }

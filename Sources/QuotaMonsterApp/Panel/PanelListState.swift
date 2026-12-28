@@ -18,7 +18,7 @@ struct SessionListItem {
     /// 電腦名。只有清單上超過一台電腦時才有。
     var machine: String? = nil
     let idleSeconds: TimeInterval?
-    /// 工單進度。nil ＝ 那一行不畫；真資料目前沒有來源，一律 nil。
+    /// 工單進度。nil ＝ 那一行不畫。真資料由 `SessionListModel` 從 `PanelTicketsModel` 填。
     var tickets: RowTicketProgress? = nil
     /// 設定目錄（`DataStore.sessionConfigDirs`），釘的時候一起記。nil ＝ 不知道。
     var configDir: String? = nil
@@ -108,6 +108,9 @@ final class PanelListState {
 
     /// 只給 `--render-panel --demo-sections`：用這一份**合成**的列，不讀 `DataStore`。
     var synthetic: [SessionListItem]?
+
+    /// 列上工單進度的來源。nil ＝ 沒接上，列上的進度照原本的（合成資料自己帶）。
+    var tickets: PanelTicketsModel?
 
     /// **只給合成資料**（`synthetic`、`--demo-sections`、測試）。
     /// 真資料的那一份在 `DataStore.pinBoard`，這裡不存。
@@ -239,9 +242,14 @@ struct SessionListModel {
     @MainActor
     init(store: DataStore, state: PanelListState) {
         let board = store.machineBoard
-        (items, remote) = store.taggingMachines(
+        var (local, others) = store.taggingMachines(
             store.taggingAccounts(state.synthetic ?? store.sessionListItems),
             board.sessions, board: board)
+        // 釘選列與一般列都讀這一格，只在這裡填。別台電腦的列沒有。
+        if let tickets = state.tickets {
+            for i in local.indices { local[i].tickets = tickets.progress[local[i].id] }
+        }
+        (items, remote) = (local, others)
         let summaries = state.summaries(items, in: store) + remote.map(\.row.summary)
         sections = state.sections(summaries: summaries)
         current = PanelSections(summaries)

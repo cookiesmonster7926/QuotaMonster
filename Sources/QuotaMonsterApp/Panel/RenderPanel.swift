@@ -270,8 +270,11 @@ enum RenderPanel {
         let cap = PanelFit.cap(visibleHeight: visible)
         let usage = usageSection(store, arguments: arguments, synthetic: synthetic != nil)
         func panel(maxHeight: CGFloat?, offscreen: Bool) -> PanelView {
-            PanelView(store: store, listState: listState, offscreen: offscreen,
-                      maxHeight: maxHeight, usage: usage)
+            var view = PanelView(store: store, listState: listState, offscreen: offscreen,
+                                 maxHeight: maxHeight, usage: usage)
+            // 跟出貨的面板一樣接上（`--demo-hover` 才看得到滑過的底色）；圖沒有人按。
+            view.jump = SessionJump { _ in }
+            return view
         }
         // 自然高度用出貨的那個版本（清單是 `ScrollView`）量。
         let natural = NSHostingController(rootView: panel(maxHeight: nil, offscreen: false))

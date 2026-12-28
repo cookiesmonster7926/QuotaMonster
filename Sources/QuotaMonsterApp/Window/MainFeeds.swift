@@ -36,6 +36,8 @@ final class MainFeeds {
     private var boardViewers: Set<Viewer> = []
     /// `usage.onChange` 只有一格，要聽的人都登記在這裡；同一個人再登記蓋掉前一次。
     private var usageListeners: [Viewer: @MainActor () -> Void] = [:]
+    /// `board.onChange` 同上。
+    private var boardListeners: [Viewer: @MainActor () -> Void] = [:]
 
     init(usage: UsageLedgerMonitor<UsageBook>, board: BoardMonitor, homeFolderName: String,
          grouping: ProjectGroupingSetting, now: @escaping () -> Date = { Date() }) {
@@ -48,6 +50,15 @@ final class MainFeeds {
             guard let self else { return }
             for listener in self.usageListeners.values { listener() }
         }
+        board.onChange = { [weak self] _ in
+            guard let self else { return }
+            for listener in self.boardListeners.values { listener() }
+        }
+    }
+
+    /// 看板同步完一輪時叫。
+    func onBoardChange(by viewer: Viewer, _ action: @escaping @MainActor () -> Void) {
+        boardListeners[viewer] = action
     }
 
     /// 用量的狀態換了的時候叫。

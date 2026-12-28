@@ -87,7 +87,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         self.sounds = sounds
         super.init()
         feeds.onUsageChange(by: .window) { [weak self] in self?.showUsage() }
-        feeds.board.onChange = { [weak self] _ in self?.boardChanged() }
+        feeds.onBoardChange(by: .window) { [weak self] in self?.boardChanged() }
         // 建構的時候監看器還沒開始：存好的歸類第一輪就用得到。
         followPreferences()
     }

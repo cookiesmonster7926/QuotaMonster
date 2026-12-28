@@ -225,6 +225,8 @@ struct PinnedRowView: View {
         .padding(.horizontal, 9)
         .frame(height: PanelListLayout.pinRow)
         .background(isWaiting ? Color.orange.opacity(0.16) : .clear)
+        .modifier(RowJumpArea(pid: row.state.canJump ? entry.item?.session.session.pid : nil,
+                              rowID: entry.id, corner: 0))
     }
 
     private var title: some View {

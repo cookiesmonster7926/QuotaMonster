@@ -38,6 +38,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         shell.start()
         self.shell = shell
         statusItem?.panelUsage = shell.panelUsage
+        statusItem?.panelTickets = shell.panelTickets
     }
 
     /// 在 Finder 或 Dock 再打開一次 app。
