@@ -108,6 +108,7 @@ enum RenderAlert {
         let t0 = Date()
         let controller = AlertPanelController(anchor: { nil }) { s in
             print("跳過去 → \(s.project) (pid \(s.pid))")
+            return true
         }
         controller.show(AlertContent(
             primary: session("usage", "usage-c9", .permissionPrompt,

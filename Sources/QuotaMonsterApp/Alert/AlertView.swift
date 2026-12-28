@@ -10,7 +10,10 @@ struct AlertContent: Equatable {
     let coalesced: Bool
     /// 那個 session 真正問出口的句子。讀不到時是 nil，退回分類文字。
     let context: WaitingContext?
-    let now: Date
+    var now: Date
+    /// 按了「跳過去」但沒叫到任何 app：卡片留著，寫一行原因。
+    var jumpFailed = false
+    static let jumpFailure = "跳不過去：app 沒開，或 session 剛結束"
 
     var sessions: [WaitingSession] { [primary] + others }
 
@@ -64,6 +67,7 @@ struct AlertView: View {
                 // 只有一扇窗 —— 用 coalesced 當條件的話，第二個 session
                 // 在整扇窗上一個字都沒有，連跳轉目標都沒有。
                 if !content.others.isEmpty { othersRow }
+                if content.jumpFailed { failureRow }
                 actions
             }
             .padding(.leading, 11).padding(.trailing, 12)
@@ -197,6 +201,15 @@ struct AlertView: View {
         }
         .padding(.top, 4)
         .frame(height: 15)
+    }
+
+    private var failureRow: some View {
+        Text(AlertContent.jumpFailure)
+            .font(.system(size: 10.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.top, 4)
+            .frame(height: 17)
     }
 
     // ── 動作 ───────────────────────────────────────────────────

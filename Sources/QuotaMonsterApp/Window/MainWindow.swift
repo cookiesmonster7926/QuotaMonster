@@ -33,8 +33,9 @@ enum MainTab: String, CaseIterable, Sendable {
 }
 
 /// app 沒有選單列，快捷鍵由視窗自己接。
-final class MainNSWindow: NSWindow {
+class MainNSWindow: NSWindow {
     var pickTab: (@MainActor (MainTab) -> Void)?
+    var quit: (@MainActor () -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
@@ -46,6 +47,14 @@ final class MainNSWindow: NSWindow {
             }
             if key == "w" {
                 close()
+                return true
+            }
+            if key == "m" {
+                miniaturize(nil)
+                return true
+            }
+            if key == "q", let quit {
+                quit()
                 return true
             }
         }
@@ -70,6 +79,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let present: PresentWindow
     private let isSeen: @MainActor (NSWindow) -> Bool
     private let sounds: @MainActor () -> [String]
+    private let quit: @MainActor () -> Void
     /// 上一次算出來的「看不看得到」。
     private var seen = false
 
@@ -79,7 +89,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
              MainWindow.isSeen(visible: window.isVisible, miniaturized: window.isMiniaturized,
                                occlusion: window.occlusionState)
          },
-         sounds: @escaping @MainActor () -> [String] = { AlertSound.available() }) {
+         sounds: @escaping @MainActor () -> [String] = { AlertSound.available() },
+         quit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
+        self.quit = quit
         self.store = store
         self.feeds = feeds
         self.present = present
@@ -177,6 +189,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.pickTab = { [weak self] in self?.select($0) }
+        w.quit = quit
         w.setContentSize(Self.fitted(NSScreen.main?.visibleFrame.size))
         return w
     }
