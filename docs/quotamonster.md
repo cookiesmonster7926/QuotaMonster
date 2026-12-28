@@ -874,7 +874,7 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 
 - **為什麼**：要指定分頁需要 Accessibility + Screen Recording 兩個授權（〔實測〕`AXIsProcessTrusted() == false`、AX 回 `kAXErrorAPIDisabled (-25211)`；螢幕上 20 個視窗，`kCGWindowName` 拿得到 **0 個**），而〔實測〕三個真實 session 有**兩個根本沒有 tty** —— 三個授權提示換一個在三分之二場合仍然無效的功能。改成在面板上顯示 session 自己的名字（`usage-c9`），讓使用者知道找哪個分頁。這是**寫下來的拒絕，不是待辦**。
 - **證據**：OwningApplicationResolver.swift:5-15；docs/build-log.md:930、1552-1556
-- **Rex 的註記**：Rex 的 pane 底下是 `claude → shell → login → rex（server）`，沒有一層是 GUI app，沿父行程鏈找會落空。所以來源判成 Rex 的 session 直接啟用 `com.superlogical.rex`（`SessionOrigin.activationBundleId`；不需要授權）—— **至少會把 Rex 叫到前面**。上面「到不了分頁」的兩個理由在 Rex 裡不成立（定位用 pid → block id，切換有指令可下，但要使用者開 Remote Control），技術上可行〔讀碼＋文件說〕，**還沒做**。啟用 Rex 這一步只有單元測試與讀碼，沒有實際按過〔未驗證〕。
+- **Rex 的註記**：Rex 的 pane 底下是 `claude → shell → login → rex（server）`，沒有一層是 GUI app，沿父行程鏈找會落空。所以來源判成 Rex 的 session 直接啟用 `com.superlogical.rex`（`SessionOrigin.activationBundleId`；不需要授權）—— **至少會把 Rex 叫到前面**。上面「到不了分頁」的兩個理由在 Rex 裡不成立（定位用 pid → block id，切換有指令可下，但要使用者開 Remote Control），所以 **Rex 是這條拒絕的例外**：`RexJump`／`RexJumper` 先把 Rex 叫到前面，再在背景切到那個分頁，只切本機。同一組指令對真的 Rex 切過去再切回來過〔實測〕；從提醒卡按下去的整條路還沒走過〔未驗證〕。
 
 **5. 完成訊號不出聲（mockup 寫的 `Purr` 音效不做）；「未讀」的第二個鐘不做（勾一直等到你打開面板、顯示「58 分前完成」）。**
 
@@ -1683,7 +1683,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
   所以手動靜音是唯一的防線。
 - **osascript 的署名永遠是「指令碼編輯器」**，而且**偵測不到**使用者有沒有在
   系統設定裡把它關掉。自建 applet 實測回 `-10814`，一則都送不出。
-- **「跳過去」只到 app 層級，到不了分頁**（見第二節的拒絕 4）。
+- **「跳過去」除了 Rex 以外只到 app 層級，到不了分頁**（見第二節的拒絕 4）。
 - **VS Code 外掛的 session 對額度數字沒有任何貢獻**（規矩 36）。
   〔實測 2026-09-22〕它不呼叫 `statusLine` 命令，所以永遠沒有 payload ——
   沒有 ctx 細條；額度靠規矩 33 的報表那一個來源，報表關掉的話
