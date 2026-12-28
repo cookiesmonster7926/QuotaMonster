@@ -11,6 +11,8 @@ struct ProjectResolverTests {
         private(set) var directories: Set<String> = ["/"]
         private(set) var files: [String: String] = [:]
         private(set) var queries = 0
+        /// 檔案在、但讀不到。
+        var unreadable: Set<String> = []
 
         func directory(_ path: String) {
             var p = path
@@ -43,7 +45,7 @@ struct ProjectResolverTests {
                 },
                 text: { [self] path in
                     queries += 1
-                    return files[path]
+                    return unreadable.contains(path) ? nil : files[path]
                 })
         }
     }
@@ -238,6 +240,26 @@ struct ProjectResolverTests {
         #expect(fs.text(base + "/nothing") == nil)
         var resolver = ProjectResolver(home: Self.home)
         #expect(resolver.project(for: base + "/wt").id == base + "/alpha")
+    }
+
+    @Test("真的磁碟：打不開是 nil；打得開但是空的、不是文字，算讀到了")
+    func diskTellsUnreadableFromMeaningless() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-projects-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let fs = ProjectFileSystem.disk
+        let empty = root.appendingPathComponent("empty"), binary = root.appendingPathComponent("binary")
+        let locked = root.appendingPathComponent("locked")
+        try Data().write(to: empty)
+        try Data([0xff, 0xfe, 0x00]).write(to: binary)
+        try Data("gitdir: x\n".utf8).write(to: locked)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        #expect(fs.text(empty.path) == "")
+        #expect(fs.text(binary.path) == "")
+        #expect(fs.text(locked.path) == nil)
+        // 資料夾打得開、讀不出來。
+        #expect(fs.text(root.path) == nil)
     }
 }
 

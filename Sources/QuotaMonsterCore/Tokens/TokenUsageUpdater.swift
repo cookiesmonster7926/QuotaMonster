@@ -62,6 +62,7 @@ public enum TokenUsageUpdater {
     ) async throws -> TokenUpdate {
         let store = try TokenLedgerStore(directory: store, projects: projects)
         defer { store.close() }
+        try store.checkWritable()
         var stats = TokenUpdateStats()
 
         var book = Book()

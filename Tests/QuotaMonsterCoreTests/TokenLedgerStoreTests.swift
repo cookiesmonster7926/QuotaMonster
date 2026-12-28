@@ -140,6 +140,23 @@ struct TokenLedgerStoreTests {
         #expect(end == UInt64(Self.expected(all).count))
     }
 
+    @Test("試寫：真的寫資料進去，寫不進去丟錯；成敗都不留檔")
+    func theWriteProbe() throws {
+        let s = try Sandbox()
+        let written = Locked(0)
+        s.store.put = { data, fd in
+            written.mutate { $0 += data.count }
+            return TokenLedgerStore.write(data, to: fd)
+        }
+        try s.store.checkWritable()
+        #expect(written.value > 0)
+        #expect(try s.names() == ["lock"])
+
+        s.store.put = { _, _ in errno = ENOSPC; return false }
+        #expect(throws: TokenStoreError.self) { try s.store.checkWritable() }
+        #expect(try s.names() == ["lock"])
+    }
+
     // MARK: - 讀
 
     @Test("不管區塊多大，讀出來的紀錄、行數、有效大小、壞行都一樣",

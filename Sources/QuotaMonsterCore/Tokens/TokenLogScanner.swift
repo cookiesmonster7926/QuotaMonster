@@ -172,6 +172,15 @@ enum TokenFileReader {
                 }
                 rewritten = hash != known.headHash
             }
+            // 上次停在行尾。那裡現在不是換行 ＝ 內容換過（例如截短後又長得更長）。
+            if !rewritten, known.offset > 0 {
+                var last: UInt8 = 0
+                guard pread(fd, &last, 1, off_t(known.offset) - 1) == 1 else {
+                    result.unreadable = true
+                    return result
+                }
+                rewritten = last != 0x0A
+            }
             result.rewritten = rewritten
             start = rewritten ? 0 : known.offset
         }

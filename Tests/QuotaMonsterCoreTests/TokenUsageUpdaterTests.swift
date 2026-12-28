@@ -276,6 +276,21 @@ struct TokenUsageUpdaterTests {
         #expect(Self.outputs(u.ledger)["msg_new"] == 1)
     }
 
+    @Test("截短後又長得更長、開頭一樣：上次讀到的地方不是行尾 → 從頭讀")
+    func aTruncatedThenRegrownFileIsReadFromTheStart() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        let head = Self.line("head", pad: String(repeating: "x", count: 400))
+        try s.write("p/a.jsonl", head + Self.line("old"))
+        _ = try await s.update()
+        // 同一個 inode、比原本長；原本的結尾落在 `new` 那一行中間。
+        try s.write("p/a.jsonl", head + Self.line("new", pad: String(repeating: "y", count: 300))
+                    + Self.line("more"))
+
+        let u = try await s.update()
+        #expect(u.stats.filesRewritten == 1)
+        #expect(Set(Self.outputs(u.ledger).keys) == ["msg_head", "msg_old", "msg_new", "msg_more"])
+    }
+
     @Test("同一個 inode、變長、開頭不同 → 從頭讀")
     func aRewrittenHeadIsReadFromTheStart() async throws {
         let s = try Sandbox(); defer { s.remove() }
@@ -496,6 +511,87 @@ struct TokenUsageUpdaterTests {
         #expect(Self.outputs(again.ledger) == ["msg_a": 1, "msg_gone": 3])
     }
 
+    @Test("壞帳本一直寫不回去：同樣的內容只留一份備份")
+    func oneBackupForTheSameDamage() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a"))
+        _ = try await s.update()
+        try Sandbox.append(to: s.ledgerFile, "not a record\n")
+        let damaged = try Data(contentsOf: s.ledgerFile)
+        // 重寫用的暫存檔位置是一個非空資料夾：帳本一定寫不回去。
+        try FileManager.default.createDirectory(
+            at: s.store.appendingPathComponent("ledger.tsv.tmp/x"), withIntermediateDirectories: true)
+
+        for _ in 0..<3 {
+            await #expect(throws: TokenStoreError.self) { _ = try await s.update() }
+        }
+        func backups() throws -> [String] { try s.storeNames().filter { $0.contains(".corrupt") } }
+        #expect(try backups() == ["ledger.tsv.corrupt"])
+
+        // 壞的內容不一樣了就要另外留一份，之後兩份都認得。
+        try Sandbox.append(to: s.ledgerFile, "another bad one\n")
+        for _ in 0..<2 {
+            await #expect(throws: TokenStoreError.self) { _ = try await s.update() }
+        }
+        #expect(try backups() == ["ledger.tsv.corrupt", "ledger.tsv.corrupt-1"])
+        #expect(try Data(contentsOf: s.store.appendingPathComponent("ledger.tsv.corrupt")) == damaged)
+
+        // 回到第一種壞法：比對要看得到每一份，回報的是那一份的名字。
+        try damaged.write(to: s.ledgerFile)
+        try FileManager.default.removeItem(at: s.store.appendingPathComponent("ledger.tsv.tmp"))
+        let u = try await s.update()
+        #expect(u.stats.setAside == ["ledger.tsv.corrupt"])
+        #expect(try backups() == ["ledger.tsv.corrupt", "ledger.tsv.corrupt-1"])
+    }
+
+    @Test("帳本讀不回去的時間不會進帳本，也不會每一輪整份重讀")
+    func aFarFutureLineDoesNotPoisonTheLedger() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        let far = Self.line("far").replacingOccurrences(of: "2030-01-02", with: "9999-01-02")
+        try s.write("p/a.jsonl", far + Self.line("a"))
+        let first = try await s.update()
+        #expect(first.stats.skipped == [.badTimestamp: 1])
+        let u = try await s.update()
+        #expect(u.stats.badLines == 0)
+        #expect(u.stats.setAside == [])
+        #expect(u.stats.filesUnchanged == 1)
+        #expect(Self.outputs(u.ledger) == ["msg_a": 1])
+    }
+
+    /// 掃描對每個檔都會先問一次取消沒：沒被問過就是沒掃。
+    private func expectNoScan(_ s: Sandbox) async {
+        let seen = Seen()
+        await #expect(throws: TokenStoreError.self) {
+            _ = try await s.update { seen.note(true); return false }
+        }
+        #expect(seen.values.isEmpty)
+    }
+
+    @Test("第一次就存不進去：不掃紀錄檔，直接失敗")
+    func doesNotScanWhenTheStoreCannotBeWritten() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a"))
+        // 資料夾裡有別人的檔（權限不會被改回來），而且不准新增檔案。
+        try FileManager.default.createDirectory(at: s.store, withIntermediateDirectories: true)
+        try Data().write(to: s.store.appendingPathComponent("lock"))
+        try Data().write(to: s.store.appendingPathComponent("mine.txt"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: s.store.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                                       ofItemAtPath: s.store.path) }
+        await expectNoScan(s)
+        #expect(try s.storeNames() == ["lock", "mine.txt"])
+    }
+
+    @Test("帳本不能追加：不掃紀錄檔")
+    func doesNotScanWhenTheLedgerIsReadOnly() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a"))
+        _ = try await s.update()
+        try s.append("p/a.jsonl", Self.line("b"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: s.ledgerFile.path)
+        await expectNoScan(s)
+    }
+
     @Test("壞掉或版本較新的讀取進度改名留著，重新讀也不重複計",
           arguments: [("garbage", "progress.json.corrupt"),
                       ("{\"version\":9}", "progress.json.newer")])
@@ -676,6 +772,7 @@ struct TokenUsageUpdaterTests {
     func runsOffTheMainThread() async throws {
         let s = try Sandbox(); defer { s.remove() }
         try s.write("p/a.jsonl", Self.line("a"))
+        // 掃描那一圈有在跑，這個測試與上面「沒掃」的兩個才有意義。
         let seen = Seen()
         _ = try await s.update { seen.note(Thread.isMainThread); return false }
         #expect(seen.values == [false])

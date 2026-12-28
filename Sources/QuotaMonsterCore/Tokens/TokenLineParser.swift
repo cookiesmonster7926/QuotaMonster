@@ -34,6 +34,10 @@ public enum TokenLineParser {
     /// 單一欄位的上限。一次請求不可能有十億個 token；超過就是壞資料。
     public static let maxTokens = 1_000_000_000
 
+    /// 時間（epoch 毫秒）的上限，不含；大約西元 5138 年。帳本讀回時用同一個，
+    /// 解析放得比它寬的話，寫進去的那一行永遠讀不回來。
+    static let maxMillis: Int64 = 100_000_000_000_000
+
     /// `line` 可以是切片，結尾有沒有換行都行。
     public static func parse(_ line: Data, isSubagent: Bool) -> TokenLineResult {
         // 絕大多數的行不是用量。先用 bytes 比對排除，不要每一行都解 JSON。
@@ -50,7 +54,8 @@ public enum TokenLineParser {
         guard model != "<synthetic>" else { return .skipped(.synthetic) }
         guard let messageID = nonEmpty(message["id"]), let requestID = nonEmpty(root["requestId"])
         else { return .skipped(.missingKey) }
-        guard let millis = (root["timestamp"] as? String).flatMap(epochMillis)
+        guard let millis = (root["timestamp"] as? String).flatMap(epochMillis),
+              millis.magnitude < maxMillis
         else { return .skipped(.badTimestamp) }
         guard let input = tokenCount(usage["input_tokens"]),
               let cacheCreation = tokenCount(usage["cache_creation_input_tokens"]),
