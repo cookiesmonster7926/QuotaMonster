@@ -28,16 +28,17 @@ enum RenderPanel {
             + (failed.isEmpty ? "全部拿到" : "\(failed.count) 個沒拿到：\(failed.joined(separator: "、"))")
     }
 
-    static func run(path: String) {
+    /// `arguments` 只有測試會自己給；渲染指令就是行程的參數。
+    static func run(path: String, arguments: [String] = CommandLine.arguments) {
         // 偏好在 `DataStore.init` 就讀進來了 —— popover 會照偏好畫，
         // 所以離線渲染也要照偏好畫，否則這張圖不是「它長什麼樣」，
         // 是「它在預設值下長什麼樣」。
         // `--demo-accounts <1|2|3>` 整份換成合成資料：家目錄是暫存資料夾，
         // 這台機器的偏好、額度、歷史、session 一個都不讀。
         var demoAccounts: Int?
-        if let i = CommandLine.arguments.firstIndex(of: "--demo-accounts") {
-            guard CommandLine.arguments.count > i + 1,
-                  let n = Int(CommandLine.arguments[i + 1]), DemoAccounts.counts.contains(n) else {
+        if let i = arguments.firstIndex(of: "--demo-accounts") {
+            guard arguments.count > i + 1,
+                  let n = Int(arguments[i + 1]), DemoAccounts.counts.contains(n) else {
                 FileHandle.standardError.write(Data("--demo-accounts 要接 1、2 或 3\n".utf8))
                 exit(2)
             }
@@ -45,8 +46,8 @@ enum RenderPanel {
         }
         // `--demo-machines <情境>` 也整份換成合成資料（沒指定帳號數就用一個合成帳號）。
         var demoMachines: String?
-        if let i = CommandLine.arguments.firstIndex(of: "--demo-machines") {
-            let state = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : ""
+        if let i = arguments.firstIndex(of: "--demo-machines") {
+            let state = arguments.count > i + 1 ? arguments[i + 1] : ""
             guard DemoMachines.states.contains(state) else {
                 FileHandle.standardError.write(Data(
                     "--demo-machines 認得的情境：\(DemoMachines.states.joined(separator: "|"))\n".utf8))
@@ -57,9 +58,9 @@ enum RenderPanel {
         let synthetic = demoAccounts ?? (demoMachines == nil ? nil : 1)
         let store = synthetic.map { DemoAccounts.store(count: $0, now: Date()) } ?? DataStore()
         // `--panel simple|full` 與 `--chart` 一樣只覆寫記憶體，不碰使用者的偏好檔。
-        if let i = CommandLine.arguments.firstIndex(of: "--panel"),
-           CommandLine.arguments.count > i + 1,
-           let style = PanelStyle(rawValue: CommandLine.arguments[i + 1]) {
+        if let i = arguments.firstIndex(of: "--panel"),
+           arguments.count > i + 1,
+           let style = PanelStyle(rawValue: arguments[i + 1]) {
             var p = store.preferences
             p.panelStyle = style
             store.setPreferences(p, persist: false)
@@ -67,22 +68,22 @@ enum RenderPanel {
         FileHandle.standardError.write(
             Data("面板版面：\(store.panelStyle.label)（\(store.panelStyle.rawValue)）\n".utf8))
         // `--demo-update` 塞一筆合成的「有新版」，讓那一條的版面看得到。
-        if CommandLine.arguments.contains("--demo-update") {
+        if arguments.contains("--demo-update") {
             store.seedSyntheticUpdate(.available(ReleaseVersion("9.9.9")!,
                                                  url: "https://example.invalid"))
             FileHandle.standardError.write(
                 Data("⚠️ 「有新版 9.9.9」那一條是**合成**的，不是真的檢查結果\n".utf8))
         }
         // `--demo-outage` 塞一筆合成的「一直問不到」。
-        if CommandLine.arguments.contains("--demo-outage") {
+        if arguments.contains("--demo-outage") {
             store.seedSyntheticOutage()
             FileHandle.standardError.write(
                 Data("⚠️ 「更新檢查連不上」那一條是**合成**的\n".utf8))
         }
         // `--chart daily|cumulative` 只覆寫記憶體，不碰使用者的偏好檔。
-        if let i = CommandLine.arguments.firstIndex(of: "--chart"),
-           CommandLine.arguments.count > i + 1,
-           let style = ChartStyle(rawValue: CommandLine.arguments[i + 1]) {
+        if let i = arguments.firstIndex(of: "--chart"),
+           arguments.count > i + 1,
+           let style = ChartStyle(rawValue: arguments[i + 1]) {
             var p = store.preferences
             p.chartStyle = style
             store.setPreferences(p, persist: false)
@@ -91,14 +92,14 @@ enum RenderPanel {
             Data("圖表樣式：\(store.chartStyle.label)（\(store.chartStyle.rawValue)）\n".utf8))
         // 合成帳號那份已經讀過一次了；再讀一次會把帳號換回這台機器的。
         if synthetic == nil { store.refresh() }
-        if let note = readUsageReports(store, arguments: CommandLine.arguments) {
+        if let note = readUsageReports(store, arguments: arguments) {
             FileHandle.standardError.write(Data((note + "\n").utf8))
         }
 
         // `--demo-remote <狀態>` 塞一份合成的遠端機器（走真的 `RemoteTracker`，只有資料是編的）。
-        if let i = CommandLine.arguments.firstIndex(of: "--demo-remote"),
-           CommandLine.arguments.count > i + 1 {
-            let state = CommandLine.arguments[i + 1]
+        if let i = arguments.firstIndex(of: "--demo-remote"),
+           arguments.count > i + 1 {
+            let state = arguments[i + 1]
             guard let t = DemoRemote.tracker(state, now: store.lastRefresh) else {
                 FileHandle.standardError.write(Data(
                     "--demo-remote 認得的狀態：\(DemoRemote.states.joined(separator: "|"))\n".utf8))
@@ -114,9 +115,9 @@ enum RenderPanel {
 
         // `--demo-quota <狀態>` 塞一筆合成的額度讀數。
         var syntheticQuota = false
-        if let i = CommandLine.arguments.firstIndex(of: "--demo-quota"),
-           CommandLine.arguments.count > i + 1 {
-            let state = CommandLine.arguments[i + 1]
+        if let i = arguments.firstIndex(of: "--demo-quota"),
+           arguments.count > i + 1 {
+            let state = arguments[i + 1]
             guard let s = DemoQuota.snapshot(state, now: store.lastRefresh) else {
                 FileHandle.standardError.write(Data(
                     "--demo-quota 認得的狀態：\(DemoQuota.states.joined(separator: "|"))\n".utf8))
@@ -132,9 +133,9 @@ enum RenderPanel {
         if let n = demoAccounts {
             listState.synthetic = DemoSections.items("mixed", now: store.lastRefresh)
             // `--demo-featured <第幾個>`：模擬點了那個帳號的小行。
-            if let i = CommandLine.arguments.firstIndex(of: "--demo-featured"),
-               CommandLine.arguments.count > i + 1,
-               let k = Int(CommandLine.arguments[i + 1]),
+            if let i = arguments.firstIndex(of: "--demo-featured"),
+               arguments.count > i + 1,
+               let k = Int(arguments[i + 1]),
                let accounts = store.accountBoard?.accounts, accounts.indices.contains(k - 1) {
                 listState.feature(accounts[k - 1].id)
             }
@@ -146,14 +147,14 @@ enum RenderPanel {
             DemoMachines.apply(state, to: store, now: store.lastRefresh)
             listState.synthetic = state == "off"
                 ? [] : DemoSections.items("mixed", now: store.lastRefresh)
-            listState.idleExpanded = true
+            listState.expanded = .idle
             FileHandle.standardError.write(Data(
                 ("⚠️ 電腦（\(state)）、電腦名、session 清單全部是**合成**的；沒有連任何機器\n").utf8))
         }
 
         // `--demo-sections <情境>` 塞一份合成的 session 清單（走真的 `PanelSections` 與 view）。
-        if let i = CommandLine.arguments.firstIndex(of: "--demo-sections") {
-            let state = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : ""
+        if let i = arguments.firstIndex(of: "--demo-sections") {
+            let state = arguments.count > i + 1 ? arguments[i + 1] : ""
             guard let items = DemoSections.items(state, now: store.lastRefresh) else {
                 FileHandle.standardError.write(Data(
                     "--demo-sections 認得的情境：\(DemoSections.states.joined(separator: "|"))\n".utf8))
@@ -163,20 +164,36 @@ enum RenderPanel {
                 listState.open(with: opened)
             }
             listState.synthetic = items
-            listState.idleExpanded = state == "expanded"
+            listState.showDemoPins(state, now: store.lastRefresh)
+            listState.expanded = DemoSections.expansion(state)
+            // 簡易版面沒有清單，只看得到釘選；沒指定 `--panel simple` 就強制完整版。
+            let simple = arguments.firstIndex(of: "--panel").map {
+                arguments.count > $0 + 1 && arguments[$0 + 1] == PanelStyle.simple.rawValue
+            } ?? false
             var p = store.preferences
-            p.panelStyle = .full                        // 簡易版面沒有清單
+            p.panelStyle = simple ? .simple : .full
             store.setPreferences(p, persist: false)
             // ⚠️ 與 `--demo-quota` 併用時，「額度區是這台機器的」就不成立了。
             let quotaNote = syntheticQuota ? "額度區見上一行" : "額度區仍是這台機器的"
             FileHandle.standardError.write(Data(
                 ("⚠️ session 清單（\(state)）是**合成**的：名稱、專案、headline、來源、ctx 都是編的；"
-                 + "\(quotaNote)；版面強制完整版\n").utf8))
+                 + "\(quotaNote)；版面\(simple ? "照指定的簡易版" : "強制完整版")\n").utf8))
+        }
+
+        // `--demo-refuse`：在合成清單上按一顆沒釘的圖釘；釘滿時區標旁就寫拒絕的字。
+        if arguments.contains("--demo-refuse"),
+           let item = listState.synthetic?.first(where: { !listState.pins.isPinned($0.id) }) {
+            listState.perform(.pin(PinnedSession(item.session, title: item.title, configDir: nil)))
+        }
+        // `--demo-hover <標題>`：當作游標停在合成清單的那一列上（離屏沒有游標）。
+        var hovered: String?
+        if let i = arguments.firstIndex(of: "--demo-hover"), arguments.count > i + 1 {
+            hovered = listState.synthetic?.first { $0.title == arguments[i + 1] }?.id
         }
 
         // `--demo-finish` 塞一筆合成的完成標記，讓那一列的版面看得到。
         // ⚠️ 合成的，不是真的 —— 下面會把這件事印出來。
-        if CommandLine.arguments.contains("--demo-finish"),
+        if arguments.contains("--demo-finish"),
            let first = store.sessions.first {
             // 「高度成本 0pt」是這個設計的承諾。**量它，不要宣稱它。**
             // 量的是那一列本身：完成標記會讓列換區（執行中 → 閒置），整個面板的高度本來就會變。
@@ -186,7 +203,11 @@ enum RenderPanel {
                     tree: store.trees[first.session.sessionId],
                     context: store.statusLine[first.session.sessionId],
                     finish: finish, now: store.lastRefresh,
-                    contextThresholds: store.contextThresholds).frame(width: 356))
+                    contextThresholds: store.contextThresholds,
+                    pinning: RowPinning(
+                        session: PinnedSession(first, title: store.displayName(for: first.session),
+                                               configDir: nil),
+                        setAside: nil, act: { _ in })).frame(width: 356))
                     .view.fittingSize.height
             }
             let finish = SessionFinish(
@@ -210,9 +231,9 @@ enum RenderPanel {
         // 傳 --height <n> 可以指定固定高度，用來看被撐開時長什麼樣。
         var visible = NSScreen.main?.visibleFrame.height
         // `--visible-height <n>` 假裝螢幕可用高度是 n，用來看矮螢幕／高螢幕怎麼分高度。
-        if let i = CommandLine.arguments.firstIndex(of: "--visible-height"),
-           CommandLine.arguments.count > i + 1,
-           let h = Double(CommandLine.arguments[i + 1]) {
+        if let i = arguments.firstIndex(of: "--visible-height"),
+           arguments.count > i + 1,
+           let h = Double(arguments[i + 1]) {
             visible = h
             FileHandle.standardError.write(Data(
                 "⚠️ 螢幕可用高度是 --visible-height 指定的 \(h)pt，不是這台的\n".utf8))
@@ -229,9 +250,9 @@ enum RenderPanel {
         var height = StatusItemController.fit(
             NSHostingController(rootView: panel(maxHeight: nil, offscreen: false)),
             visibleHeight: visible).height
-        if let i = CommandLine.arguments.firstIndex(of: "--height"),
-           CommandLine.arguments.count > i + 1,
-           let h = Double(CommandLine.arguments[i + 1]) {
+        if let i = arguments.firstIndex(of: "--height"),
+           arguments.count > i + 1,
+           let h = Double(arguments[i + 1]) {
             height = h
         }
         FileHandle.standardError.write(Data(
@@ -240,12 +261,13 @@ enum RenderPanel {
 
         // 傳 --dark 就用深色外觀渲染。使用者的面板是深色的，用淺色渲染去判斷配色
         // 會一直判錯 —— 前面已經因為這件事看走眼兩次了。
-        let dark = CommandLine.arguments.contains("--dark")
+        let dark = arguments.contains("--dark")
         let renderer = ImageRenderer(content:
             panel(maxHeight: cap, offscreen: true)
                 .frame(width: 380, height: height)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.forcedHoverRow, hovered)
         )
         if dark { renderer.proposedSize = .init(width: 380, height: height) }
         renderer.scale = 2
@@ -269,29 +291,39 @@ enum RenderPanel {
 
         // 清單整份（含要捲動才看得到的），順便把「估算高度」與「實際畫出來多高」對一次。
         let model = SessionListModel(store: store, state: listState)
+        // 只畫圖，按鈕沒有人按。
         let main = MainSectionsContent(model: model, now: store.lastRefresh,
-                                       contextThresholds: store.contextThresholds)
-        let idle = IdleRowsContent(model: model, now: store.lastRefresh)
+                                       contextThresholds: store.contextThresholds, act: { _ in })
+        let look = CompactRowsContent(model: model, area: .look, now: store.lastRefresh,
+                                      act: { _ in })
+        let idle = CompactRowsContent(model: model, area: .idle, now: store.lastRefresh,
+                                      act: { _ in })
         func measured(_ view: some View) -> CGFloat {
             NSHostingController(rootView: view.frame(width: 380)).view.fittingSize.height
         }
         let lists = model.lists
-        let idleBlock = PanelListLayout.idleList(rows: model.sections.idle.count)
         if lists.mainContent > 0 {
             FileHandle.standardError.write(Data(
                 ("清單（需要你＋執行中）估算 \(lists.mainContent)pt、實際 \(measured(main))pt、"
                  + "不捲動露出 \(lists.mainViewport)pt\n").utf8))
         }
-        if idleBlock.content > 0 {
+        func report(_ name: String, _ count: Int, _ view: some View) {
+            let block = PanelListLayout.idleList(rows: count)
+            guard block.content > 0 else { return }
             FileHandle.standardError.write(Data(
-                ("閒置精簡列 估算 \(idleBlock.content)pt、實際 \(measured(idle))pt、"
-                 + "不捲動露出 \(idleBlock.natural)pt\n").utf8))
+                ("\(name)精簡列 估算 \(block.content)pt、實際 \(measured(view))pt、"
+                 + "不捲動露出 \(block.natural)pt\n").utf8))
         }
+        report("可以看", model.sections.look.count, look)
+        report("閒置", model.sections.idle.count, idle)
 
+        // 一行只能寫一區「收合」，這張圖兩區都攤開，所以照收合的寫法畫那一行。
         let all = VStack(spacing: 0) {
             if lists.mainContent > 0 { main }
-            if model.sections.idle.count > 0 {
-                IdleSummaryRow(summary: model.sections.idleSummary, expanded: true) {}
+            if lists.summary > 0 {
+                CombinedSummaryRow(lookCount: model.sections.look.count,
+                                   idle: model.sections.idleSummary, expanded: .nothing) { _ in }
+                look
                 idle
             }
         }

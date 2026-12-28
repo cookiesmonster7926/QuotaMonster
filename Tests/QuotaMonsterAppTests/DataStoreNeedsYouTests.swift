@@ -111,6 +111,6 @@ struct DataStoreNeedsYouTests {
         #expect(sections(store).running.isEmpty)
         #expect(needLine(store) == "需要你決定：示範選項")
         #expect(StatusItemController.tooltip(store.glyph, store: store)
-            .contains("1 個回覆在等你看"))
+            .contains("1 個回覆在等你決定"))
     }
 }

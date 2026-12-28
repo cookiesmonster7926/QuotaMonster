@@ -267,21 +267,16 @@ final class StatusItemController {
     /// 字在 Core（`GlyphTooltip`）。這裡只把 store 的列交過去。
     /// `static`：測試不建狀態列項目就能問它。不走 `sessionListItems`，那一支會讀標題。
     static func tooltip(_ state: GlyphState, store: DataStore) -> String {
-        let rows = store.sessions.map { s in
-            let id = s.session.sessionId
-            return PanelRowSummary(s, finish: store.finishes[id],
-                                   headline: store.headlines[id], idleSeconds: nil)
-        }
-        let replies = GlyphTooltip.repliesToRead(rows)
+        let replies = GlyphTooltip.replies(store.countedRows)
         guard let accounts = store.accountBoard?.accounts, accounts.count > 1 else {
-            return GlyphTooltip.text(state, repliesToRead: replies)
+            return GlyphTooltip.text(state, replies: replies)
         }
         // 兩個以上帳號：每個一行，session 的那幾段自己一行。
         let activity = GlyphState(fiveHourRemaining: nil, sevenDayRemaining: nil,
                                   runningAgents: state.runningAgents,
                                   blockedSessions: state.blockedSessions,
                                   exhausted: false, freshness: .live)
-        return (accounts.map(accountLine) + [GlyphTooltip.text(activity, repliesToRead: replies)])
+        return (accounts.map(accountLine) + [GlyphTooltip.text(activity, replies: replies)])
             .joined(separator: "\n")
     }
 
@@ -342,7 +337,7 @@ final class StatusItemController {
                               panel: NSHostingController<PanelView>,
                               visibleHeight: CGFloat?) -> NSSize {
         store.refresh()
-        listState.open(with: store.sessionListItems)
+        listState.open(with: store.sessionListItems, in: store)
         return fit(panel, visibleHeight: visibleHeight)
     }
 

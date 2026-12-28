@@ -9,6 +9,7 @@ import QuotaMonsterCore
 /// ### 它回答哪一個問題
 /// 「我還有多少額度」。完整版回答的是「每一個 session 現在怎麼了」——
 /// 兩者不是同一頁的兩種皮，所以這裡**不放** session 逐列、每日圖表、分模型第三欄。
+/// 例外是使用者自己釘的那幾個（沒釘就不畫）。
 ///
 /// ### ⚠️ 有人在等你的時候，兩條額度弧會消失
 /// 那不是這個檔案的設計，是 `GlyphRenderer` 今天的行為：`isAlerting` 時直接分流到
@@ -22,8 +23,15 @@ struct SimplePanelBody: View {
     let onDark: Bool
     /// 與完整版面的三區同一份，兩頁的數字才對得上。
     let counts: PanelSections
+    let runningAgents: Int
+    let likelyAgents: Int
     /// 大欄是哪個帳號，與完整版面同一份。
     let listState: PanelListState
+    /// 釘選與被拒絕的原因，與完整版面同一份（`SessionListModel`）。
+    let pins: [PinEntry]
+    let refusal: PinRefusal?
+    /// 按了圖釘或「先放著」。沒有預設值：漏接的話按鈕是死的。
+    let act: (PinAction) -> Void
     let select: (String) -> Void
 
     /// 標記畫多大。⚠️ 這是版面常數不是門檻 —— 它唯一的影響是好不好看。
@@ -107,6 +115,16 @@ struct SimplePanelBody: View {
             activity
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16).padding(.vertical, 11)
+
+            // 釘選在 session 數字下面。沒有釘選時這裡什麼都沒有。
+            if !pins.isEmpty {
+                Divider().opacity(0.5)
+                SimplePinnedBlock(entries: pins, refusal: refusal, now: store.lastRefresh,
+                                  contextThresholds: store.contextThresholds, act: act)
+                    // ⚠️ 不可以拿掉。沒有它，有釘選時上面的讀數欄會分不到理想高度、被壓扁
+                    // （註腳的 `minimumScaleFactor` 讓它縮得下去）。要讓的是釘選區。
+                    .layoutPriority(-1)
+            }
             // 讀不到的電腦，與完整版面同一份。沒事時什麼都不畫、不佔高度。
             MachineLines(lines: MachineLine.lines(store.machineBoard, herdr: store.remoteView))
         }
@@ -210,30 +228,20 @@ struct SimplePanelBody: View {
 
     /// ⚠️ **修飾語換載體，但不可以消失。**
     /// 完整面板用 `SessionRow` 那顆 `opacity(0.45)` 的點說「這隻 agent 是推定的」；
-    /// 這一頁沒有那顆點，所以改用文字 —— 措辭逐字沿用 `Dump.swift` 的
-    /// 「（其中 N 隻是由 transcript 活動推定的）」。
-    /// 一個把「推定」悄悄變成斷言的簡易頁，比沒有簡易頁更糟。
+    /// 這一頁沒有那顆點，所以第二行用文字講（`PanelCaption.simpleTotals`）。
     private var activity: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(sessionLine).font(.system(size: 13, weight: .medium))
-            Text(agentLine).font(.system(size: 11)).foregroundStyle(.secondary)
+        let now = PanelCaption.simpleNow(counts)
+        return VStack(alignment: .leading, spacing: 3) {
+            if !(now.waiting + now.rest).isEmpty {
+                HStack(spacing: 0) {
+                    Text(now.waiting).foregroundStyle(.orange)
+                    Text(now.rest)
+                }
+                .font(.system(size: 13, weight: .semibold))
+            }
+            Text(PanelCaption.simpleTotals(counts, agents: runningAgents, likely: likelyAgents))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
         }
-    }
-
-    private var sessionLine: String {
-        let running = counts.running.count, idle = counts.idle.count
-        let needsYou = counts.needsYou.count
-        return "\(running + idle + needsYou) 個 session · \(running) 執行 · \(idle) 閒置 · "
-            + "\(needsYou) 需要你"
-    }
-
-    private var agentLine: String {
-        let total = store.runningAgents
-        guard total > 0 else { return "沒有 agent 在跑" }
-        let likely = store.trees.values.reduce(0) { $0 + $1.likelyRunningAgentCount }
-        return likely > 0
-            ? "\(total) 隻 agent 在跑（其中 \(likely) 隻是由 transcript 活動推定的）"
-            : "\(total) 隻 agent 在跑"
     }
 
     // ── 小工具 ─────────────────────────────────────────────────

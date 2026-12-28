@@ -18,11 +18,30 @@ struct SessionListItem {
     /// 電腦名。只有清單上超過一台電腦時才有。
     var machine: String? = nil
     let idleSeconds: TimeInterval?
+    /// 工單進度。nil ＝ 那一行不畫；真資料目前沒有來源，一律 nil。
+    var tickets: RowTicketProgress? = nil
+    /// 設定目錄（`DataStore.sessionConfigDirs`），釘的時候一起記。nil ＝ 不知道。
+    var configDir: String? = nil
 
     var id: String { session.session.sessionId }
 
     var summary: PanelRowSummary {
-        PanelRowSummary(session, finish: finish, headline: headline, idleSeconds: idleSeconds)
+        var row = PanelRowSummary(session, finish: finish, headline: headline,
+                                  idleSeconds: idleSeconds)
+        row.tickets = tickets
+        return row
+    }
+
+    /// 組釘選列要的那幾樣。
+    var pinDetail: PinLiveDetail {
+        PinLiveDetail(row: summary, waitingFor: session.waitingFor, tree: tree,
+                      contextPercent: context?.contextUsedPercent)
+    }
+
+    /// 可以看的精簡列在標題後面帶的字。
+    var lookNote: String? {
+        PanelCaption.lookNote(headline: headline,
+                              status: SessionRowStatus(session: session, finish: finish))
     }
 
     var shape: PanelListLayout.RowShape {
@@ -35,7 +54,8 @@ struct SessionListItem {
             hasContextLine: ContextGauge(context, thresholds: .standard) != nil,
             // ⚠️ 行數由 Core 的 `detailLineCount` 回答 —— 它就是 `SessionRow` 照著畫的
             // `detailLines` 的 `count`（只數還在跑的＋一行收合）。
-            detailLines: tree?.detailLineCount ?? 0)
+            detailLines: tree?.detailLineCount ?? 0,
+            hasTicketLine: tickets != nil)
     }
 }
 
@@ -53,8 +73,21 @@ extension DataStore {
                 headline: headlines[id],
                 origin: origin(of: id),
                 idleSeconds: PanelCaption.idleSeconds(session: s, finish: finishes[id],
-                                                      now: lastRefresh))
+                                                      now: lastRefresh),
+                configDir: sessionConfigDirs[id])
         }
+    }
+}
+
+extension PinBoard {
+    /// 列上按的那一下。回傳 nil ＝ 沒有被拒絕。
+    mutating func perform(_ action: PinAction) -> PinRefusal? {
+        switch action {
+        case .pin(let session):  return pin(session)
+        case .unpin(let id):     unpin(id)
+        case .setAside(let row): setAside(row)
+        }
+        return nil
     }
 }
 
@@ -66,11 +99,58 @@ extension DataStore {
 @Observable
 final class PanelListState {
 
-    /// 閒置區是不是展開著。
-    var idleExpanded = false
+    /// 目前展開哪一區（執行中、可以看、閒置），同時最多一區。
+    var expanded: PanelListLayout.Expansion = .nothing
+
+    /// 按了某一區的展開／收合。
+    func toggle(_ area: PanelListLayout.Expansion) {
+        expanded = expanded.toggled(area)
+    }
 
     /// 只給 `--render-panel --demo-sections`：用這一份**合成**的列，不讀 `DataStore`。
     var synthetic: [SessionListItem]?
+
+    /// **只給合成資料**（`synthetic`、`--demo-sections`、測試）。
+    /// 真資料的那一份在 `DataStore.pinBoard`，這裡不存。
+    var pins = PinBoard()
+
+    /// 只給 `--demo-sections`：這幾個釘選當作讀不到。真資料的是 `DataStore.unreadablePins`。
+    var unreadablePins: Set<String> = []
+
+    /// 上一次按圖釘被拒絕的原因。下一個動作、開關面板就清掉。
+    var refusal: PinRefusal?
+
+    /// 列上按了圖釘或「先放著」。
+    func perform(_ action: PinAction, in store: DataStore? = nil) {
+        if synthetic == nil, let store {
+            refusal = store.perform(action)
+        } else {
+            refusal = pins.perform(action)
+        }
+    }
+
+    private func board(_ store: DataStore?) -> PinBoard {
+        if synthetic == nil, let store { return store.pinBoard }
+        return pins
+    }
+
+    /// 釘選區的列。讀不到的那幾個照 Core「整份讀不到」的說法。
+    fileprivate func pinnedRows(_ items: [SessionListItem], in store: DataStore) -> [PinnedRow] {
+        let real = synthetic == nil
+        // 這台沒勾：本機的 session 整份不在清單上，畫成「已關閉」是假的。整區不畫，存的照留。
+        if real, !store.preferences.showsThisMac { return [] }
+        let board = board(store)
+        let unreadable = real ? store.unreadablePins : unreadablePins
+        let live = !real || store.registryReadable ? items.map(\.pinDetail) : nil
+        return zip(board.pinnedRows(live: live), board.pinnedRows(live: nil))
+            .map { unreadable.contains($0.id) ? $1 : $0 }
+    }
+
+    /// 分區用的列：把釘選順序與「先放著」填上去。
+    fileprivate func summaries(_ items: [SessionListItem],
+                               in store: DataStore? = nil) -> [PanelRowSummary] {
+        board(store).apply(to: items.map(\.summary))
+    }
 
     /// 開關面板時加一，讓 view 重新分區（`freeze` 本身刻意不被觀察）。
     private var generation = 0
@@ -87,18 +167,20 @@ final class PanelListState {
     @ObservationIgnored var remoteRows: @MainActor () -> [PanelRowSummary] = { [] }
 
     /// 面板打開：凍住這一刻的分區。
-    func open(with items: [SessionListItem]) {
+    func open(with items: [SessionListItem], in store: DataStore? = nil) {
         var f = PanelSectionsFreeze()
-        _ = f.sections(for: items.map(\.summary) + remoteRows())
+        _ = f.sections(for: summaries(items, in: store) + remoteRows())
         freeze = f
+        refusal = nil
         unpinAccount()
         generation += 1
     }
 
-    /// 面板關掉：解凍，閒置收合回去。
+    /// 面板關掉：解凍，展開的區收合回去。
     func close() {
         freeze = nil
-        idleExpanded = false
+        refusal = nil
+        expanded = .nothing
         unpinAccount()
         generation += 1
     }
@@ -126,7 +208,7 @@ final class PanelListState {
     }
 
     func sections(for items: [SessionListItem]) -> PanelSections {
-        sections(summaries: items.map(\.summary))
+        sections(summaries: summaries(items))
     }
 
     func sections(summaries rows: [PanelRowSummary]) -> PanelSections {
@@ -149,8 +231,11 @@ struct SessionListModel {
     /// ⚠️ 這個數字**不等於**選單列圖示的警示：圖示只算註冊表的等待，這裡還算回覆第一行
     /// 要你決定／要你看的、以及剛完成的。
     let current: PanelSections
-    /// 閒置區是不是展開著。
-    let idleExpanded: Bool
+    /// 使用者展開的是哪一區。
+    let expanded: PanelListLayout.Expansion
+    /// 釘選區的列（認不到 session 的也在），照釘的先後。
+    let pins: [PinEntry]
+    let refusal: PinRefusal?
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
@@ -158,10 +243,13 @@ struct SessionListModel {
         (items, remote) = store.taggingMachines(
             store.taggingAccounts(state.synthetic ?? store.sessionListItems),
             board.sessions, board: board)
-        let summaries = items.map(\.summary) + remote.map(\.row.summary)
+        let summaries = state.summaries(items, in: store) + remote.map(\.row.summary)
         sections = state.sections(summaries: summaries)
         current = PanelSections(summaries)
-        idleExpanded = state.idleExpanded
+        expanded = state.expanded
+        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        pins = state.pinnedRows(items, in: store).map { PinEntry(row: $0, item: byId[$0.id]) }
+        refusal = state.refusal
     }
 
     /// 現在要你、但凍結的區裡沒有的列，說明差在哪。寫不寫在 Core。
@@ -170,6 +258,10 @@ struct SessionListModel {
     }
 
     var runningAgents: Int { items.reduce(0) { $0 + ($1.tree?.runningAgentCount ?? 0) } }
+    /// `runningAgents` 裡由 transcript 活動推定的那幾個。
+    var likelyRunningAgents: Int {
+        items.reduce(0) { $0 + ($1.tree?.likelyRunningAgentCount ?? 0) }
+    }
 
     /// 照分區的順序取出那幾列。
     func rows(in rows: [PanelRowSummary]) -> [PanelRow] {
@@ -181,9 +273,12 @@ struct SessionListModel {
 
     /// 清單每一區的高度。
     var lists: PanelListLayout.Lists {
-        PanelListLayout.lists(needsYou: rows(in: sections.needsYou).map(\.shape),
+        // 釘選數含已關閉的：它們也佔一列（`sections.pinned` 只有這一拍看得到的）。
+        PanelListLayout.lists(pinned: pins.count,
+                              needsYou: rows(in: sections.needsYou).map(\.shape),
                               running: rows(in: sections.running).map(\.shape),
+                              lookCount: sections.look.count,
                               idleCount: sections.idle.count,
-                              idleExpanded: idleExpanded)
+                              expanded: expanded)
     }
 }

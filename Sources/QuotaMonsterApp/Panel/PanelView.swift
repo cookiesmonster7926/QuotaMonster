@@ -112,7 +112,7 @@ struct PanelView: View {
 
     private func header(_ model: SessionListModel) -> some View {
         // ⚠️ 與下面的區同一套分區規則，但**不凍結**（見 `SessionListModel.current`）。
-        let needsYou = model.current.needsYou.count
+        let needsYou = model.current.waitingCount
         return HStack(alignment: .center, spacing: 10) {
             Image(systemName: "chart.bar.doc.horizontal")
                 .font(.system(size: 13, weight: .semibold))
@@ -391,11 +391,12 @@ struct PanelView: View {
     //    popover.contentSize —— 第一次展開會拿到還沒算好的高度，面板就縮了一半。
     //    數字在 Core 的 `PanelListLayout`，`PanelListHeightTests` 拿真的 view 量來對。
 
-    private func sessionList(_ model: SessionListModel) -> some View {
+    /// 不是 private：清單的接線測試單獨畫它、點它。
+    func sessionList(_ model: SessionListModel) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Text("工作階段 SESSIONS").sectionLabel()
-                // 「需要你」區是空的就沒有區標可以掛。寫在這裡：不加一行，下面的列不位移。
+                // 「等你」那一塊是空的就沒有區標可以掛。寫在這裡：不加一行，下面的列不位移。
                 if model.sections.needsYou.isEmpty, let note = model.newlyAppeared {
                     NewlyAppearedNote(text: note)
                 }
@@ -405,26 +406,35 @@ struct PanelView: View {
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
 
-            if model.rowCount == 0 {
-                Text("目前沒有執行中的 Claude Code session")
+            if let empty = PanelCaption.noSessions(rows: model.rowCount, pins: model.pins.count) {
+                Text(empty)
                     .font(.system(size: 11)).foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity)
                     .frame(height: PanelListLayout.emptyState)
             }
             SessionLists(model: model, now: store.lastRefresh,
                          contextThresholds: store.contextThresholds, offscreen: offscreen,
-                         toggleIdle: toggleIdle)
+                         toggle: toggle, act: act)
         }
+    }
+
+    /// 圖釘與「先放著」。行數與區高會變，所以跟展開收合一樣要叫注入端重算。
+    func act(_ action: PinAction) {
+        listState.perform(action, in: store)
+        onPanelStyleChange?()
     }
 
     func simpleContent(_ model: SessionListModel) -> some View {
         SimplePanelBody(store: store, onDark: onDark, counts: model.current,
-                        listState: listState, select: feature)
+                        runningAgents: model.runningAgents,
+                        likelyAgents: model.likelyRunningAgents,
+                        listState: listState, pins: model.pins, refusal: model.refusal,
+                        act: act, select: feature)
     }
 
-    /// 展開／收合閒置區。面板高度跟著變，所以要叫注入端重算。
-    func toggleIdle() {
-        listState.idleExpanded.toggle()
+    /// 展開／收合清單上的一區。面板高度跟著變，所以要叫注入端重算。
+    func toggle(_ area: PanelListLayout.Expansion) {
+        listState.toggle(area)
         onPanelStyleChange?()
     }
 

@@ -19,43 +19,45 @@ struct GlyphTooltipTests {
                         idleSeconds: nil)
     }
 
-    @Test("沒有在等你看的回覆 → 那一段整個不寫")
+    @Test("沒有在等你看的回覆 → 那兩段整個不寫")
     func nothingToReadWritesNothing() {
-        #expect(GlyphTooltip.text(state(blocked: 0), repliesToRead: 0)
+        #expect(GlyphTooltip.text(state(blocked: 0), replies: .init(decide: 0, look: 0))
                 == "5 小時剩 50% · 7 天剩 25% · 2 隻 agent 在跑")
     }
 
-    @Test("有 → 加一段，排在「在等你」後面、「已過期」前面")
+    @Test("有 → 加段，排在「在等你」後面、「已過期」前面")
     func repliesGetTheirOwnSegment() {
-        #expect(GlyphTooltip.text(state(blocked: 1, freshness: .expired), repliesToRead: 3)
+        #expect(GlyphTooltip.text(state(blocked: 1, freshness: .expired),
+                                  replies: .init(decide: 3, look: 2))
                 == "5 小時剩 50% · 7 天剩 25% · 2 隻 agent 在跑 · ⚠︎ 1 個 session 在等你"
-                 + " · 3 個回覆在等你看 · （讀數已過期）")
+                 + " · 3 個回覆在等你決定 · 2 個可以看 · （讀數已過期）")
     }
 
-    @Test("數的是要你決定與要你看；不需要你與沒有標記的不算")
+    @Test("要你決定與要你看分開數；不需要你與沒有標記的不算")
     func countsDecideAndLookOnly() {
-        #expect(GlyphTooltip.repliesToRead([
+        #expect(GlyphTooltip.replies([
             row("a", .decide), row("b", .look), row("c", .noNeed), row("d", nil),
-        ]) == 2)
+        ]) == .init(decide: 1, look: 1))
     }
 
     @Test("註冊表已經在等的列不重複算")
     func waitingRowsAreAlreadyCounted() {
-        #expect(GlyphTooltip.repliesToRead([row("a", .decide, needsHuman: true)]) == 0)
+        #expect(GlyphTooltip.replies([row("a", .decide, needsHuman: true)])
+                == .init(decide: 0, look: 0))
     }
 
     @Test("已經往下做的那一句不算；沒有結束證據而還在跑的也不算")
     func staleRepliesAreNotCounted() {
-        #expect(GlyphTooltip.repliesToRead([
+        #expect(GlyphTooltip.replies([
             row("a", .decide, turn: .movedOn),
             row("b", .decide, turn: .unsettled, status: .busy),
-        ]) == 0)
+        ]) == .init(decide: 0, look: 0))
     }
 
-    @Test("講完而註冊表還報在跑的那一句照算 —— 與面板的「需要你」同一個判斷")
+    @Test("講完而註冊表還報在跑的那一句照算 —— 與面板的「等你」同一個判斷")
     func endedTurnCountsEvenWhenTheRegistrySticks() {
         let rows = [row("a", .decide, status: .busy)]
-        #expect(GlyphTooltip.repliesToRead(rows) == 1)
+        #expect(GlyphTooltip.replies(rows) == .init(decide: 1, look: 0))
         #expect(PanelSections(rows).needsYou.map(\.id) == ["a"])
     }
 }

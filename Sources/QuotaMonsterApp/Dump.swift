@@ -272,6 +272,8 @@ enum Dump {
         print("標題     " + ["decide", "look", "noNeed", "—"].map {
             "\($0) \(headlineCounts[$0, default: 0])"
         }.joined(separator: " · ") + "（其中 \(hidden) 個忙碌中、不畫）")
+        // 分區與面板同一支。⚠️ 這裡沒有完成標記，所以「可以看」只含寫了標記的那幾列。
+        print("分區     " + sectionsLine(live, headlines: headlines, home: home))
         switch rex {
         case nil:
             print("Rex      Rex 掃描已在偏好設定關閉（沒有 pane 狀態；標成 Rex 的只靠父行程鏈）")
@@ -375,6 +377,24 @@ enum Dump {
             }
         }
         print(String(repeating: "─", count: 58))
+    }
+
+    /// 「分區」那一行，釘選與先放著照存下來的套。
+    /// ⚠️ 只讀：不走 `PinStore.load`，那一支會把解不開的檔改名。
+    static func sectionsLine(_ live: [LiveSession], headlines: [String: TurnHeadline],
+                             home: URL) -> String {
+        let file = PinStore.defaultURL(home: home)
+        let data = try? Data(contentsOf: file)
+        let board = data.flatMap { try? JSONDecoder().decode(PinBoard.self, from: $0) }
+        // 不存在、空檔是「沒有存過」；有檔卻讀不懂要講。
+        let unreadable = board == nil && data?.isEmpty != true
+            && FileManager.default.fileExists(atPath: file.path)
+        let rows = live.map {
+            PanelRowSummary($0, finish: nil, headline: headlines[$0.session.sessionId],
+                            idleSeconds: nil)
+        }
+        return PanelCaption.totals(PanelSections((board ?? PinBoard()).apply(to: rows)))
+            + (unreadable ? "（pins.json 讀不懂，沒套用先放著）" : "")
     }
 
     /// 主機清單是本機指令（`rex hosts`，不連任何機器）。Rex 偏好關掉就一次都不執行。

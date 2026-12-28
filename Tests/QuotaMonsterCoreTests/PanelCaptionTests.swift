@@ -68,7 +68,7 @@ struct PanelCaptionTests {
         }
         let s = PanelSections([row("a", .idle, needs: true), row("b", .busy), row("c", .busy),
                                row("d", .idle), row("e", .idle), row("f", .idle)])
-        #expect(PanelCaption.totals(s) == "1 需要你 · 2 執行 · 3 閒置")
+        #expect(PanelCaption.totals(s) == "1 等你 · 2 執行 · 0 可以看 · 3 閒置")
     }
 
     @Test("超過三天沒動的後半句：0 個就不寫，不知道的不計入")
@@ -83,7 +83,36 @@ struct PanelCaptionTests {
         // 先標型別：CI 的編譯器把陣列字面值裡的 `4 * 86_400` 推成 Int，編不過。
         let fourDays: TimeInterval = 4 * 86_400
         #expect(PanelCaption.stale(sections([fourDays, nil, 60]).idleSummary)
-                == "其中 1 個超過 3 天沒動")
+                == "（其中 1 個超過 3 天）")
+    }
+
+    @Test("可以看的精簡列：只帶「需要你看」後面的字")
+    func lookNote() {
+        func note(_ headline: TurnHeadline?, _ status: SessionRowStatus = .idle) -> String? {
+            PanelCaption.lookNote(headline: headline, status: status)
+        }
+        #expect(note(Self.look) == "乙")
+        #expect(note(Self.look, .finished(Self.done)) == "乙")
+        #expect(note(nil, .finished(Self.done)) == nil)
+        #expect(note(Self.decide) == nil && note(Self.notMe) == nil)
+        // 那一輪之後又動過了：舊的那句話不寫。
+        #expect(note(TurnHeadline(kind: .look, text: "乙", turn: .movedOn)) == nil)
+    }
+
+    @Test("工單進度那一行：在跑幾張不知道就只寫前半")
+    func ticketLine() {
+        #expect(PanelCaption.tickets(.init(done: 9, total: 10, running: 2))
+                == "工單 9／10 · 2 張在跑")
+        #expect(PanelCaption.tickets(.init(done: 9, total: 10, running: nil)) == "工單 9／10")
+        // 0 是知道的數字。
+        #expect(PanelCaption.tickets(.init(done: 10, total: 10, running: 0))
+                == "工單 10／10 · 0 張在跑")
+    }
+
+    @Test("展開與收合的字樣")
+    func expandToggle() {
+        #expect(PanelCaption.expandToggle(false) == "展開 ▸")
+        #expect(PanelCaption.expandToggle(true) == "收合 ▾")
     }
 
     @Test("閒置多久：不知道是「—」，不是 0",

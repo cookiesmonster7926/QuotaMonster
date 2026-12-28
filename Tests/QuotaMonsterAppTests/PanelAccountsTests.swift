@@ -390,8 +390,10 @@ struct PanelAccountsTests {
             MainSectionsContent(model: m, now: now, contextThresholds: .standard)
         }
         #expect(!pixel.same(try pixels(main(b), height: 500), try pixels(main(c), height: 500)))
-        #expect(!pixel.same(try pixels(IdleRowsContent(model: b, now: now), height: 200),
-                            try pixels(IdleRowsContent(model: c, now: now), height: 200)))
+        func idle(_ m: SessionListModel) -> some View {
+            CompactRowsContent(model: m, area: .idle, now: now)
+        }
+        #expect(!pixel.same(try pixels(idle(b), height: 200), try pixels(idle(c), height: 200)))
     }
 
     // ── 名稱、年齡、失敗原因 ───────────────────────────────────

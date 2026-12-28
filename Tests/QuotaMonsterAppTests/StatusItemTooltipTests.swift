@@ -51,7 +51,7 @@ struct StatusItemTooltipTests {
     @Test("閒置列的回覆要你看：tooltip 多一段，圖示的警示不亮")
     func aReplyToReadShowsInTheTooltip() throws {
         let r = try tooltip(reply: "需要你看：示範內容")
-        #expect(r.text == "0 隻 agent 在跑 · 1 個回覆在等你看 · （讀數已過期）")
+        #expect(r.text == "0 隻 agent 在跑 · 1 個可以看 · （讀數已過期）")
         #expect(!r.alerting)
     }
 
@@ -68,7 +68,7 @@ struct StatusItemTooltipTests {
         store.refresh()
         let host = FakeHost()
         let controller = StatusItemController(store: store, host: host)   // init 會 render 一次
-        #expect(host.statusButton?.toolTip == "0 隻 agent 在跑 · 1 個回覆在等你看 · （讀數已過期）")
+        #expect(host.statusButton?.toolTip == "0 隻 agent 在跑 · 1 個可以看 · （讀數已過期）")
 
         // 圖示沒變、回覆標記變了的那一拍也要換字。
         let glyph = store.glyph

@@ -32,7 +32,7 @@ struct PanelMachinesTests {
     func model(_ store: DataStore, local: [SessionListItem]? = nil) -> SessionListModel {
         let state = PanelListState()
         state.synthetic = local ?? locals
-        state.idleExpanded = true
+        state.expanded = .idle
         return SessionListModel(store: store, state: state)
     }
 
@@ -51,7 +51,7 @@ struct PanelMachinesTests {
     }
 
     func idle(_ m: SessionListModel) -> some View {
-        IdleRowsContent(model: m, now: Date(timeIntervalSince1970: 2_000_000))
+        CompactRowsContent(model: m, area: .idle, now: Date(timeIntervalSince1970: 2_000_000))
     }
 
     // ── 電腦標 ─────────────────────────────────────────────────
@@ -232,8 +232,8 @@ struct PanelMachinesTests {
         state.open(with: [finished])
         state.synthetic = [finished]
         let m = SessionListModel(store: s, state: state)
-        #expect(m.sections.needsYou.count == 2)
-        #expect(m.sections.needsYou.last?.id == finished.id)
+        #expect(m.sections.needsYou.count == 1)
+        #expect(m.sections.look.map(\.id) == [finished.id])
     }
 
     // ── 計數 ───────────────────────────────────────────────────
