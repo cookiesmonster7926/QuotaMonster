@@ -204,7 +204,7 @@ struct PinnedViewTests {
         func entry(_ wait: PinnedRow.Wait, extras: Bool, item: SessionListItem?) -> PinEntry {
             PinEntry(row: PinnedRow(
                 id: "x", title: "示範", project: "demo", state: .waiting(wait),
-                agents: extras ? .init(running: 3, done: 12) : nil, contextPercent: 90,
+                agents: extras ? .init(running: 3, done: 12) : nil,
                 tickets: extras ? RowTicketProgress(done: 9, total: 10, running: 3) : nil),
                      item: item)
         }

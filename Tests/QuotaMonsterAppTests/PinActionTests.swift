@@ -581,7 +581,7 @@ struct PinActionTests {
         #expect(entry.setAsideRow != nil)
         let long = PinEntry(row: PinnedRow(
             id: entry.id, title: String(repeating: "很長的標題", count: 8), project: "demo",
-            state: entry.row.state, agents: nil, contextPercent: 27, tickets: nil),
+            state: entry.row.state, agents: nil, tickets: nil),
                             item: entry.item)
         var width: CGFloat = 0
         var view = pinnedRow(long, Log())

@@ -41,10 +41,23 @@ struct ReplyHeadlineTests {
         user([["type": "tool_result", "tool_use_id": "toolu_fake", "content": "假的輸出"]])
     }
 
+    /// 不比訊息 id（`messageId()` 那一則另外看）。
     func headline(_ lines: [[String: Any]]) -> TurnHeadline? {
         var r = ReplyHeadline()
         for l in lines { r.ingest(l) }
-        return r.headline
+        var out = r.headline
+        out?.messageId = nil
+        return out
+    }
+
+    @Test("帶著說這句的那一則訊息的 id；同一則的其他行不換")
+    func messageId() {
+        var r = ReplyHeadline()
+        r.ingest(text("需要你決定：示範甲", id: "m1"))
+        r.ingest(text("後面的細節", id: "m1"))
+        #expect(r.headline?.messageId == "m1")
+        r.ingest(text("需要你決定：示範甲", id: "m2"))
+        #expect(r.headline?.messageId == "m2")
     }
 
     let decide = TurnHeadline(kind: .decide, text: "示範甲")
@@ -231,7 +244,7 @@ struct ReplyHeadlineTests {
         var ledger = TranscriptLedger()
         #expect(ledger.headline(of: url) == nil)            // 整個沒看到
         _ = ledger.closeTick(completion: ["s": url])
-        #expect(ledger.headline(of: url) == decide)
+        #expect(ledger.headline(of: url)?.text == decide.text)
         #expect(ledger.linesIngested == 1)
 
         let h = try FileHandle(forWritingTo: url)

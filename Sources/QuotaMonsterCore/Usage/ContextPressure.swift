@@ -76,7 +76,9 @@ public struct ContextGauge: Equatable, Sendable {
     private static let minimumPercentToInfer = 10
 
     public init?(_ payload: StatusLinePayload?, thresholds: ContextThresholds) {
-        guard let used = payload?.contextUsedPercent else { return nil }
+        // 0% 而且沒有 token 數＝還沒有讀數。
+        guard let used = payload?.contextUsedPercent,
+              used != 0 || (payload?.totalInputTokens ?? 0) > 0 else { return nil }
         self.percent = used
         self.pressure = ContextPressure(percent: used, thresholds: thresholds)
         self.colouredNumber = used >= thresholds.yellow

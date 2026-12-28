@@ -32,11 +32,14 @@ public struct TurnHeadline: Equatable, Sendable {
     /// 冒號後面的內容，去頭尾空白，不會是空的。
     public let text: String
     public var turn: Turn
+    /// 寫這句的那一則訊息。nil ＝ 紀錄裡沒有。
+    public var messageId: String?
 
-    public init(kind: Kind, text: String, turn: Turn = .unsettled) {
+    public init(kind: Kind, text: String, turn: Turn = .unsettled, messageId: String? = nil) {
         self.kind = kind
         self.text = text
         self.turn = turn
+        self.messageId = messageId
     }
 
     /// 這一列現在該不該帶著這個標記。
