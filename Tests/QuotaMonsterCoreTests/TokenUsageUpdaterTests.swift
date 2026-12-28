@@ -195,6 +195,43 @@ struct TokenUsageUpdaterTests {
         }
     }
 
+    /// `line` 拿到的是緩衝本身，不是複本：解出來的字串在緩衝還掉之後要照樣讀得到。
+    @Test("比緩衝長很多的行：緩衝長大後內容完整，紀錄不指著緩衝", arguments: [64, 1 << 18])
+    func stringsOutliveTheReadBuffer(_ chunkSize: Int) async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        let long = "/tmp/demo/" + String(repeating: "長", count: 100_000)
+        let other = "/tmp/demo/" + String(repeating: "b", count: 700_000)
+        try s.write("p/a.jsonl", Self.line("a", cwd: long) + Self.line("b", out: 2, cwd: other))
+        try s.write("p/b.jsonl", Self.line("c", out: 3))
+        let u = try await s.update(chunkSize: chunkSize)
+        let cwds = Dictionary(uniqueKeysWithValues: u.ledger.records().map { ($0.messageID, $0.cwd) })
+        #expect(cwds == ["msg_a": long, "msg_b": other, "msg_c": "/tmp/demo/alpha"])
+        // 再載一次：帳本的行比讀帳本的區塊長。
+        let again = try await s.update(chunkSize: chunkSize)
+        #expect(TokenLedgerTests.sorted(again.ledger) == TokenLedgerTests.sorted(u.ledger))
+        #expect(again.stats.setAside == [])
+    }
+
+    @Test("整輪共用緩衝：上一個檔的殘行不接到下一個檔前面", arguments: [16, 4096, 1 << 18])
+    func aHalfLineDoesNotLeakIntoTheNextFile(_ chunkSize: Int) async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a") + String(Self.line("half").dropLast(20)))
+        try s.write("p/b.jsonl", Self.line("b", out: 2))
+        let u = try await s.update(chunkSize: chunkSize)
+        #expect(Self.outputs(u.ledger) == ["msg_a": 1, "msg_b": 2])
+        #expect(u.stats.skipped[.malformed] == nil)
+    }
+
+    @Test("整輪共用緩衝：短的檔不讀到上一個檔留在緩衝裡的東西")
+    func aShortFileDoesNotSeeStaleBytes() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a") + Self.line("c", out: 3) + Self.line("d", out: 4))
+        try s.write("p/b.jsonl", "{\"usage\"")
+        let u = try await s.update()
+        #expect(u.stats.records == 3)
+        #expect(u.stats.skipped == [:])
+    }
+
     @Test("大小與 inode 都沒變的檔不開檔")
     func unchangedFilesAreNotOpened() async throws {
         let s = try Sandbox(); defer { s.remove() }

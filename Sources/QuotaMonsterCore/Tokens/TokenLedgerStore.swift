@@ -32,6 +32,10 @@ struct TokenLedgerStore {
     private static let version = 1
 
     let directory: URL
+    /// 帳本攢到這麼大就寫出去一段。整份組成一個 `Data` 要多佔一份帳本大小的記憶體。
+    var flushSize = 256 << 10
+    /// 寫帳本與進度的那一步；測試換成寫到一半失敗的。
+    var put: @Sendable (Data, Int32) -> Bool = TokenLedgerStore.write
     private let lock: Int32
     var ledger: URL { directory.appendingPathComponent(Self.ledgerName) }
     var progress: URL { directory.appendingPathComponent(Self.progressName) }
@@ -115,57 +119,124 @@ struct TokenLedgerStore {
     }
 
     /// 逐筆交給 `record`。整份壞掉或版本較新的檔改名留著。
-    func loadLedger(_ record: (TokenRecord) -> Void) throws -> Loaded {
+    ///
+    /// 一次只讀 `chunkSize` 個 byte：整份讀進來等於多佔一份帳本大小的記憶體，放掉之後
+    /// 配置器也不一定還給系統。不用記憶體對映，檔案被別人截短時才不會在讀的途中崩潰。
+    /// 讀到一半失敗會丟錯，這時前面幾筆已經交出去了，呼叫端要整份丟掉。
+    func loadLedger(chunkSize: Int = 256 << 10, _ record: (TokenRecord) -> Void) throws -> Loaded {
         var loaded = Loaded()
-        guard let data = try contents(of: ledger) else { return loaded }
-        let newline = UInt8(ascii: "\n")
-        let header = data.prefix(while: { $0 != newline })
-        let fields = String(decoding: header.prefix(64), as: UTF8.self).split(separator: "\t")
-        let found = fields.count == 2 && fields[0] == Self.magic ? Int(fields[1]) : nil
-        guard found == Self.version, header.count < data.count else {
-            let kind = (found ?? 0) > Self.version ? "newer" : "corrupt"
-            loaded.setAside = try keep(ledger, as: kind, moving: true)
-            return loaded
-        }
-        loaded.missing = false
-        // 用 memchr 找換行：`Data.firstIndex` 走泛型集合，十萬行時慢得看得出來。
-        var start = header.count + 1
-        data.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { return }
-            while start < bytes.count, let hit = memchr(base + start, Int32(newline), bytes.count - start) {
-                let end = base.distance(to: UnsafeRawPointer(hit))
-                if let found = Self.decode(UnsafeRawBufferPointer(rebasing: bytes[start..<end])) {
-                    record(found)
-                    loaded.lines += 1
-                } else {
-                    loaded.badLines += 1
-                }
-                start = end + 1
+        guard FileManager.default.fileExists(atPath: ledger.path) else { return loaded }
+        let fd = open(ledger.path, O_RDONLY)
+        guard fd >= 0 else { throw TokenStoreError.io("\(Self.ledgerName): \(Self.reason())") }
+        defer { Darwin.close(fd) }
+
+        let chunk = PageBuffer(capacity: chunkSize)
+        // 跨區塊的那一行。
+        let carry = PageBuffer(capacity: chunkSize)
+        var header = true
+        var headerVersion: Int?
+        var position: UInt64 = 0
+
+        /// 回 false ＝ 標頭不是我們讀得懂的，不用再讀。
+        func take(_ line: UnsafeRawBufferPointer) -> Bool {
+            if header {
+                header = false
+                headerVersion = Self.version(of: line)
+                return headerVersion == Self.version
             }
+            if let found = Self.decode(line) {
+                record(found)
+                loaded.lines += 1
+            } else {
+                loaded.badLines += 1
+            }
+            return true
         }
-        loaded.validBytes = UInt64(start)
+
+        /// 整份壞掉或版本較新的檔。
+        func setAside(_ found: Int?) throws -> Loaded {
+            let kind = (found ?? 0) > Self.version ? "newer" : "corrupt"
+            return Loaded(setAside: try keep(ledger, as: kind, moving: true))
+        }
+
+        while true {
+            let got = Darwin.read(fd, chunk.base, chunk.capacity)
+            if got < 0, errno == EINTR { continue }
+            guard got >= 0 else { throw TokenStoreError.io("\(Self.ledgerName): \(Self.reason())") }
+            if got == 0 { break }
+            var from = 0
+            // 用 memchr 找換行：走泛型集合的找法，十萬行時慢得看得出來。
+            while from < got, let hit = memchr(chunk.base + from, 0x0A, got - from) {
+                let end = chunk.base.distance(to: hit)
+                let piece = UnsafeRawBufferPointer(start: chunk.base + from, count: end - from)
+                let ok: Bool
+                if carry.count == 0 {
+                    ok = take(piece)
+                } else {
+                    carry.append(piece)
+                    ok = take(carry.bytes)
+                }
+                if !ok { return try setAside(headerVersion) }
+                carry.removeAll()
+                from = end + 1
+                loaded.validBytes = position + UInt64(from)
+            }
+            carry.append(UnsafeRawBufferPointer(start: chunk.base + from, count: got - from))
+            position += UInt64(got)
+        }
+        // 一個換行都沒有：連標頭都不完整。
+        guard !header else { return try setAside(Self.version(of: carry.bytes)) }
+        loaded.missing = false
         return loaded
     }
 
+    /// 標頭那一行寫的版本；不是我們的檔回 nil。
+    private static func version(of header: UnsafeRawBufferPointer) -> Int? {
+        let fields = String(decoding: header.prefix(64), as: UTF8.self).split(separator: "\t")
+        return fields.count == 2 && fields[0] == magic ? Int(fields[1]) : nil
+    }
+
     /// 追加在 `validBytes` 之後：先切掉殘行，新的一行才不會黏在它後面。回傳新的大小。
-    func append(_ records: [TokenRecord], after validBytes: UInt64) throws -> UInt64 {
-        var data = Data()
-        for record in records { data.append(Self.encode(record)) }
+    func append(_ records: some Sequence<TokenRecord>, after validBytes: UInt64) throws -> UInt64 {
         let fd = open(ledger.path, O_WRONLY)
         guard fd >= 0 else { throw TokenStoreError.io("ledger: \(Self.reason())") }
         defer { Darwin.close(fd) }
         guard ftruncate(fd, off_t(validBytes)) == 0, lseek(fd, 0, SEEK_END) >= 0,
-              Self.write(data, to: fd), fsync(fd) == 0
+              let written = write(records, after: Data(), to: fd), fsync(fd) == 0
         else { throw TokenStoreError.io("ledger: \(Self.reason())") }
-        return validBytes + UInt64(data.count)
+        return validBytes + written
     }
 
     /// 整份重寫（原子）。回傳大小。
-    func rewrite(_ records: [TokenRecord]) throws -> UInt64 {
-        var data = Data("\(Self.magic)\t\(Self.version)\n".utf8)
-        for record in records { data.append(Self.encode(record)) }
-        try replace(ledger, with: data)
-        return UInt64(data.count)
+    func rewrite(_ records: some Sequence<TokenRecord>) throws -> UInt64 {
+        var size: UInt64 = 0
+        try replace(ledger) { fd in
+            guard let written = write(records, after: Data("\(Self.magic)\t\(Self.version)\n".utf8),
+                                      to: fd) else { return false }
+            size = written
+            return true
+        }
+        return size
+    }
+
+    /// `head` 之後接上每一筆，分段寫出去。回傳寫了幾個 byte；寫不進去回 nil。
+    private func write(_ records: some Sequence<TokenRecord>, after head: Data,
+                       to fd: Int32) -> UInt64? {
+        let buffer = PageBuffer(capacity: flushSize)
+        var total: UInt64 = 0
+        func add(_ data: Data) { data.withUnsafeBytes { buffer.append($0) } }
+        func flush() -> Bool {
+            guard put(PageBuffer.view(buffer.base, count: buffer.count), fd) else { return false }
+            total += UInt64(buffer.count)
+            buffer.removeAll()
+            return true
+        }
+        add(head)
+        for record in records {
+            add(Self.encode(record))
+            if buffer.count >= flushSize, !flush() { return nil }
+        }
+        return flush() ? total : nil
     }
 
     /// 含結尾換行。
@@ -311,11 +382,16 @@ struct TokenLedgerStore {
 
     /// 寫到旁邊的暫存檔、落盤、再換上去。
     func replace(_ url: URL, with data: Data) throws {
+        try replace(url) { put(data, $0) }
+    }
+
+    /// `body` 把內容寫進暫存檔，回 false ＝ 沒寫成。
+    private func replace(_ url: URL, _ body: (Int32) -> Bool) throws {
         let temporary = url.path + ".tmp"
         unlink(temporary)
         let fd = open(temporary, O_CREAT | O_EXCL | O_WRONLY, 0o600)
         guard fd >= 0 else { throw TokenStoreError.io("\(url.lastPathComponent): \(Self.reason())") }
-        let written = Self.write(data, to: fd) && fsync(fd) == 0
+        let written = body(fd) && fsync(fd) == 0
         Darwin.close(fd)
         guard written, rename(temporary, url.path) == 0 else {
             let why = Self.reason()
@@ -324,7 +400,7 @@ struct TokenLedgerStore {
         }
     }
 
-    private static func write(_ data: Data, to fd: Int32) -> Bool {
+    static func write(_ data: Data, to fd: Int32) -> Bool {
         data.withUnsafeBytes { buffer in
             var done = 0
             while done < buffer.count {
