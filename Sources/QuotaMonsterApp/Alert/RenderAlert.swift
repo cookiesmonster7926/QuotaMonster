@@ -7,7 +7,7 @@ import QuotaMonsterCore
 /// ⚠️ **配色一定要用深色版本檢查。** 這個專案已經在淺色渲染上看走眼兩次 ——
 /// 使用者的選單列與面板都是深色的，用淺色判斷會得到相反的結論。
 ///
-/// 四種情況一次畫完（一個在等 / 等你批准 / 兩個在等 / 讀不到問題 / 四個合併），
+/// 每種情況一次畫完（跳不過去 / 一個在等 / 等你批准 / 兩個在等 / 讀不到問題 / 四個合併），
 /// 因為它們是同一套骨架的幾段降級，分開看判斷不了「降級有沒有降在對的地方」。
 ///
 /// ⚠️ **這份清單上寫著的每一種，都必須真的在下面的 cases 裡。**
@@ -21,7 +21,15 @@ enum RenderAlert {
         NSAppearance.current = appearance
 
         let t0 = Date()
+        var failed = AlertContent(
+            primary: session("usage", "usage-c9", .inputNeeded, t0.addingTimeInterval(-134)),
+            coalesced: false,
+            context: WaitingContext(headline: "要我繼續嗎？", toolName: "AskUserQuestion",
+                                    detail: "方向"),
+            now: t0)
+        failed.jumpFailed = true
         let cases: [(String, AlertContent)] = [
+            ("按了跳過去但跳不過去", failed),
             ("一個在等", AlertContent(
                 primary: session("usage", "usage-c9", .inputNeeded, t0.addingTimeInterval(-134)),
                 coalesced: false,

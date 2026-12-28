@@ -48,13 +48,15 @@ public enum TokenUsageUpdater {
     }
 
     /// 只把存好的帳本讀回來：**不掃紀錄檔、不寫任何東西**。內容等於上一次 `update` 交出的那一本。
-    /// 沒有可用的帳本丟錯（不可以拿一本空的冒充）。跟 `update` 共用同一把鎖。
+    /// 沒有可用的帳本、或有任何一行讀不懂都丟錯：這裡沒辦法註明「少了一部分」。
+    /// 跟 `update` 共用同一把鎖。
     public static func load(projects: URL, store: URL) async throws -> TokenLedger {
         let store = try TokenLedgerStore(directory: store, projects: projects)
         defer { store.close() }
         var ledger = TokenLedger()
         let loaded = try store.loadLedger(renaming: false) { ledger.add($0) }
         guard !loaded.missing else { throw TokenStoreError.io("沒有帳本") }
+        guard loaded.badLines == 0 else { throw TokenStoreError.io("帳本有讀不懂的行") }
         return ledger
     }
 

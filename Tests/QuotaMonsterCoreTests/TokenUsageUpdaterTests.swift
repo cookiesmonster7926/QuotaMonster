@@ -829,6 +829,20 @@ struct TokenUsageUpdaterTests {
         #expect(try await s.update().stats.ledgerDamaged)
     }
 
+    @Test("load：中間壞一行也丟錯，不安靜地少算；檔案不動，下一次更新才另存並回報")
+    func loadRefusesABadLine() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a"))
+        _ = try await s.update()
+        try Sandbox.append(to: s.ledgerFile, "not a record\n")
+        let damaged = try Data(contentsOf: s.ledgerFile)
+        await #expect(throws: TokenStoreError.self) {
+            _ = try await TokenUsageUpdater.load(projects: s.projects, store: s.store)
+        }
+        #expect(try Data(contentsOf: s.ledgerFile) == damaged)
+        #expect(try await s.update().stats.ledgerDamaged)
+    }
+
     @Test("load：沒有帳本丟錯，不拿一本空的冒充")
     func loadWithoutALedgerFails() async throws {
         let s = try Sandbox(); defer { s.remove() }
