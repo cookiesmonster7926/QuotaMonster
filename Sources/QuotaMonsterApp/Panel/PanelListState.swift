@@ -258,6 +258,10 @@ struct SessionListModel {
     }
 
     var runningAgents: Int { items.reduce(0) { $0 + ($1.tree?.runningAgentCount ?? 0) } }
+    /// `runningAgents` 裡由 transcript 活動推定的那幾個。
+    var likelyRunningAgents: Int {
+        items.reduce(0) { $0 + ($1.tree?.likelyRunningAgentCount ?? 0) }
+    }
 
     /// 照分區的順序取出那幾列。
     func rows(in rows: [PanelRowSummary]) -> [PanelRow] {

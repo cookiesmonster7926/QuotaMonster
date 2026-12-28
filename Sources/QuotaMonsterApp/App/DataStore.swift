@@ -133,6 +133,17 @@ final class DataStore {
         return refusal
     }
 
+    /// 本機的列，還沒套釘選。閒置多久不算（數數字用不到）。
+    private var sessionSummaries: [PanelRowSummary] {
+        sessions.map { s in
+            PanelRowSummary(s, finish: finishes[s.session.sessionId],
+                            headline: headlines[s.session.sessionId], idleSeconds: nil)
+        }
+    }
+
+    /// 面板以外數「等你／可以看」用的本機列：套過釘選與先放著。
+    var countedRows: [PanelRowSummary] { pinBoard.apply(to: sessionSummaries) }
+
     /// 一拍一次：釘選跟著行程走、失效的「先放著」丟掉。有變才寫檔。
     private func reconcilePins() {
         guard !pinBoard.pins.isEmpty || !pinBoard.setAside.isEmpty else { return }
@@ -146,12 +157,8 @@ final class DataStore {
             return PinnedSession(s, title: named ? displayName(for: s.session) : "",
                                  configDir: sessionConfigDirs[id])
         } : nil
-        let rows = sessions.map { s in
-            PanelRowSummary(s, finish: finishes[s.session.sessionId],
-                            headline: headlines[s.session.sessionId], idleSeconds: nil)
-        }
         var next = pinBoard
-        if next.reconcile(sessions: live, rows: rows) {
+        if next.reconcile(sessions: live, rows: sessionSummaries) {
             pinBoard = next
             if savesReconciledPins { PinStore.save(next, to: pinsFile) }
         }

@@ -94,13 +94,42 @@ struct PanelLookSectionsTests {
         #expect(PanelCaption.totals(s) == "1 等你 · 2 執行 · 1 可以看 · 3 閒置")
     }
 
-    @Test("簡易版面那一行：總數含每一列；沒有可以看的就不寫那一段")
-    func simpleLine() {
-        let s = PanelSections([Rows.row("wait", needsHuman: true), Rows.row("run", .busy, pin: 0),
-                               Rows.row("look", headline: Rows.look), Rows.row("a")])
-        #expect(PanelCaption.simpleLine(s) == "4 個 session · 1 執行 · 1 閒置 · 1 等你 · 1 可以看")
-        #expect(PanelCaption.simpleLine(PanelSections([Rows.row("a")]))
-                == "1 個 session · 0 執行 · 1 閒置 · 0 等你")
+    @Test("簡易版面第一行：等你、執行、可以看，數字含釘選的")
+    func simpleNow() {
+        let now = PanelCaption.simpleNow(PanelSections([
+            Rows.row("wait", needsHuman: true, pin: 0), Rows.row("run", .busy, pin: 1),
+            Rows.row("run2", .busy), Rows.row("look", headline: Rows.look, pin: 2),
+            Rows.row("a"),
+        ]))
+        #expect(now.waiting == "1 等你")
+        #expect(now.rest == " · 2 執行 · 1 可以看")
+    }
+
+    @Test("簡易版面第一行：0 的不寫")
+    func simpleNowSkipsZeros() {
+        let running = PanelCaption.simpleNow(PanelSections([Rows.row("run", .busy)]))
+        #expect(running.waiting == "")
+        #expect(running.rest == "1 執行")
+        let waiting = PanelCaption.simpleNow(PanelSections([Rows.row("w", needsHuman: true)]))
+        #expect(waiting.waiting == "1 等你")
+        #expect(waiting.rest == "")
+        let nothing = PanelCaption.simpleNow(PanelSections([Rows.row("a")]))
+        #expect(nothing.waiting == "")
+        #expect(nothing.rest == "")
+    }
+
+    @Test("簡易版面第二行：總數含每一列、閒置、在跑的 agent；0 的不寫")
+    func simpleTotals() {
+        let s = PanelSections([
+            Rows.row("wait", needsHuman: true, pin: 0), Rows.row("run", .busy),
+            Rows.row("a"), Rows.row("aside", headline: Rows.decide, aside: true),
+        ])
+        #expect(PanelCaption.simpleTotals(s, agents: 5, likely: 0)
+                == "4 個 session · 2 閒置 · 5 個 agent 在跑")
+        #expect(PanelCaption.simpleTotals(s, agents: 5, likely: 2)
+                == "4 個 session · 2 閒置 · 5 個 agent 在跑（其中 2 個推定）")
+        #expect(PanelCaption.simpleTotals(PanelSections([Rows.row("run", .busy)]),
+                                          agents: 0, likely: 0) == "1 個 session")
     }
 
     @Test("＋N 個剛出現：只數等你；釘選區裡看得到的不算")

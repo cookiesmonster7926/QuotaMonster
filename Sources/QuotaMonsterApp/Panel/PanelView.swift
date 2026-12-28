@@ -426,6 +426,8 @@ struct PanelView: View {
 
     func simpleContent(_ model: SessionListModel) -> some View {
         SimplePanelBody(store: store, onDark: onDark, counts: model.current,
+                        runningAgents: model.runningAgents,
+                        likelyAgents: model.likelyRunningAgents,
                         listState: listState, pins: model.pins, refusal: model.refusal,
                         act: act, select: feature)
     }

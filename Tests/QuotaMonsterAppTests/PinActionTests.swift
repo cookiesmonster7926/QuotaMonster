@@ -454,6 +454,24 @@ struct PinActionTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
 
+    /// 送事件、等畫面變成要的樣子，最多 5 秒。曾經在整套一起跑時失敗過一次，原因沒查到，
+    /// 所以失敗時把追蹤區個數與視窗狀態一起印出來。
+    func settles(_ view: NSView, _ window: NSWindow, entering: Bool,
+                 _ done: (Data) -> Bool) throws {
+        func areas(_ view: NSView) -> Int {
+            view.trackingAreas.count + view.subviews.map(areas).reduce(0, +)
+        }
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            try hover(view, window, entering: entering)
+            if done(try snapshot(view)) { return }
+        } while Date() < deadline
+        Issue.record("""
+            畫面沒變：entering=\(entering) 追蹤區=\(areas(view)) \
+            visible=\(window.isVisible) occluded=\(!window.occlusionState.contains(.visible))
+            """)
+    }
+
     @Test("游標移進去畫面就變、移出去變回來（一般列與精簡列）")
     func onHoverIsWired() throws {
         let look = try item("示範：版面草稿")
@@ -462,10 +480,8 @@ struct PinActionTests {
         func check(_ row: some View) throws {
             try hosted(row) { view, window in
                 let before = try snapshot(view)
-                try hover(view, window, entering: true)
-                #expect(try snapshot(view) != before)
-                try hover(view, window, entering: false)
-                #expect(try snapshot(view) == before)
+                try settles(view, window, entering: true) { $0 != before }
+                try settles(view, window, entering: false) { $0 == before }
             }
         }
         try check(compact)

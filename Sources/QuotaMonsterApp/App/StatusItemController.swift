@@ -267,12 +267,7 @@ final class StatusItemController {
     /// 字在 Core（`GlyphTooltip`）。這裡只把 store 的列交過去。
     /// `static`：測試不建狀態列項目就能問它。不走 `sessionListItems`，那一支會讀標題。
     static func tooltip(_ state: GlyphState, store: DataStore) -> String {
-        let rows = store.sessions.map { s in
-            let id = s.session.sessionId
-            return PanelRowSummary(s, finish: store.finishes[id],
-                                   headline: store.headlines[id], idleSeconds: nil)
-        }
-        let replies = GlyphTooltip.replies(rows)
+        let replies = GlyphTooltip.replies(store.countedRows)
         guard let accounts = store.accountBoard?.accounts, accounts.count > 1 else {
             return GlyphTooltip.text(state, replies: replies)
         }

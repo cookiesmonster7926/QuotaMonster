@@ -23,6 +23,8 @@ struct SimplePanelBody: View {
     let onDark: Bool
     /// 與完整版面的三區同一份，兩頁的數字才對得上。
     let counts: PanelSections
+    let runningAgents: Int
+    let likelyAgents: Int
     /// 大欄是哪個帳號，與完整版面同一份。
     let listState: PanelListState
     /// 釘選與被拒絕的原因，與完整版面同一份（`SessionListModel`）。
@@ -226,25 +228,20 @@ struct SimplePanelBody: View {
 
     /// ⚠️ **修飾語換載體，但不可以消失。**
     /// 完整面板用 `SessionRow` 那顆 `opacity(0.45)` 的點說「這隻 agent 是推定的」；
-    /// 這一頁沒有那顆點，所以改用文字 —— 措辭逐字沿用 `Dump.swift` 的
-    /// 「（其中 N 隻是由 transcript 活動推定的）」。
-    /// 一個把「推定」悄悄變成斷言的簡易頁，比沒有簡易頁更糟。
+    /// 這一頁沒有那顆點，所以第二行用文字講（`PanelCaption.simpleTotals`）。
     private var activity: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(sessionLine).font(.system(size: 13, weight: .medium))
-            Text(agentLine).font(.system(size: 11)).foregroundStyle(.secondary)
+        let now = PanelCaption.simpleNow(counts)
+        return VStack(alignment: .leading, spacing: 3) {
+            if !(now.waiting + now.rest).isEmpty {
+                HStack(spacing: 0) {
+                    Text(now.waiting).foregroundStyle(.orange)
+                    Text(now.rest)
+                }
+                .font(.system(size: 13, weight: .semibold))
+            }
+            Text(PanelCaption.simpleTotals(counts, agents: runningAgents, likely: likelyAgents))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
         }
-    }
-
-    private var sessionLine: String { PanelCaption.simpleLine(counts) }
-
-    private var agentLine: String {
-        let total = store.runningAgents
-        guard total > 0 else { return "沒有 agent 在跑" }
-        let likely = store.trees.values.reduce(0) { $0 + $1.likelyRunningAgentCount }
-        return likely > 0
-            ? "\(total) 隻 agent 在跑（其中 \(likely) 隻是由 transcript 活動推定的）"
-            : "\(total) 隻 agent 在跑"
     }
 
     // ── 小工具 ─────────────────────────────────────────────────

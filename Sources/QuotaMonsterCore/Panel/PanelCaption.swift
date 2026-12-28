@@ -132,14 +132,30 @@ extension ContextGauge {
     }
 }
 
+/// 簡易版面的兩行。0 的不寫。
 extension PanelCaption {
-    /// 簡易版面的 session 那一行。
-    public static func simpleLine(_ sections: PanelSections) -> String {
+    /// 第一行。`waiting` 單獨給（畫面上是橘色），兩段都有時分隔號在 `rest` 前面。
+    /// 兩段都空 ＝ 整行不畫。
+    public static func simpleNow(_ sections: PanelSections) -> (waiting: String, rest: String) {
+        let waiting = sections.waitingCount > 0 ? "\(sections.waitingCount) \(needsYou)" : ""
+        let others = [(sections.runningCount, "執行"), (sections.lookCount, look)]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
+        let rest = waiting.isEmpty || others.isEmpty ? others : " · \(others)"
+        return (waiting, rest)
+    }
+
+    /// 第二行。`likely` 是 `agents` 裡推定的那幾個 —— 推定的不可以寫得像確定的。
+    public static func simpleTotals(_ sections: PanelSections, agents: Int,
+                                    likely: Int) -> String {
         let total = sections.waitingCount + sections.lookCount
             + sections.runningCount + sections.idleCount
-        let line = "\(total) 個 session · \(sections.runningCount) 執行 · "
-            + "\(sections.idleCount) \(idle) · \(sections.waitingCount) \(needsYou)"
-        return sections.lookCount > 0 ? "\(line) · \(sections.lookCount) \(look)" : line
+        var parts = ["\(total) 個 session"]
+        if sections.idleCount > 0 { parts.append("\(sections.idleCount) \(idle)") }
+        if agents > 0 {
+            let guessed = likely > 0 ? "（其中 \(likely) 個推定）" : ""
+            parts.append("\(agents) 個 agent 在跑\(guessed)")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

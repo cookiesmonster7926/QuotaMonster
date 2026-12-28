@@ -32,6 +32,7 @@ struct SimplePinsTests {
     func simple(_ store: DataStore, _ entries: [PinEntry], refusal: PinRefusal? = nil,
                 act: @escaping (PinAction) -> Void = { _ in }) -> some View {
         SimplePanelBody(store: store, onDark: true, counts: PanelSections([]),
+                        runningAgents: 0, likelyAgents: 0,
                         listState: PanelListState(), pins: entries, refusal: refusal,
                         act: act, select: { _ in })
             .frame(width: 380)
@@ -191,7 +192,8 @@ struct SimplePinsTests {
 extension SimplePanelBody {
     init(store: DataStore, onDark: Bool, counts: PanelSections, listState: PanelListState,
          select: @escaping (String) -> Void) {
-        self.init(store: store, onDark: onDark, counts: counts, listState: listState,
+        self.init(store: store, onDark: onDark, counts: counts, runningAgents: 0,
+                  likelyAgents: 0, listState: listState,
                   pins: [], refusal: nil, act: { _ in }, select: select)
     }
 }
