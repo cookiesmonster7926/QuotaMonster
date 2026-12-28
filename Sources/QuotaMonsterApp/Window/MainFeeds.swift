@@ -34,6 +34,8 @@ final class MainFeeds {
     private let grouping: ProjectGroupingSetting
     private var usageViewers: Set<Viewer> = []
     private var boardViewers: Set<Viewer> = []
+    /// `usage.onChange` 只有一格，要聽的人都登記在這裡；同一個人再登記蓋掉前一次。
+    private var usageListeners: [Viewer: @MainActor () -> Void] = [:]
 
     init(usage: UsageLedgerMonitor<UsageBook>, board: BoardMonitor, homeFolderName: String,
          grouping: ProjectGroupingSetting, now: @escaping () -> Date = { Date() }) {
@@ -42,6 +44,15 @@ final class MainFeeds {
         self.homeFolderName = homeFolderName
         self.grouping = grouping
         self.now = now
+        usage.onChange = { [weak self] _ in
+            guard let self else { return }
+            for listener in self.usageListeners.values { listener() }
+        }
+    }
+
+    /// 用量的狀態換了的時候叫。
+    func onUsageChange(by viewer: Viewer, _ action: @escaping @MainActor () -> Void) {
+        usageListeners[viewer] = action
     }
 
     /// 專案換一種分法。只用存好的帳本重做 `UsageBook`，不重掃紀錄檔。

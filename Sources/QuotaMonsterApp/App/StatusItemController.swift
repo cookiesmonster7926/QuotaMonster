@@ -37,6 +37,11 @@ final class StatusItemController {
     private var pulseBase: NSImage?
     private var pulseIndex = 0
 
+    /// 面板用量段。主視窗那邊（`MainShell`）接好才有。
+    var panelUsage: PanelUsageModel? {
+        didSet { panel.rootView.usage = panelUsage }
+    }
+
     /// - Parameter host: 只有測試會給。正式路徑一律是 nil ＝ 在選單列建一個。
     init(store: DataStore, host: (any StatusButtonHost)? = nil) {
         self.store = store
@@ -71,13 +76,33 @@ final class StatusItemController {
             }
         }
 
+        // 用量段：收起 popover，開主視窗的用量頁。
+        panel.rootView.openUsage = { [weak self] in
+            self?.popover.performClose(nil)
+            store.openMainWindow?(.usage)
+        }
+
         Self.unfreezeOnClose(of: popover, listState: listState)
+        followPopover()
 
         item.statusButton?.target = self
         item.statusButton?.action = #selector(togglePanel)
         animator = BreathAnimator { [weak item] image in item?.statusButton?.image = image }
         render()
         checkWidthGuard()
+    }
+
+    /// 面板開、關告訴用量段。掛在通知上的理由同 `unfreezeOnClose`。
+    private func followPopover() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSPopover.willShowNotification, object: popover,
+                           queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panelUsage?.open() }
+        }
+        center.addObserver(forName: NSPopover.didCloseNotification, object: popover,
+                           queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panelUsage?.close() }
+        }
     }
 
     /// 非 template 狀態下「黑色筆畫」要用的顏色。

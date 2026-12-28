@@ -28,6 +28,35 @@ enum RenderPanel {
             + (failed.isEmpty ? "全部拿到" : "\(failed.count) 個沒拿到：\(failed.joined(separator: "、"))")
     }
 
+    /// 用量段的內容。這支指令不讀任何帳本：`--demo-usage <情境|off>` 給合成資料
+    /// （情境同 `--render-panel-usage`，`off` ＝ 開關關掉）；沒給的話合成帳號配「ready」、
+    /// 真的 store 畫「整理中」。
+    private static func usageSection(_ store: DataStore, arguments: [String],
+                                     synthetic: Bool) -> PanelUsageModel {
+        var state = synthetic ? "ready" : "preparing"
+        if let i = arguments.firstIndex(of: "--demo-usage") {
+            state = arguments.count > i + 1 ? arguments[i + 1] : ""
+        }
+        var p = store.preferences
+        if state == "off" {
+            p.showsPanelUsage = false
+            store.setPreferences(p, persist: false)
+        }
+        let usage = PanelUsageModel(store: store, feeds: nil)
+        guard state != "off" else { return usage }
+        guard let demo = RenderPanelUsage.section(state, unit: p.tokenUnitChoice) else {
+            FileHandle.standardError.write(Data(
+                "--demo-usage 認得的情境：off|\(RenderPanelUsage.scenarios.joined(separator: "|"))\n".utf8))
+            exit(2)
+        }
+        usage.seed(summary: demo.summary, status: demo.status)
+        let note = state == "preparing"
+            ? "⚠️ 用量段沒有讀這台的帳本，畫的是「整理中」"
+            : "⚠️ 用量段（\(state)）是**合成**的"
+        FileHandle.standardError.write(Data((note + "\n").utf8))
+        return usage
+    }
+
     /// `arguments` 只有測試會自己給；渲染指令就是行程的參數。
     static func run(path: String, arguments: [String] = CommandLine.arguments) {
         // 偏好在 `DataStore.init` 就讀進來了 —— popover 會照偏好畫，
@@ -239,9 +268,10 @@ enum RenderPanel {
                 "⚠️ 螢幕可用高度是 --visible-height 指定的 \(h)pt，不是這台的\n".utf8))
         }
         let cap = PanelFit.cap(visibleHeight: visible)
+        let usage = usageSection(store, arguments: arguments, synthetic: synthetic != nil)
         func panel(maxHeight: CGFloat?, offscreen: Bool) -> PanelView {
             PanelView(store: store, listState: listState, offscreen: offscreen,
-                      maxHeight: maxHeight)
+                      maxHeight: maxHeight, usage: usage)
         }
         // 自然高度用出貨的那個版本（清單是 `ScrollView`）量。
         let natural = NSHostingController(rootView: panel(maxHeight: nil, offscreen: false))

@@ -306,7 +306,7 @@ struct DamagedPreferencesTests {
     "chartStyle":"cumulative","checksForUpdates":false,"contextRed":85,"contextYellow":60,\
     "machineNames":{"rex:h1":"WIN-DESKTOP"},"morningHour":9,"panelStyle":"simple","quotaCritical":0.1,"quotaTight":0.4,\
     "readsRexStatus":false,"readsUsageReport":false,"shownMachines":{"rex:h1":true},\
-    "showsRemoteSessions":true,"projectGrouping":"folder","tokenUnit":"kmb"}
+    "showsRemoteSessions":true,"projectGrouping":"folder","tokenUnit":"kmb","showsPanelUsage":false}
     """
 
     /// 欄位清單從型別反推：加了一格而 `full` 沒跟上，前提那一行會紅。
@@ -345,6 +345,7 @@ struct DamagedPreferencesTests {
         expected.machineNames = ["rex:h1": "WIN-DESKTOP"]
         expected.projectGrouping = .folder
         expected.tokenUnit = .kmb
+        expected.showsPanelUsage = false
         // 前提：上面每一格都填了。
         #expect(kept(expected) == Set(Self.fields))
         #expect(try load(object()) == expected)
@@ -387,6 +388,15 @@ struct DamagedPreferencesTests {
         // 額度兩格是一組，少一格另一格本來就不收。
         let gone = field.hasPrefix("quota") ? ["quotaCritical", "quotaTight"] : [field]
         #expect(kept(loaded) == Set(Self.fields).subtracting(gone))
+    }
+
+    @Test("面板的用量段沒調過＝開；關掉讀得回來")
+    func panelUsageDefaultsToOn() throws {
+        var none = try object()
+        none["showsPanelUsage"] = nil
+        #expect(try #require(try load(none)).panelUsageOn)
+        #expect(try #require(try load(object())).panelUsageOn == false)
+        #expect(Preferences().showsPanelUsage == nil)
     }
 
     @Test("勾選壞一筆：那一筆當沒勾，取消過的照樣是取消")

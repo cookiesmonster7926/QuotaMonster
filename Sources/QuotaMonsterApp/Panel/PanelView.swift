@@ -27,6 +27,12 @@ struct PanelView: View {
     /// 注入端做，這裡只負責說「使用者按了」。
     var openPreferences: (() -> Void)?
 
+    /// 用量段的資料。nil ＝ 沒接上，那一段不畫。
+    var usage: PanelUsageModel?
+
+    /// 按了用量段。收面板與開視窗同樣交給注入端。
+    var openUsage: (() -> Void)?
+
     /// 使用者按了版面切換鍵，或展開／收合了閒置區 —— 面板高度變了。
     ///
     /// ⚠️ **注入端要在下一跳重新指派 `popover.contentSize`。**
@@ -54,11 +60,13 @@ struct PanelView: View {
     private let width: CGFloat = 380
 
     init(store: DataStore, listState: PanelListState = PanelListState(),
-         offscreen: Bool = false, maxHeight: CGFloat? = nil) {
+         offscreen: Bool = false, maxHeight: CGFloat? = nil,
+         usage: PanelUsageModel? = nil) {
         self.store = store
         self.listState = listState
         self.offscreen = offscreen
         self.maxHeight = maxHeight
+        self.usage = usage
         // ⚠️ 在 init 接，不在 body：第一次打開時 `listState.open` 早於任何一次繪製。
         listState.remoteRows = { [weak store] in
             store?.machineBoard.sessions.map(\.summary) ?? []
@@ -97,15 +105,33 @@ struct PanelView: View {
     }
 
     private func fullContent(_ model: SessionListModel) -> some View {
-        VStack(spacing: 0) {
-            header(model)
-            Divider().opacity(0.5)
-            quota
-            Divider().opacity(0.5)
-            sessionList(model)
-            // 讀不到的電腦。沒有勾任何別台、herdr 也沒話要說時什麼都不畫。
-            MachineLines(lines: MachineLine.lines(store.machineBoard, herdr: store.remoteView))
+        PanelUsageRoom(opening: usage?.openings ?? 0,
+                       placed: { [usage] in usage?.placed(fits: $0) }) {
+            VStack(spacing: 0) {
+                header(model)
+                Divider().opacity(0.5)
+                quota
+                Divider().opacity(0.5)
+            }
+            VStack(spacing: 0) {
+                if let usage, usage.isOn {
+                    usageSection(usage)
+                    Divider().opacity(0.5)
+                }
+            }
+            VStack(spacing: 0) {
+                sessionList(model)
+                // 讀不到的電腦。沒有勾任何別台、herdr 也沒話要說時什麼都不畫。
+                MachineLines(lines: MachineLine.lines(store.machineBoard, herdr: store.remoteView))
+            }
         }
+    }
+
+    // ── 用量 ───────────────────────────────────────────────────
+
+    private func usageSection(_ usage: PanelUsageModel) -> PanelUsageSection {
+        PanelUsageSection(summary: usage.summary, status: usage.status,
+                          open: { openUsage?() })
     }
 
     // ── 表頭 ───────────────────────────────────────────────────

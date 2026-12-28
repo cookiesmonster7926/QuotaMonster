@@ -169,6 +169,9 @@ struct SettingsPage: View {
                 store.cycleTokenUnit($0)
             }
         }
+        onOff("showsPanelUsage", "在面板顯示用量",
+              "完整版面多一段今天與這 7 天的用量；螢幕高度不夠時先收起它，釘選與 session 清單優先",
+              store.preferences.panelUsageOn) { store.setShowsPanelUsage($0) }
     }
 
     // ── 額度 ───────────────────────────────────────────────────

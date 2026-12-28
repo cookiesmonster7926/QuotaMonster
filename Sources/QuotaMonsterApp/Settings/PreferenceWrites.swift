@@ -65,6 +65,8 @@ extension DataStore {
         edit { $0.tokenUnit = next }
     }
 
+    func setShowsPanelUsage(_ on: Bool) { edit { $0.showsPanelUsage = on } }
+
     func setReadsUsageReport(_ on: Bool) { edit { $0.readsUsageReport = on } }
 
     /// 空白＝拿掉暱稱（`Preferences.sanitised()`）。

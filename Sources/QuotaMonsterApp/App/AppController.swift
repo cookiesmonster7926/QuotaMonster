@@ -4,7 +4,7 @@ import QuotaMonsterCore
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate {
     private var store: DataStore?
-    private var statusItem: StatusItemController?
+    var statusItem: StatusItemController?
     private var presenter: NotificationPresenter?
     private var ticker: Timer?
     private var shell: MainShell?
@@ -37,6 +37,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let shell = makeShell(store)
         shell.start()
         self.shell = shell
+        statusItem?.panelUsage = shell.panelUsage
     }
 
     /// 在 Finder 或 Dock 再打開一次 app。

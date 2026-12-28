@@ -242,6 +242,7 @@ public struct Preferences: Equatable, Sendable, Codable {
         machineNames = field(.machineNames)
         tokenUnit = field(.tokenUnit)
         projectGrouping = field(.projectGrouping)
+        showsPanelUsage = field(.showsPanelUsage)
     }
 
     /// 解不開就是 nil 的一個 Bool，不讓整張表跟著丟掉。
@@ -339,13 +340,16 @@ public struct Preferences: Equatable, Sendable, Codable {
     }
 
     // ── 用量 ───────────────────────────────────────────────────
-    // 新欄位附加在這裡。解碼那兩行在 `init(from:)` 最後。
+    // 新欄位附加在這裡。解碼那幾行在 `init(from:)` 最後。
 
     /// 數量用哪一套單位寫。nil ＝ 沒調過。
     public var tokenUnit: TokenUnit?
 
     /// 用量頁的專案怎麼分。nil ＝ 沒調過。
     public var projectGrouping: ProjectGroupingMode?
+
+    /// 下拉面板要不要畫用量段。nil ＝ 沒調過。
+    public var showsPanelUsage: Bool?
 }
 
 /// 用量頁的「專案」是什麼。
@@ -369,4 +373,6 @@ extension Preferences {
     /// 實際用哪一套。**預設只定義在各自的 `standard`。**
     public var tokenUnitChoice: TokenUnit { tokenUnit ?? .standard }
     public var projectGroupingChoice: ProjectGroupingMode { projectGrouping ?? .standard }
+    /// 沒調過 ＝ 開。
+    public var panelUsageOn: Bool { showsPanelUsage ?? true }
 }

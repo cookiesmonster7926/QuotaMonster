@@ -10,6 +10,8 @@ final class MainShell {
 
     let feeds: MainFeeds
     let window: MainWindow
+    /// 面板的用量段，跟視窗聽同一個監看器。
+    let panelUsage: PanelUsageModel
     private let store: DataStore
     private var replied = false
 
@@ -17,6 +19,7 @@ final class MainShell {
         self.store = store
         self.feeds = feeds
         self.window = window
+        panelUsage = PanelUsageModel(store: store, feeds: feeds)
     }
 
     /// 正式的接法。`present` 一定要傳：見 `PresentWindow`。
