@@ -27,6 +27,11 @@ public struct TokenUpdateStats: Equatable, Sendable {
     /// 改名或另存留著的檔。
     public var setAside: [String] = []
 
+    /// 以前的帳本有讀不懂的部分（已另存）。讀取進度壞掉不算：它只是快取，整份重讀就回來。
+    public var ledgerDamaged: Bool {
+        badLines > 0 || setAside.contains { $0.hasPrefix(TokenLedgerStore.ledgerName) }
+    }
+
     public init() {}
 }
 
@@ -101,7 +106,7 @@ public enum TokenUsageUpdater {
             progress.files[file.path] = state
             stats.bytesRead += read.bytes
             if read.unchanged { stats.filesUnchanged += 1 }
-            else if read.unreadable { stats.filesUnreadable += 1 }
+            else if read.unreadable { if !gone(file.path) { stats.filesUnreadable += 1 } }
             else { stats.filesRead += 1 }
             if read.rewritten { stats.filesRewritten += 1 }
             if read.cancelled {
@@ -142,6 +147,12 @@ public enum TokenUsageUpdater {
         if progress != saved.progress { try store.save(progress) }
 
         return TokenUpdate(ledger: book.ledger, stats: stats)
+    }
+
+    /// 掃到之後才被刪掉的：沒有東西可讀，不是讀不到。
+    private static func gone(_ path: String) -> Bool {
+        var info = stat()
+        return stat(path, &info) != 0 && errno == ENOENT
     }
 
     /// 帳本加上「哪幾筆變了」。`TokenLedger` 新的鍵一律接在最後面，所以用位置當索引。

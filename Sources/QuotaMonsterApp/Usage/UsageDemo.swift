@@ -7,7 +7,7 @@ enum UsageDemo {
 
     static let scenarios = ["all", "project", "older", "loading", "failed", "stale", "empty",
                             "norecords", "crowded", "crowded-project", "samenames",
-                            "samenames-project"]
+                            "samenames-project", "partial"]
 
     static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -36,6 +36,10 @@ enum UsageDemo {
         case "loading": show(nil, .preparing)
         case "failed": show(nil, .unavailable(reason: "讀取紀錄檔時發生錯誤"))
         case "stale": show(book(), .stale(reason: "讀取紀錄檔時發生錯誤"))
+        case "partial":
+            // 走正式的對照：畫面上的字跟 app 寫的是同一份。
+            show(book(), UsagePageStatus(.stale(book(), updatedAt: now,
+                                                .incomplete(files: 3, folders: 0, ledgerSetAside: true))))
         case "empty": show(nil, .logsMissing)
         case "norecords": show(empty, .ready)
         case "crowded": show(book(crowded: true), .stale(reason: "讀取紀錄檔時發生錯誤"))

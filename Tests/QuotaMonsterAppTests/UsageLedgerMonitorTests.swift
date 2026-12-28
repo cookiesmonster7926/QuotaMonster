@@ -15,6 +15,8 @@ struct UsageLedgerMonitorTests {
         case fail(TokenStoreError)
         /// 有檔案或資料夾讀不到的一輪。
         case partial(files: Int, folders: Int)
+        /// 帳本裡有讀不懂的行的一輪。
+        case damaged
     }
 
     /// 更新函式的替身：記下叫了幾次、同時最多幾個、在哪裡跑。`hold` 時卡住直到放行或被取消。
@@ -66,6 +68,10 @@ struct UsageLedgerMonitorTests {
                     var stats = TokenUpdateStats()
                     stats.filesUnreadable = files
                     stats.foldersUnreadable = folders
+                    return (TokenLedger(), stats)
+                case .damaged:
+                    var stats = TokenUpdateStats()
+                    stats.badLines = 1
                     return (TokenLedger(), stats)
                 case .ledger(let count, let missing):
                     var ledger = TokenLedger()
@@ -437,6 +443,149 @@ struct UsageLedgerMonitorTests {
         #expect(fake.log.value.onMain == false)
         #expect(onMain.value == ["grouping": false, "build": false])
         #expect(fake.log.value.priorities.allSatisfy { $0 <= .utility })
+    }
+
+    // MARK: - 不完整與太舊
+
+    @Test("有讀不到的東西：數字照給、時刻是這一輪的，標明少了幾個；下一輪讀齊就回到 ready")
+    func partialRoundIsMarked() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.fake.steps.mutate { $0 = [.partial(files: 2, folders: 1)] }
+        rig.monitor.start()
+        await rig.monitor.waitUntilIdle()
+        #expect(rig.monitor.state.value == 0)
+        #expect(rig.monitor.state.updatedAt == at(0))
+        #expect(rig.monitor.state.failure == .incomplete(files: 2, folders: 1, ledgerSetAside: false))
+        await rig.tick(after: 900)
+        #expect(describe(rig.monitor.state) == "ready 1 @900")
+    }
+
+    @Test("帳本另存過：之後的每一輪（含沒變、失敗、停掉再開）都還註明")
+    func setAsideSticks() async throws {
+        let mark = Locked(1)
+        let rig = try Rig(fingerprint: { _ in mark.value })
+        defer { rig.close() }
+        rig.fake.steps.mutate { $0 = [.damaged, .ledger(records: 2, projectsMissing: false),
+                                      .fail(.io("x")), .ledger(records: 2, projectsMissing: true)] }
+        let noted = UsageLedgerFailure.incomplete(files: 0, folders: 0, ledgerSetAside: true)
+        rig.monitor.start()
+        await rig.monitor.waitUntilIdle()
+        #expect(rig.monitor.state.failure == noted)
+        mark.mutate { $0 = 2 }
+        await rig.tick(after: 900)          // 完整的一輪
+        #expect(rig.monitor.state.failure == noted)
+        #expect(rig.monitor.state.value == 2)
+        await rig.tick(after: 900)          // 指紋沒變
+        #expect(rig.fake.calls == 2)
+        #expect(rig.monitor.state.failure == noted)
+        #expect(rig.monitor.state.updatedAt == at(1_800))
+        mark.mutate { $0 = 3 }
+        await rig.tick(after: 900)
+        #expect(rig.monitor.state.failure == .afterSetAside(.io))
+        mark.mutate { $0 = 4 }
+        await rig.tick(after: 900)
+        #expect(rig.monitor.state.failure == .afterSetAside(.projectsMissing))
+        rig.monitor.stop()
+        rig.monitor.start()
+        await rig.monitor.waitUntilIdle()
+        #expect(rig.monitor.state.failure == noted)
+    }
+
+    @Test("ready 超過 30 分鐘沒更新（那一輪卡住）就改成舊的；剛好 30 分鐘還不算；收完就恢復")
+    func stuckRoundGoesStale() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.monitor.start()
+        await rig.monitor.waitUntilIdle()
+        rig.fake.held.mutate { $0 = true }
+        rig.clock.advance(1_800)
+        rig.monitor.poll()                   // 開一輪，卡住
+        try await monitorWait { rig.fake.calls == 2 }
+        #expect(describe(rig.monitor.state) == "ready 1 @0")
+        rig.clock.advance(1)
+        rig.monitor.poll()
+        #expect(describe(rig.monitor.state) == "stale 1 @0 overdue")
+        #expect(rig.changes.value.map(describe) == ["ready 1 @0", "stale 1 @0 overdue"])
+        rig.monitor.poll()                   // 不重複通知
+        #expect(rig.changes.value.count == 2)
+        rig.fake.held.mutate { $0 = false }
+        await rig.monitor.waitUntilIdle()
+        #expect(describe(rig.monitor.state) == "ready 1 @1800")
+    }
+
+    @Test("鎖一直被別人拿著也一樣：超過 30 分鐘就改成舊的")
+    func busyForTooLong() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.fake.steps.mutate { $0 = [.ledger(records: 1, projectsMissing: false),
+                                      .fail(.busy), .fail(.busy)] }
+        rig.monitor.start()
+        await rig.monitor.waitUntilIdle()
+        await rig.tick(after: 900)
+        #expect(describe(rig.monitor.state) == "ready 1 @0")
+        await rig.tick(after: 901)
+        #expect(describe(rig.monitor.state) == "stale 1 @0 overdue")
+    }
+
+    @Test("打開視窗的那一刻就判斷新舊，不等下一拍")
+    func openingChecksAge() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.monitor.start()
+        await rig.monitor.waitUntilIdle()
+        rig.fake.held.mutate { $0 = true }
+        rig.clock.advance(1_801)
+        rig.monitor.setWatched(true)
+        #expect(describe(rig.monitor.state) == "stale 1 @0 overdue")
+    }
+
+    @Test("沒算全的結果放太久也算舊；帳本另存過的註記還在")
+    func incompleteAlsoAges() async throws {
+        for (step, expected) in [(Step.partial(files: 1, folders: 0), UsageLedgerFailure.overdue),
+                                 (Step.damaged, .afterSetAside(.overdue))] {
+            let rig = try Rig()
+            defer { rig.close() }
+            rig.fake.steps.mutate { $0 = [step, .fail(.busy)] }
+            rig.monitor.start()
+            await rig.monitor.waitUntilIdle()
+            await rig.tick(after: 1_801)
+            #expect(rig.monitor.state.failure == expected)
+            #expect(rig.monitor.state.updatedAt == at(0))
+        }
+    }
+
+    // MARK: - 接線
+
+    @Test("計時器掛在 common 模式：選單追蹤時也要走")
+    func timerRunsInCommonModes() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.monitor.start()
+        let timer = try #require(rig.monitor.timer)
+        #expect(CFRunLoopContainsTimer(CFRunLoopGetMain(), timer as CFRunLoopTimer, .commonModes))
+    }
+
+    @Test("只用帳本重做的那一輪也在背景優先權")
+    func rebuildRunsInTheBackground() async throws {
+        let home = try monitorHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let fake = Fake()
+        let priorities = Locked([TaskPriority]())
+        let monitor = UsageLedgerMonitor<Int>(
+            home: home, tick: 600, update: fake.update(),
+            load: { _, _ in
+                priorities.mutate { $0.append(Task.currentPriority) }
+                return TokenLedger()
+            },
+            build: { _, _ in 0 })
+        defer { monitor.stop() }
+        monitor.start()
+        try await monitorWait { monitor.state.value != nil && !monitor.isRunning }
+        monitor.rebuild()
+        try await monitorWait { priorities.value.count == 1 && !monitor.isRunning }
+        #expect(priorities.value.count == 1)
+        #expect(priorities.value.allSatisfy { $0 <= .utility })
     }
 
     // MARK: - 紀錄檔沒變就不載帳本

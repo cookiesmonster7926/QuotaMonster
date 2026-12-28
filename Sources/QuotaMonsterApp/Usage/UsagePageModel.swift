@@ -13,6 +13,8 @@ enum UsagePageStatus: Equatable, Sendable {
     case unavailable(reason: String)
     /// 找不到紀錄資料夾。
     case logsMissing
+    /// 手上的結果有要註明的事（沒算全、帳本另存過）。`note` 是整句，原樣寫在畫面上。
+    case incomplete(note: String)
 }
 
 /// 整頁畫什麼。
@@ -152,6 +154,8 @@ final class UsagePageModel {
         case .preparing, .ready: otherwise
         case .stale(let reason), .unavailable(let reason): .unavailable(reason: reason)
         case .logsMissing: .logsMissing
+        // 沒算全又一筆都沒有：不能說「還沒有紀錄」。
+        case .incomplete(let note): .unavailable(reason: note)
         }
     }
 
@@ -161,6 +165,7 @@ final class UsagePageModel {
         case .stale(let reason), .unavailable(let reason):
             "更新失敗：\(reason)。現在看到的是上一次整理的結果。"
         case .logsMissing: "找不到紀錄資料夾。現在看到的是以前整理的結果。"
+        case .incomplete(let note): note + "。"
         }
     }
 }

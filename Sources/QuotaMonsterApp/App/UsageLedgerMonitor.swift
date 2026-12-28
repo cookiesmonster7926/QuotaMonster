@@ -1,7 +1,7 @@
 import Foundation
 import QuotaMonsterCore
 
-/// 最近一輪為什麼沒更新成。
+/// 最近一輪為什麼沒更新成，或手上的結果有什麼要註明。
 enum UsageLedgerFailure: Equatable, Sendable {
     /// 紀錄資料夾不在或列不出來。
     case projectsMissing
@@ -9,9 +9,16 @@ enum UsageLedgerFailure: Equatable, Sendable {
     case forbiddenLocation
     /// 讀寫失敗。
     case io
+    /// 這一輪整理好了、結果是新的，但有東西沒算進去。
+    case incomplete(files: Int, folders: Int, ledgerSetAside: Bool)
+    /// 太久沒有更新成（一輪卡住、或鎖一直被別人拿著）。
+    case overdue
+    /// 這次執行裡帳本另存過，最近一輪又有別的狀況。
+    indirect case afterSetAside(UsageLedgerFailure)
 }
 
 /// `updatedAt` 是做出那份結果的那一輪**開始**的時刻：之後寫進紀錄的用量不保證有算到。
+/// `.stale(.incomplete)` 例外地不是舊結果：是這一輪做出來的，只是沒算全或有事要註明。
 enum UsageLedgerState<Value: Sendable>: Sendable {
     /// 第一次整理中，還沒有任何結果。
     case preparing
@@ -54,6 +61,7 @@ enum UsageLedgerState<Value: Sendable>: Sendable {
 /// - 有人看：60 秒一輪；打開的那一刻要一次（離上次不到 15 秒不重跑）
 /// - 沒人看：15 分鐘一輪
 /// - 同時只有一輪
+/// - `ready` 超過 30 分鐘沒更新就改成 `stale`（那一輪卡住、或鎖一直被別人拿著）
 @MainActor
 final class UsageLedgerMonitor<Value: Sendable> {
 
@@ -67,7 +75,7 @@ final class UsageLedgerMonitor<Value: Sendable> {
 
     private enum Outcome: Sendable {
         /// `mark`：這一輪讀得完整時，開始讀之前的紀錄檔指紋。
-        case built(Value, projectsMissing: Bool, mark: Int?)
+        case built(Value, projectsMissing: Bool, files: Int, folders: Int, mark: Int?)
         /// 紀錄檔跟上次完整成功時一樣，帳本沒載。
         case unchanged
         case failed(UsageLedgerFailure)
@@ -77,6 +85,9 @@ final class UsageLedgerMonitor<Value: Sendable> {
         case rebuilt(Value)
         case rebuildFailed
     }
+
+    /// 結果放超過這麼久就算舊的。
+    private static var overdueAfter: TimeInterval { 1_800 }
 
     /// 狀態換了的時候叫一次（`stop()` 不叫）。
     var onChange: ((UsageLedgerState<Value>) -> Void)?
@@ -92,7 +103,8 @@ final class UsageLedgerMonitor<Value: Sendable> {
     private let load: Load
     private let build: Build
     private var cadence = MonitorCadence(watchedEvery: 60, idleEvery: 900, openGap: 15)
-    private var timer: Timer?
+    /// 給測試看它掛在哪個 run loop 模式。
+    private(set) var timer: Timer?
     private var task: Task<Void, Never>?
     /// `stop()` 之後，先前派出去的結果不收。
     private var generation = 0
@@ -101,6 +113,8 @@ final class UsageLedgerMonitor<Value: Sendable> {
     /// 手上這一輪收完之後要重做結果、要補一次掃描。
     private var rebuildWanted = false
     private var scanWanted = false
+    /// 這次執行裡帳本另存過沒有。`stop()` 不清：少掉的歷史不會自己回來。
+    private var ledgerSetAside = false
 
     /// - Parameters:
     ///   - store: 帳本的資料夾；nil ＝ 正式的位置。
@@ -168,14 +182,44 @@ final class UsageLedgerMonitor<Value: Sendable> {
 
     /// 有沒有人在看（面板或視窗開著）。
     func setWatched(_ watched: Bool) {
+        // 打開的那一刻就要看得到新舊，不等下一拍。
+        if timer != nil { markOverdue() }
         if cadence.setWatched(watched, now: now()), timer != nil { begin() }
     }
 
     /// 一拍。
     func poll() {
         // `timer` nil：`stop()` 之後才輪到的那一拍。
-        guard timer != nil, cadence.isDue(now: now()) else { return }
+        guard timer != nil else { return }
+        markOverdue()
+        guard cadence.isDue(now: now()) else { return }
         begin()
+    }
+
+    /// 新的結果（`ready` 或只是沒算全）放太久：改成舊的。
+    private func markOverdue() {
+        let held: (value: Value, at: Date)
+        switch state {
+        case .ready(let value, let at): held = (value, at)
+        case .stale(let value, let at?, .incomplete): held = (value, at)
+        default: return
+        }
+        guard now().timeIntervalSince(held.at) > Self.overdueAfter else { return }
+        state = .stale(held.value, updatedAt: held.at, noted(.overdue))
+        onChange?(state)
+    }
+
+    /// 帳本另存過的話，別的狀況也要把那件事帶著。
+    private func noted(_ failure: UsageLedgerFailure) -> UsageLedgerFailure {
+        ledgerSetAside ? .afterSetAside(failure) : failure
+    }
+
+    /// 剛做好（或確認過沒變）的結果：有沒算進去的、或帳本另存過就註明。
+    private func fresh(_ value: Value, at: Date, files: Int = 0,
+                       folders: Int = 0) -> UsageLedgerState<Value> {
+        guard files > 0 || folders > 0 || ledgerSetAside else { return .ready(value, updatedAt: at) }
+        return .stale(value, updatedAt: at, .incomplete(files: files, folders: folders,
+                                                        ledgerSetAside: ledgerSetAside))
     }
 
     /// 等到沒有任何一輪在跑（結束 app 前讓取消的那一輪把讀到的存完）。
@@ -191,10 +235,10 @@ final class UsageLedgerMonitor<Value: Sendable> {
         let (home, store, update, fileSystem, build) = (home, store, update, fileSystem, build)
         let (fingerprint, settled) = (fingerprint, settled)
         task = Task.detached(priority: .utility) { [weak self] in
-            let outcome = await Self.round(home: home, store: store, update: update,
-                                           fileSystem: fileSystem, fingerprint: fingerprint,
-                                           settled: settled, build: build)
-            await self?.finish(outcome, generation: gen, startedAt: startedAt)
+            let (outcome, setAside) = await Self.round(home: home, store: store, update: update,
+                                                       fileSystem: fileSystem, fingerprint: fingerprint,
+                                                       settled: settled, build: build)
+            await self?.finish(outcome, setAside: setAside, generation: gen, startedAt: startedAt)
         }
     }
 
@@ -227,18 +271,24 @@ final class UsageLedgerMonitor<Value: Sendable> {
         }
     }
 
+    /// `setAside`：這一輪有沒有把讀不懂的帳本另存。
     private nonisolated static func round(home: URL, store: URL, update: Update,
                                           fileSystem: ProjectFileSystem, fingerprint: Fingerprint,
-                                          settled: Int?, build: Build) async -> Outcome {
+                                          settled: Int?, build: Build) async
+        -> (Outcome, setAside: Bool) {
         let projects = home.appendingPathComponent(".claude/projects", isDirectory: true)
         // 一定要在讀之前取：讀的途中寫進去的，下一輪才看得出來。
         let mark = fingerprint(projects)
-        if let mark, mark == settled { return .unchanged }
+        if let mark, mark == settled { return (.unchanged, false) }
+        var setAside = false
         do {
             let (ledger, stats) = try await update(projects, store)
-            if Task.isCancelled { return .skipped }
+            setAside = stats.ledgerDamaged
+            if Task.isCancelled { return (.skipped, setAside) }
             // 掃不到又沒有歷史：不可以組出一份「全是 0」的結果。
-            if stats.projectsMissing, ledger.count == 0 { return .failed(.projectsMissing) }
+            if stats.projectsMissing, ledger.count == 0 {
+                return (.failed(.projectsMissing), setAside)
+            }
             // 記憶出什麼事，歸類都照樣完整可用，不看它的 failure。
             let grouping = ProjectMemory.grouping(of: ledger.workingDirectories, home: home.path,
                                                   store: store, projects: projects,
@@ -246,18 +296,22 @@ final class UsageLedgerMonitor<Value: Sendable> {
             // 有讀不到的東西：下一輪要再試，不可以因為指紋沒變就省掉。
             let complete = !stats.projectsMissing && stats.filesUnreadable == 0
                 && stats.foldersUnreadable == 0
-            return .built(build(ledger, grouping), projectsMissing: stats.projectsMissing,
-                          mark: complete ? mark : nil)
+            return (.built(build(ledger, grouping), projectsMissing: stats.projectsMissing,
+                           files: stats.filesUnreadable, folders: stats.foldersUnreadable,
+                           mark: complete ? mark : nil), setAside)
         } catch TokenStoreError.busy {
-            return .skipped
+            return (.skipped, setAside)
         } catch TokenStoreError.forbiddenLocation {
-            return .failed(.forbiddenLocation)
+            return (.failed(.forbiddenLocation), setAside)
         } catch {
-            return .failed(.io)
+            return (.failed(.io), setAside)
         }
     }
 
-    private func finish(_ outcome: Outcome, generation gen: Int, startedAt: Date) {
+    private func finish(_ outcome: Outcome, setAside: Bool = false, generation gen: Int,
+                        startedAt: Date) {
+        // 過期那一輪的結果不收，但它另存了帳本這件事仍然是真的。
+        if setAside { ledgerSetAside = true }
         if cadence.finished() { scanWanted = true }
         if gen == generation { apply(outcome, startedAt: startedAt) }
         guard timer != nil else { return }
@@ -272,19 +326,19 @@ final class UsageLedgerMonitor<Value: Sendable> {
 
     private func apply(_ outcome: Outcome, startedAt: Date) {
         switch outcome {
-        case .built(let value, let projectsMissing, let mark):
+        case .built(let value, let projectsMissing, let files, let folders, let mark):
             settled = mark
             state = projectsMissing
-                ? .stale(value, updatedAt: state.updatedAt, .projectsMissing)
-                : .ready(value, updatedAt: startedAt)
+                ? .stale(value, updatedAt: state.updatedAt, noted(.projectsMissing))
+                : fresh(value, at: startedAt, files: files, folders: folders)
         case .unchanged:
             // 手上的結果到這一刻仍然是對的。
             guard let value = state.value else { return }
-            state = .ready(value, updatedAt: startedAt)
+            state = fresh(value, at: startedAt)
         case .failed(let failure):
             settled = nil
-            state = state.value.map { .stale($0, updatedAt: state.updatedAt, failure) }
-                ?? .unavailable(failure)
+            state = state.value.map { .stale($0, updatedAt: state.updatedAt, noted(failure)) }
+                ?? .unavailable(noted(failure))
         case .skipped:
             return
         case .rebuilt(let value):
