@@ -62,8 +62,8 @@ struct RexHostsMonitorTests {
     }
 
     private func waitUntil(_ done: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(60)     // 保險，見 `UsageReportMonitorTests.waitUntil`
-        while !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        var patience = Patience()
+        while !done() && patience.left() { try await Task.sleep(for: .milliseconds(5)) }
         #expect(done())
     }
 

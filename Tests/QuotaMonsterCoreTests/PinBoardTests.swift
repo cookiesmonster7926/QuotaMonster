@@ -359,3 +359,34 @@ struct PinnedRowTests {
         #expect(bare.first?.tickets == nil)
     }
 }
+
+@Suite("取消時認行程")
+struct PinUnpinByProcessTests {
+
+    private func session(_ id: String, _ process: ProcessIdentity?) -> PinnedSession {
+        PinnedSession(sessionId: id, process: process, configDir: nil, title: "示範", project: "demo")
+    }
+
+    @Test("行程不知道時只認編號：其他沒有行程的釘選不動")
+    func unknownProcess() throws {
+        // 沒有行程的釘選只會從存檔讀進來（或被 `reconcile` 作廢），`pin` 做不出兩筆。
+        let json = """
+        {"pins":[{"sessionId":"x","title":"示範","project":"demo"},
+                 {"sessionId":"y","title":"示範","project":"demo"}]}
+        """
+        var board = try JSONDecoder().decode(PinBoard.self, from: Data(json.utf8))
+        board.unpin("z", process: nil, live: [])
+        #expect(board.pins.map(\.sessionId) == ["x", "y"])
+    }
+
+    @Test("編號對得到時只取消那一筆")
+    func idWins() {
+        let p = ProcessIdentity(pid: 1, startedAt: Date(timeIntervalSince1970: 1))
+        let q = ProcessIdentity(pid: 2, startedAt: Date(timeIntervalSince1970: 1))
+        var board = PinBoard()
+        #expect(board.pin(session("x", p)) == nil)
+        #expect(board.pin(session("y", q)) == nil)
+        board.unpin("x", process: q, live: [])
+        #expect(board.pins.map(\.sessionId) == ["y"])
+    }
+}

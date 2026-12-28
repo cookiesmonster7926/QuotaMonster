@@ -35,6 +35,7 @@ private final class ReviewHome {
     var diskTitles: [String] { disk?.pins.map(\.title) ?? [] }
 
     func cleanUp() {
+        lockFolder(false)
         lockPins(false)
         try? FileManager.default.removeItem(at: root)
     }
@@ -42,6 +43,13 @@ private final class ReviewHome {
     func lockPins(_ locked: Bool) {
         try? FileManager.default.setAttributes([.posixPermissions: locked ? 0 : 0o600],
                                                ofItemAtPath: pinsFile.path)
+    }
+
+    /// 資料夾唯讀：檔案讀得到、寫不進去。
+    func lockFolder(_ locked: Bool) {
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: locked ? 0o500 : 0o700],
+            ofItemAtPath: pinsFile.deletingLastPathComponent().path)
     }
 
     func writePins(_ text: String) throws {
@@ -412,5 +420,169 @@ struct ContextZeroReviewTests {
         #expect(line(0, 0) == "context —（尚無讀數）")
         #expect(line(0, nil) == "context —（尚無讀數）")
         #expect(line(0, 3_000).hasPrefix("context 0% of "))
+    }
+}
+
+@Suite("存不進去的釘選要補存")
+@MainActor
+struct PinSaveRetryTests {
+
+    private func inode(_ h: ReviewHome) throws -> Int {
+        try #require(try FileManager.default
+            .attributesOfItem(atPath: h.pinsFile.path)[.systemFileNumber] as? Int)
+    }
+
+    /// 甲已經釘好存好。
+    private func pinned(_ h: ReviewHome) throws -> DataStore {
+        try h.register(0, "a1", name: "示範甲", source: "user")
+        try h.register(1, "b1", name: "示範乙", source: "user")
+        let store = h.reopen()
+        #expect(try pin(store, "a1") == nil)
+        #expect(h.diskIds == ["a1"])
+        return store
+    }
+
+    /// 恢復後跑一拍：檔案與重開都跟畫面一樣，之後不再重寫。
+    private func expectCaughtUp(_ h: ReviewHome, _ store: DataStore, _ ids: [String]) throws {
+        store.refresh()
+        #expect(store.pinBoard.pins.map(\.sessionId) == ids)
+        #expect(h.diskIds == ids)
+        #expect(h.disk == store.pinBoard)
+        #expect(h.reopen().pinBoard == store.pinBoard)
+        let written = try inode(h)
+        store.refresh()
+        #expect(try inode(h) == written)
+    }
+
+    @Test("途中寫不進去時釘的：恢復後補存")
+    func pinWhileUnwritable() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        let store = try pinned(h)
+        h.lockPins(true)
+        #expect(try pin(store, "b1") == nil)
+        store.refresh()
+        h.lockPins(false)
+        #expect(h.diskIds == ["a1"])
+        try expectCaughtUp(h, store, ["a1", "b1"])
+    }
+
+    @Test("途中寫不進去時取消最後一個：恢復後不冒回來")
+    func unpinLastWhileUnwritable() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        let store = try pinned(h)
+        h.lockPins(true)
+        _ = store.perform(.unpin("a1"))
+        store.refresh()
+        h.lockPins(false)
+        try expectCaughtUp(h, store, [])
+    }
+
+    @Test("每拍對應的那次沒存進去：恢復後補存")
+    func reconcileSaveFails() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        let store = try pinned(h)
+        h.lockFolder(true)
+        try h.register(0, "a2", name: "示範甲", source: "user")
+        store.refresh()
+        h.lockFolder(false)
+        #expect(h.diskIds == ["a1"])
+        try expectCaughtUp(h, store, ["a2"])
+    }
+
+    @Test("啟動時讀不到、讀到了卻寫不進去：恢復後補存")
+    func replaySaveFails() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        _ = try pinned(h)
+        h.lockPins(true)
+        let store = h.reopen()
+        #expect(try pin(store, "b1") == nil)
+        h.lockFolder(true)
+        h.lockPins(false)
+        store.refresh()
+        h.lockFolder(false)
+        #expect(h.diskIds == ["a1"])
+        try expectCaughtUp(h, store, ["a1", "b1"])
+    }
+
+    @Test("沒有未存的東西時，一拍不寫檔")
+    func idleTickWritesNothing() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        let store = try pinned(h)
+        let written = try inode(h)
+        store.refresh()
+        store.refresh()
+        #expect(try inode(h) == written)
+    }
+}
+
+@Suite("剛恢復時的取消要算數")
+@MainActor
+struct PinCancelAfterClearTests {
+
+    /// 檔案裡先有一個不相干的丙。
+    private func storedOther(_ h: ReviewHome) throws {
+        try h.register(2, "x1", name: "示範丙", source: "user")
+        #expect(try pin(h.reopen(), "x1") == nil)
+    }
+
+    @Test("讀不到期間釘了、/clear、恢復後下一拍之前取消")
+    func cancelRightAfterRecovery() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        try storedOther(h)
+        try h.register(0, "a1", name: "示範甲", source: "user")
+        h.lockPins(true)
+        let store = h.reopen()
+        #expect(try pin(store, "a1") == nil)
+        try h.register(0, "a2", name: "示範甲", source: "user")
+        store.refresh()
+        h.lockPins(false)
+        _ = store.perform(.unpin("a2"))
+        #expect(store.pinBoard.pins.map(\.sessionId) == ["x1"])
+        #expect(h.diskIds == ["x1"])
+        store.refresh()
+        #expect(store.pinBoard.pins.map(\.sessionId) == ["x1"])
+        #expect(h.reopen().pinBoard.pins.map(\.sessionId) == ["x1"])
+    }
+
+    @Test("檔案裡已有舊編號、讀不到時釘了又取消：讀到之後也取消")
+    func cancelOldIdInFile() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        try storedOther(h)
+        try h.register(0, "a1", name: "示範甲", source: "user")
+        #expect(try pin(h.reopen(), "a1") == nil)
+        h.lockPins(true)
+        try h.register(0, "a2", name: "示範甲", source: "user")
+        let store = h.reopen()
+        #expect(try pin(store, "a2") == nil)
+        _ = store.perform(.unpin("a2"))
+        h.lockPins(false)
+        store.refresh()
+        #expect(store.pinBoard.pins.map(\.sessionId) == ["x1"])
+        #expect(h.diskIds == ["x1"])
+    }
+
+    @Test("同一行程的舊釘選在別處開著：那是別的釘選，不取消")
+    func otherPinStays() throws {
+        let h = try ReviewHome()
+        defer { h.cleanUp() }
+        try h.register(0, "c1", name: "示範丙", source: "user")
+        #expect(try pin(h.reopen(), "c1") == nil)
+        h.lockPins(true)
+        try h.register(0, "a1", name: "示範甲", source: "user")
+        try h.register(1, "c1", name: "示範丙", source: "user")
+        let store = h.reopen()
+        #expect(try pin(store, "a1") == nil)
+        h.lockPins(false)
+        _ = store.perform(.unpin("a1"))
+        store.refresh()
+        #expect(store.pinBoard.pins.map(\.sessionId) == ["c1"])
+        #expect(h.diskIds == ["c1"])
     }
 }

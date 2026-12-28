@@ -465,8 +465,9 @@ struct PinActionTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
 
-    /// 送事件、等畫面變成要的樣子，最多 5 秒。曾經在整套一起跑時失敗過一次，原因沒查到，
-    /// 所以失敗時把追蹤區個數與視窗狀態一起印出來。
+    /// 送事件、等畫面變成要的樣子，最多 5 秒。整套一起跑時偶爾失敗（5 秒內怎麼送都不變），
+    /// 原因沒查到；不是視窗被判定看不見〔實測〕。失敗時多送一次給最簡單的對照畫面：
+    /// 對照也沒反應＝整個行程收不到，對照有反應＝是我們的列。
     func settles(_ view: NSView, _ window: NSWindow, entering: Bool,
                  _ done: (Data) -> Bool) throws {
         func areas(_ view: NSView) -> Int {
@@ -477,9 +478,16 @@ struct PinActionTests {
             try hover(view, window, entering: entering)
             if done(try snapshot(view)) { return }
         } while Date() < deadline
+        let control = HoverControl.Log()
+        let controlChanged = try hosted(HoverControl(log: control)) { view, window in
+            let before = try snapshot(view)
+            try hover(view, window, entering: true)
+            return try snapshot(view) != before
+        }
         Issue.record("""
             畫面沒變：entering=\(entering) 追蹤區=\(areas(view)) \
-            visible=\(window.isVisible) occluded=\(!window.occlusionState.contains(.visible))
+            visible=\(window.isVisible) occluded=\(!window.occlusionState.contains(.visible)) \
+            對照收到=\(control.calls) 對照變了=\(controlChanged) 無障礙樹=\(accessibilityTreeOn)
             """)
     }
 
@@ -636,6 +644,17 @@ extension PinnedSection {
     init(entries: [PinEntry], now: Date, contextThresholds: ContextThresholds) {
         self.init(entries: entries, refusal: nil, now: now,
                   contextThresholds: contextThresholds, act: { _ in })
+    }
+}
+
+/// 滑過就變色，別的都沒有。
+private struct HoverControl: View {
+    @MainActor final class Log { var calls = 0 }
+    let log: Log
+    @State private var on = false
+    var body: some View {
+        Rectangle().fill(on ? Color.red : Color.blue).frame(width: 100, height: 30)
+            .onHover { log.calls += 1; on = $0 }
     }
 }
 

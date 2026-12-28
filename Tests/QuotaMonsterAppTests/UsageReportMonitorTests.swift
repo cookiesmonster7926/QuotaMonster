@@ -32,10 +32,10 @@ struct UsageReportMonitorTests {
         return url
     }
 
-    /// 上限只是「真的壞了」的保險：成立就立刻往下走。整套平行跑、機器又忙時 20 秒不夠〔實測〕。
+    /// 成立就立刻往下走，上限見 `Patience`。
     private nonisolated func waitUntil(_ limit: TimeInterval = 60,_ done: @MainActor () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(limit)
-        while await !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        var patience = Patience(limit)
+        while await !done() && patience.left() { try await Task.sleep(for: .milliseconds(10)) }
     }
 
     @Test("兩個帳號輪流問、同時最多一個、結果帶出去；stop() 之後不再問")

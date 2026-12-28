@@ -26,10 +26,10 @@ struct RexMonitorPollTests {
             .appendingPathComponent("qm-rexpoll-\(UUID().uuidString)")
     }
 
-    /// 上限只是保險，見 `UsageReportMonitorTests.waitUntil`。
+    /// 上限見 `Patience`。
     private func waitUntil(_ limit: TimeInterval = 60,_ done: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(limit)
-        while !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        var patience = Patience(limit)
+        while !done() && patience.left() { try await Task.sleep(for: .milliseconds(10)) }
     }
 
     private func monitor(_ home: URL, scans: Counter) -> RexMonitor {
