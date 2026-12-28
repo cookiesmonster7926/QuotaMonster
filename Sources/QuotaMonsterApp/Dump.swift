@@ -380,21 +380,20 @@ enum Dump {
     }
 
     /// 「分區」那一行，釘選與先放著照存下來的套。
-    /// ⚠️ 只讀：不走 `PinStore.load`，那一支會把解不開的檔改名。
     static func sectionsLine(_ live: [LiveSession], headlines: [String: TurnHeadline],
                              home: URL) -> String {
-        let file = PinStore.defaultURL(home: home)
-        let data = try? Data(contentsOf: file)
-        let board = data.flatMap { try? JSONDecoder().decode(PinBoard.self, from: $0) }
-        // 不存在、空檔是「沒有存過」；有檔卻讀不懂要講。
-        let unreadable = board == nil && data?.isEmpty != true
-            && FileManager.default.fileExists(atPath: file.path)
+        let stored = PinStore.load(PinStore.defaultURL(home: home))
+        // 沒存過不必講；有檔卻用不上要講。
+        let note = switch stored {
+        case .unreadable:        "（pins.json 讀不到，沒套用先放著）"
+        case .damaged:           "（pins.json 讀不懂，沒套用先放著）"
+        case .missing, .loaded:  ""
+        }
         let rows = live.map {
             PanelRowSummary($0, finish: nil, headline: headlines[$0.session.sessionId],
                             idleSeconds: nil)
         }
-        return PanelCaption.totals(PanelSections((board ?? PinBoard()).apply(to: rows)))
-            + (unreadable ? "（pins.json 讀不懂，沒套用先放著）" : "")
+        return PanelCaption.totals(PanelSections(stored.board.apply(to: rows))) + note
     }
 
     /// 主機清單是本機指令（`rex hosts`，不連任何機器）。Rex 偏好關掉就一次都不執行。
@@ -547,13 +546,14 @@ enum Dump {
     }
 
     static func describeContext(_ p: StatusLinePayload) -> String {
-        guard let used = p.contextUsedPercent else { return "context —（尚無讀數）" }
         // 與面板同一支（`ContextGauge`），不是第二份寫法（規矩 48）。
         // 門檻只影響顏色，這裡只拿文字。
-        let gauge = ContextGauge(p, thresholds: .standard)
-        let size = gauge?.windowLabel ?? "?"
-        let tokens = gauge?.tokenLabel.map { " · \($0) tokens" } ?? ""
-        return "context \(used)% of \(size)\(tokens)"
+        guard let gauge = ContextGauge(p, thresholds: .standard) else {
+            return "context —（尚無讀數）"
+        }
+        let size = gauge.windowLabel ?? "?"
+        let tokens = gauge.tokenLabel.map { " · \($0) tokens" } ?? ""
+        return "context \(gauge.percent)% of \(size)\(tokens)"
     }
 
     static func describe(_ w: UsageWindow?, now: Date) -> String {

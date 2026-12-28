@@ -121,10 +121,11 @@ struct ContextPressureTests {
 
 @Suite("ContextGauge —— ctx 那一行畫不畫、數字什麼色、窗口怎麼寫")
 struct ContextGaugeTests {
-    func payload(_ used: Int?, window: Int? = 200_000) -> StatusLinePayload {
+    func payload(_ used: Int?, window: Int? = 200_000, tokens: Int? = nil) -> StatusLinePayload {
         StatusLinePayload(sessionId: "s1", capturedAt: Date(timeIntervalSince1970: 0),
                           numbersAnchoredAt: nil, fiveHourDropped: false,
-                          contextUsedPercent: used, contextWindowSize: window)
+                          contextUsedPercent: used, contextWindowSize: window,
+                          totalInputTokens: tokens)
     }
     let t = ContextThresholds.standard
 
@@ -136,9 +137,10 @@ struct ContextGaugeTests {
         #expect(ContextGauge(payload(nil), thresholds: t) == nil)
     }
 
-    @Test("0% 是讀數，不是「不知道」")
+    @Test("0% 但有 token 是讀數；沒有 token 是還沒有讀數")
     func zeroIsAReading() {
-        let g = ContextGauge(payload(0), thresholds: t)
+        #expect(ContextGauge(payload(0), thresholds: t) == nil)
+        let g = ContextGauge(payload(0, tokens: 900), thresholds: t)
         #expect(g?.percent == 0)
         #expect(g?.pressure == .calm)
     }

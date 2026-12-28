@@ -9,16 +9,35 @@ public enum PinStore {
         home.appendingPathComponent(relativePath)
     }
 
-    private static func decode(_ data: Data) -> PinBoard? {
-        try? JSONDecoder().decode(PinBoard.self, from: data)
+    /// 讀到了什麼。
+    public enum Contents: Equatable, Sendable {
+        /// 沒有檔（空檔也算）。
+        case missing
+        case loaded(PinBoard)
+        /// 檔在但讀不到（例如權限）。⚠️ 是「不知道」，不是「沒有釘選」。
+        case unreadable
+        /// 讀得到但解不開。
+        case damaged
+
+        /// 沒讀到內容的三種都是空的；要分辨的呼叫端自己看是哪一種。
+        public var board: PinBoard {
+            if case .loaded(let board) = self { board } else { PinBoard() }
+        }
     }
 
-    /// 不存在、空檔是空的；解不開的先改名成 `.bad` 再當空的。**不丟錯。**
-    public static func load(_ url: URL) -> PinBoard {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return PinBoard() }
-        if let board = decode(data) { return board }
-        _ = moveAside(url)
-        return PinBoard()
+    /// 純讀，不動檔案。**不丟錯。**
+    public static func load(_ url: URL) -> Contents {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .missing
+        } catch {
+            return .unreadable
+        }
+        if data.isEmpty { return .missing }
+        guard let board = try? JSONDecoder().decode(PinBoard.self, from: data) else { return .damaged }
+        return .loaded(board)
     }
 
     /// - Returns: false ＝ 沒寫。原檔讀不到、或壞掉而改名失敗時不蓋它。
@@ -30,9 +49,10 @@ public enum PinStore {
         let files = FileManager.default
         try? files.createDirectory(at: url.deletingLastPathComponent(),
                                    withIntermediateDirectories: true)
-        if files.fileExists(atPath: url.path) {
-            guard let old = try? Data(contentsOf: url) else { return false }
-            if !old.isEmpty, decode(old) == nil, !moveAside(url) { return false }
+        switch load(url) {
+        case .unreadable:        return false
+        case .damaged:           guard moveAside(url) else { return false }
+        case .missing, .loaded:  break
         }
         // 先用 0600 建暫存檔再改名：整個過程都不會有一份別人讀得到的。
         let temporary = url.appendingPathExtension("tmp-\(UUID().uuidString)")
@@ -46,9 +66,14 @@ public enum PinStore {
     }
 
     private static func moveAside(_ url: URL) -> Bool {
-        let bad = url.appendingPathExtension("bad")
-        guard rename(url.path, bad.path) == 0 else { return false }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bad.path)
+        let files = FileManager.default
+        var bad = url.appendingPathExtension("bad")
+        // 前一份壞檔不可以蓋掉。`moveItem` 遇到已存在的目的地會失敗。
+        if files.fileExists(atPath: bad.path) {
+            bad = url.appendingPathExtension("bad-\(UUID().uuidString)")
+        }
+        guard (try? files.moveItem(at: url, to: bad)) != nil else { return false }
+        try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bad.path)
         return true
     }
 }

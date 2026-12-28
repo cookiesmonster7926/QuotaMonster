@@ -7,15 +7,11 @@ public struct PinLiveDetail: Sendable {
     public let waitingFor: WaitingFor?
     /// nil ＝ 不知道。
     public let tree: AgentTree?
-    /// ctx 百分比。nil ＝ 不知道。
-    public let contextPercent: Int?
 
-    public init(row: PanelRowSummary, waitingFor: WaitingFor? = nil, tree: AgentTree? = nil,
-                contextPercent: Int? = nil) {
+    public init(row: PanelRowSummary, waitingFor: WaitingFor? = nil, tree: AgentTree? = nil) {
         self.row = row
         self.waitingFor = waitingFor
         self.tree = tree
-        self.contextPercent = contextPercent
     }
 }
 
@@ -70,7 +66,6 @@ public struct PinnedRow: Equatable, Sendable, Identifiable {
     public let project: String
     public let state: State
     public let agents: Agents?
-    public let contextPercent: Int?
     public let tickets: RowTicketProgress?
 }
 
@@ -91,7 +86,6 @@ extension PinBoard {
             return PinnedRow(id: pin.sessionId, title: pin.title, project: pin.project,
                              state: state,
                              agents: detail?.tree.map(PinnedRow.Agents.init),
-                             contextPercent: detail?.contextPercent,
                              tickets: row?.tickets)
         }
     }

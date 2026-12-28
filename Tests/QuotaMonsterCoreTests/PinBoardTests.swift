@@ -111,7 +111,7 @@ struct PinMatchingTests {
         let now = [F.session("b", pid: 1), F.session("a", pid: 2)]
         #expect(b.reconcile(sessions: now, rows: []) == true)
         #expect(ids(b) == ["a"])
-        #expect(b.pins.first?.process.pid == 2)
+        #expect(b.pins.first?.process?.pid == 2)
     }
 
     @Test("一個 session 只給一個釘選認走")
@@ -120,7 +120,8 @@ struct PinMatchingTests {
         // pid 1 那個行程切到 b，pid 2 不見了。
         #expect(b.reconcile(sessions: [F.session("b", pid: 1)], rows: []) == true)
         #expect(ids(b) == ["a", "b"])
-        #expect(b.pins.map(\.process.pid) == [1, 1])
+        // a 的行程已經是 b 的：作廢。
+        #expect(b.pins.map(\.process?.pid) == [nil, 1])
     }
 
     @Test("註冊表讀不到（nil）或裡面沒有它：存的東西不動")
@@ -350,13 +351,11 @@ struct PinnedRowTests {
         var row = F.row("a", .busy)
         row.tickets = RowTicketProgress(done: 9, total: 10, running: nil)
         let b = board(["a"])
-        let full = b.pinnedRows(live: [PinLiveDetail(row: row, tree: tree, contextPercent: 46)])
+        let full = b.pinnedRows(live: [PinLiveDetail(row: row, tree: tree)])
         #expect(full.first?.agents == .init(running: 2, done: 3))
-        #expect(full.first?.contextPercent == 46)
         #expect(full.first?.tickets == RowTicketProgress(done: 9, total: 10, running: nil))
         let bare = b.pinnedRows(live: [PinLiveDetail(row: F.row("a", .busy))])
         #expect(bare.first?.agents == nil)
-        #expect(bare.first?.contextPercent == nil)
         #expect(bare.first?.tickets == nil)
     }
 }

@@ -36,7 +36,7 @@ private final class PinHome {
 
     var sessionsDir: URL { root.appendingPathComponent(".claude/sessions") }
     var pinsFile: URL { PinStore.defaultURL(home: root) }
-    var disk: PinBoard { PinStore.load(pinsFile) }
+    var disk: PinBoard { PinStore.load(pinsFile).board }
 
     func cleanUp() {
         lock(false)
@@ -196,7 +196,7 @@ struct PinDayWiringTests {
         try h.register(3, "c1", name: "示範丙")
         store.refresh()
         #expect(states == [.running, .waiting(.decision("要不要併進主線")), .running])
-        #expect(h.disk.pins.map(\.process.pid) == [h.pids[0], h.pids[1], h.pids[3]])
+        #expect(h.disk.pins.map(\.process?.pid) == [h.pids[0], h.pids[1], h.pids[3]])
 
         // 10. 取消：立刻不見、立刻存。
         PanelView(store: store, listState: state, offscreen: true).act(.unpin("b1"))

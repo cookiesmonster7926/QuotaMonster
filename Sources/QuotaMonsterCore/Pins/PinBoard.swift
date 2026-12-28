@@ -16,14 +16,15 @@ public struct ProcessIdentity: Equatable, Hashable, Sendable, Codable {
 /// 本機的一個 session 拿來釘、拿來對應的那幾樣；也是 `pins.json` 裡的一筆。
 public struct PinnedSession: Equatable, Sendable, Codable {
     public var sessionId: String
-    public var process: ProcessIdentity
+    /// nil ＝ 那個行程已經是別個釘選的，這一筆只認編號。
+    public var process: ProcessIdentity?
     /// 設定目錄。nil ＝ 不知道。
     public var configDir: String?
     public var title: String
     /// 工作目錄的名字。
     public var project: String
 
-    public init(sessionId: String, process: ProcessIdentity, configDir: String?,
+    public init(sessionId: String, process: ProcessIdentity?, configDir: String?,
                 title: String, project: String) {
         self.sessionId = sessionId
         self.process = process
@@ -43,7 +44,7 @@ public struct PinnedSession: Equatable, Sendable, Codable {
 /// 一則「先放著」。
 public struct SetAsideRecord: Equatable, Sendable, Codable {
     public let sessionId: String
-    /// 哪一則回覆：標記種類＋內文雜湊；沒寫標記的是完成時間。⚠️ 內文不存。
+    /// 哪一則回覆：標記種類＋內文雜湊＋訊息 id（有的話）；沒寫標記的是完成時間。⚠️ 內文不存。
     public let reply: String
     /// 按下之後看過它停下來（沒在跑）。之後再跑起來才算「又開始跑」。
     public var rested: Bool
@@ -132,7 +133,19 @@ public struct PinBoard: Equatable, Sendable, Codable {
         }
         // ⚠️ 不可以用 `Hasher`：它每個行程的種子不同，重開 app 就全部認不得。
         let digest = SHA256.hash(data: Data(headline.text.utf8))
-        return "\(kind):" + digest.map { String(format: "%02x", $0) }.joined()
+        let sentence = "\(kind):" + digest.map { String(format: "%02x", $0) }.joined()
+        return headline.messageId.map { "\(sentence):\($0)" } ?? sentence
+    }
+
+    /// 同一句：種類與內文相同，不管是哪一則。
+    private static func isSameSentence(_ a: String, _ b: String) -> Bool {
+        a.split(separator: ":").prefix(2) == b.split(separator: ":").prefix(2)
+    }
+
+    /// 同一則：任一邊沒有訊息 id 就只能比到句子。
+    private static func isSameReply(_ a: String, _ b: String) -> Bool {
+        let both = [a, b].allSatisfy { $0.split(separator: ":").count > 2 }
+        return both ? a == b : isSameSentence(a, b)
     }
 
     /// 這一列現在停在哪一則回覆上。nil ＝ 不知道。
@@ -148,9 +161,10 @@ public struct PinBoard: Equatable, Sendable, Codable {
     private static func isStale(_ record: SetAsideRecord, _ row: PanelRowSummary) -> Bool {
         if row.needsHuman { return true }
         if row.isWorking && record.rested { return true }
-        if let now = reply(of: row) { return now != record.reply }
+        if let now = reply(of: row) { return !isSameReply(now, record.reply) }
         // 沒有回覆可比：在跑＝新的一輪；那一句之後又動了也是。其餘是不知道，留著。
-        return row.isWorking || row.headline.map(marker) == record.reply
+        return row.isWorking
+            || row.headline.map { isSameSentence(marker($0), record.reply) } == true
     }
 
     // ── 套用與對應 ─────────────────────────────────────────────
@@ -194,13 +208,21 @@ public struct PinBoard: Equatable, Sendable, Codable {
         var found = pins.map { pin in sessions.first { $0.sessionId == pin.sessionId } }
         var claimed = Set(found.compactMap { $0?.sessionId })
         for index in pins.indices where found[index] == nil {
+            guard let process = pins[index].process else { continue }
             found[index] = sessions.first {
-                $0.process == pins[index].process && !claimed.contains($0.sessionId)
+                $0.process == process && !claimed.contains($0.sessionId)
             }
             if let session = found[index] { claimed.insert(session.sessionId) }
         }
+        let taken = found.compactMap { $0?.process }
         for (index, session) in zip(pins.indices, found) {
-            guard var next = session else { continue }   // 認不到：位置與存下來的都留著
+            guard var next = session else {   // 認不到：位置與存下來的都留著
+                // 行程上的 session 已經是別個釘選的：作廢，不然那個一取消就被這筆認走。
+                if let process = pins[index].process, taken.contains(process) {
+                    pins[index].process = nil
+                }
+                continue
+            }
             if next.title.isEmpty { next.title = pins[index].title }
             if next.configDir == nil { next.configDir = pins[index].configDir }
             pins[index] = next

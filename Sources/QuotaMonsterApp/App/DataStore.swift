@@ -102,7 +102,7 @@ final class DataStore {
         self.updates = ReleaseChecker(home: home)
         self.registry = SessionRegistryReader(home: home)
         loadPreferences()
-        pinBoard = PinStore.load(pinsFile)
+        loadPins()
     }
 
     // ── 釘選 ───────────────────────────────────────────────────
@@ -122,13 +122,43 @@ final class DataStore {
 
     private var pinsFile: URL { PinStore.defaultURL(home: home) }
 
+    /// `pins.json` 在、卻讀不到的期間按過的動作；nil ＝ 沒有這回事。
+    /// ⚠️ 非 nil 時不可以存檔：畫面上那一份不是存下來的那一份。
+    @ObservationIgnored private var heldPinActions: [PinAction]?
+
+    /// 讀不到就之後每拍再試；讀到了，把期間按過的套在讀到的那份上。
+    private func loadPins() {
+        let stored = PinStore.load(pinsFile)
+        if stored == .unreadable {
+            heldPinActions = heldPinActions ?? []
+            return
+        }
+        var board = stored.board
+        let held = heldPinActions ?? []
+        for action in held { _ = board.perform(action) }
+        heldPinActions = nil
+        pinBoard = board
+        if !held.isEmpty { PinStore.save(board, to: pinsFile) }
+    }
+
     /// 按圖釘、取消、先放著。立刻改、立刻存；存不進去畫面照樣是按了的樣子。
     func perform(_ action: PinAction) -> PinRefusal? {
+        if heldPinActions != nil { loadPins() }
         var next = pinBoard
         let refusal = next.perform(action)
-        if next != pinBoard {
-            pinBoard = next
+        guard next != pinBoard else { return refusal }
+        // 取消的是這段期間釘的：那一次釘也丟掉。`/clear` 之後編號換了，重放時取消不到它。
+        if case .unpin(let id) = action,
+           let process = pinBoard.pins.first(where: { $0.sessionId == id })?.process {
+            heldPinActions?.removeAll {
+                if case .pin(let session) = $0 { session.process == process } else { false }
+            }
+        }
+        pinBoard = next
+        if heldPinActions == nil {
             PinStore.save(next, to: pinsFile)
+        } else {
+            heldPinActions?.append(action)
         }
         return refusal
     }
@@ -146,25 +176,31 @@ final class DataStore {
 
     /// 一拍一次：釘選跟著行程走、失效的「先放著」丟掉。有變才寫檔。
     private func reconcilePins() {
+        if heldPinActions != nil { loadPins() }
         guard !pinBoard.pins.isEmpty || !pinBoard.setAside.isEmpty else { return }
         let shown = Set(sessions.map(\.session.sessionId))
         let live: [PinnedSession]? = registryReadable ? localSessions.map { s in
             let id = s.session.sessionId
             let process = ProcessIdentity(pid: s.session.pid, startedAt: s.session.startedAt)
-            // 名字要讀 transcript：只有對得到釘選的那幾個才問。空的話沿用存下來的。
+            // 名字要讀 transcript，而 `displayName` 為了同名接序號會算整批的：一個釘選都
+            // 對不到時就不叫它。佔位名不算標題，傳空的沿用存下來的。
             let named = shown.contains(id)
                 && pinBoard.pins.contains { $0.sessionId == id || $0.process == process }
+                && sourcedTitle(for: s.session) != nil
             return PinnedSession(s, title: named ? displayName(for: s.session) : "",
                                  configDir: sessionConfigDirs[id])
         } : nil
         var next = pinBoard
         if next.reconcile(sessions: live, rows: sessionSummaries) {
             pinBoard = next
-            if savesReconciledPins { PinStore.save(next, to: pinsFile) }
+            if savesReconciledPins, heldPinActions == nil { PinStore.save(next, to: pinsFile) }
         }
         let alive = Set(localSessions.map(\.session.sessionId))
         let unsure = Set(pinBoard.pins
-            .filter { unreadableRegistry.contains($0.process.pid) && !alive.contains($0.sessionId) }
+            .filter { pin in
+                pin.process.map { unreadableRegistry.contains($0.pid) } == true
+                    && !alive.contains(pin.sessionId)
+            }
             .map(\.sessionId))
         if unsure != unreadablePins { unreadablePins = unsure }
     }
@@ -237,15 +273,17 @@ final class DataStore {
     }
 
     private func rawTitle(for session: ClaudeSession) -> String {
-        let fallback = session.name ?? String(session.sessionId.prefix(8))
-        guard SessionTitle.isPlaceholder(session.nameSource) else { return fallback }
-        return SessionTitle.display(name: session.name, nameSource: session.nameSource,
-                                    transcriptTitle: { cachedTitle(for: session.sessionId) })
-            ?? fallback
+        sourcedTitle(for: session) ?? session.name ?? String(session.sessionId.prefix(8))
+    }
+
+    /// 有來歷的名字：使用者取的，或紀錄檔裡的標題。nil ＝ 只剩佔位名與編號可用。
+    private func sourcedTitle(for session: ClaudeSession) -> String? {
+        SessionTitle.isPlaceholder(session.nameSource)
+            ? cachedTitle(for: session.sessionId) : session.name
     }
 
     private func cachedTitle(for sessionId: String) -> String? {
-        let now = Date()
+        let now = clock()
         if let hit = titles[sessionId],
            now.timeIntervalSince(hit.at) < SessionTitle.refreshInterval {
             return hit.title
