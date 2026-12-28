@@ -36,6 +36,9 @@ struct PanelView: View {
     /// 按了清單上本機的一列。nil ＝ 沒接上，列按不了。
     var jump: SessionJump?
 
+    /// 用量版面以外那一塊（橫幅、分隔線、footer）的高度，判斷上限放不放得下用量段時扣掉它。
+    @State private var outside = OutsideHeight()
+
     /// 使用者按了版面切換鍵，或展開／收合了閒置區 —— 面板高度變了。
     ///
     /// ⚠️ **注入端要在下一跳重新指派 `popover.contentSize`。**
@@ -95,11 +98,15 @@ struct PanelView: View {
             case .full:   fullContent(model)
             case .simple: simpleContent(model)
             }
-            // ⚠️ 兩種版面共用 —— 有新版這件事與你在看哪一頁無關。
-            updateBanner
-            Divider().opacity(0.5)
-            // ⚠️ footer **兩頁共用**，切換鍵才會落在同一個像素上。
-            footer
+            MeasuresOutside(record: outside) {
+                VStack(spacing: 0) {
+                    // ⚠️ 兩種版面共用 —— 有新版這件事與你在看哪一頁無關。
+                    updateBanner
+                    Divider().opacity(0.5)
+                    // ⚠️ footer **兩頁共用**，切換鍵才會落在同一個像素上。
+                    footer
+                }
+            }
         }
         .frame(width: width)
         .environment(\.sessionJump, jump)
@@ -110,6 +117,8 @@ struct PanelView: View {
 
     private func fullContent(_ model: SessionListModel) -> some View {
         PanelUsageRoom(opening: usage?.openings ?? 0, lists: model.lists,
+                       cap: maxHeight, outside: outside,
+                       overflowed: { [usage] in usage?.overflowed() },
                        placed: { [usage] in usage?.placed(fits: $0) }) {
             VStack(spacing: 0) {
                 header(model)
@@ -118,7 +127,8 @@ struct PanelView: View {
                 Divider().opacity(0.5)
             }
             VStack(spacing: 0) {
-                if let usage, usage.isOn {
+                // 這次打開放不下過就整段拿掉：藏在畫面外的話 VoiceOver 還走得到。
+                if let usage, usage.isOn, !usage.dropped {
                     usageSection(usage)
                     Divider().opacity(0.5)
                 }

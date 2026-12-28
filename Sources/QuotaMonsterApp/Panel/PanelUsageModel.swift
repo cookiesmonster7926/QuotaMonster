@@ -11,6 +11,8 @@ final class PanelUsageModel {
     private(set) var status = UsagePageStatus.preparing
     /// 面板打開過幾次。版面拿它重排一次（`PanelUsageRoom.opening`）。
     private(set) var openings = 0
+    /// 這次打開期間在上限高度放不下、收掉過：那一段從 view 樹拿掉，關掉面板才清。
+    private(set) var dropped = false
 
     @ObservationIgnored private let store: DataStore
     @ObservationIgnored private let feeds: MainFeeds?
@@ -41,12 +43,22 @@ final class PanelUsageModel {
     func close() {
         isOpen = false
         fits = false
+        dropped = false
         report()
     }
 
     /// 版面排完回報：高度放不放得下這一段。
     func placed(fits: Bool) {
-        self.fits = fits
+        // 收掉之後才輪到的舊回報不可以讓監看器以為還有人在看。
+        self.fits = fits && !dropped
+        report()
+    }
+
+    /// 版面說上限高度放不下這一段。關著時的回報不算。
+    func overflowed() {
+        guard isOpen, !dropped else { return }
+        dropped = true
+        fits = false
         report()
     }
 

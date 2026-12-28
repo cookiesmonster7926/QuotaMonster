@@ -1,6 +1,31 @@
 import SwiftUI
 import QuotaMonsterCore
 
+/// 一塊的高度，排版時記、排版後讀。不是可觀察的狀態：寫它不觸發重畫。
+final class OutsideHeight: @unchecked Sendable {
+    var value: CGFloat?
+}
+
+/// 原樣排內容，順手記下它的高度。
+struct MeasuresOutside: Layout {
+    let record: OutsideHeight
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
+                      cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        guard let content = subviews.first else { return }
+        // 量理想高度：面板被壓小的過渡中，`bounds` 可能比它矮。
+        record.value = content.sizeThatFits(
+            ProposedViewSize(width: bounds.width, height: nil)).height
+        content.place(at: bounds.origin, anchor: .topLeading,
+                      proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// 完整版面的三塊：上面固定的、用量段、session 清單以下（高度不夠時壓它）。
 /// 排法跟 `VStack(spacing: 0)` 一樣，只多一件事：用量段畫不畫由 `PanelFit.drawsOptional` 決定。
 ///
@@ -10,12 +35,21 @@ struct PanelUsageRoom: Layout {
     let opening: Int
     /// 第三塊裡的清單拿去分高度的同一份。
     let lists: PanelListLayout.Lists
+    /// 面板的上限高度。nil ＝ 不知道。
+    var cap: CGFloat? = nil
+    /// 面板上這個版面以外那一塊的高度（`MeasuresOutside` 記的）。
+    var outside: OutsideHeight? = nil
+    /// 上限高度放不下這一段時叫。
+    var overflowed: @MainActor @Sendable () -> Void = {}
     /// 排版時回報用量段畫不畫。沒有用量段的版面不叫。
+    /// 要排在最後：呼叫端後面接的大括號是版面的子視圖，不可以被前面的閉包收走。
     let placed: @MainActor @Sendable (Bool) -> Void
 
     private struct Plan {
         let top: CGFloat
         let section: CGFloat
+        /// 第三塊不受限時想要的高度。
+        let wanted: CGFloat
         let rest: CGFloat
         let shows: Bool
 
@@ -32,7 +66,7 @@ struct PanelUsageRoom: Layout {
                                       into: available)
         let room = available.map { max(0, $0 - top - (shows ? section : 0)) }
         let rest = subviews[2].sizeThatFits(ProposedViewSize(width: width, height: room)).height
-        return Plan(top: top, section: section, rest: rest, shows: shows)
+        return Plan(top: top, section: section, wanted: wanted, rest: rest, shows: shows)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
@@ -66,9 +100,23 @@ struct PanelUsageRoom: Layout {
                           proposal: ProposedViewSize(width: width, height: fit.rest))
 
         // 回報排到下一拍：收回報的人會改監看器的狀態，不在排版途中做。
+        // 放不下收掉的那一段下一次排版高 0，不再回報，所以不會來回重畫。
         if fit.section > 0 {
-            let (shows, placed) = (fit.shows, placed)
-            DispatchQueue.main.async { MainActor.assumeIsolated { placed(shows) } }
+            let (shows, placed, overflowed) = (fit.shows, placed, overflowed)
+            let (top, section, block) = (fit.top, fit.section, fit.wanted)
+            let (lists, cap, outside) = (lists, cap, outside)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    placed(shows)
+                    // 「收到關掉為止」只拿上限高度問：上面的 `shows` 用的是這一次分到的高度，
+                    // popover 過渡中可能偏矮。外面那一塊排完才量得到，所以在這裡讀。
+                    if let cap, let below = outside?.value,
+                       !PanelFit.drawsOptional(section, top: top, block: block, lists: lists,
+                                               into: cap - below) {
+                        overflowed()
+                    }
+                }
+            }
         }
     }
 }
