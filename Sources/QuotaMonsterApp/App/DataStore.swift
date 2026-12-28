@@ -117,7 +117,7 @@ final class DataStore {
     private var notifier = NotificationEngine()
     /// 送出去的那一端。App 層注入，Core 完全不知道它存在。
     private var presenter: NotificationPresenting?
-    private let resolver = SessionDirectoryResolver()
+    @ObservationIgnored private(set) var resolver = SessionLocator()
     private let treeBuilder = AgentTreeBuilder()
     /// 母 transcript 的增量游標 + 累積的事實，加上「這一拍要留哪些」（`TranscriptLedger`）。
     ///
@@ -143,9 +143,7 @@ final class DataStore {
         modifiedAt: { [r = completionReader] in r.modifiedAt($0) })
     /// sessionId → transcript。
     ///
-    /// ⚠️ **一定要快取。** `resolver.transcript` 會列舉整個 projects 目錄，
-    /// 而下面建 agent 樹的 `locate()` 每個 session 每 3 秒已經列舉過一次了 ——
-    /// 不快取就是把那個成本再翻一倍。
+    /// 找到過就一直沿用到 session 死掉，不再問 `resolver`。
     private var transcriptPaths: [String: URL] = [:]
 
     /// 這一列該顯示的名字。
@@ -184,8 +182,7 @@ final class DataStore {
            now.timeIntervalSince(hit.at) < SessionTitle.refreshInterval {
             return hit.title
         }
-        // 優先用 transcriptPaths 這個既有的快取 —— resolver.transcript 會列舉
-        // 整個 projects 目錄，重算一次等於把那個成本再翻一倍。
+        // 優先用 transcriptPaths 這個既有的快取。
         //
         // ⚠️ **但不可以只靠它。** 它是在 `if detectsCompletions` 裡面被填的，
         // 而那個旗標只有真的 `start()` 之後才是 true ——`--render-panel` 這條路
@@ -194,7 +191,7 @@ final class DataStore {
         let url = transcriptPaths[sessionId] ?? {
             let u = resolver.transcript(
                 sessionId: sessionId,
-                projectsRoot: home.appendingPathComponent(".claude/projects"))
+                projectsRoot: home.appendingPathComponent(".claude/projects", isDirectory: true))
             if let u { transcriptPaths[sessionId] = u }
             return u
         }()
@@ -976,7 +973,9 @@ final class DataStore {
             return
         }
 
-        let projects = home.appendingPathComponent(".claude/projects")
+        let projects = home.appendingPathComponent(".claude/projects", isDirectory: true)
+        // 這一拍的查詢共用一份專案資料夾清單；漏了這行就永遠看不到新出現的紀錄檔。
+        resolver.beginTick()
         var built: [String: AgentTree] = [:]
         for s in sessions {
             guard let paths = resolver.locate(sessionId: s.session.sessionId,
