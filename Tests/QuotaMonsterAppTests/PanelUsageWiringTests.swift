@@ -260,42 +260,119 @@ struct PanelUsageWiringTests {
         return NSHostingController(rootView: usage.frame(width: 380)).view.fittingSize.height
     }
 
-    /// 最擠的那一組：三個帳號、釘 5 個、完整版面。
-    private func crowded(cap: CGFloat?, on: Bool) -> CGFloat {
-        let store = DemoAccounts.store(count: 3, now: Date())
+    /// 完整版面；預設是最擠的那一組（三個帳號、釘 5 個）。
+    private func measure(_ state: String = "pinned-five", accounts: Int = 3, cap: CGFloat?,
+                         on: Bool) -> (height: CGFloat, lists: PanelListLayout.Lists) {
+        let store = DemoAccounts.store(count: accounts, now: Date())
         var p = store.preferences
         p.panelStyle = .full
         p.showsPanelUsage = on
         store.setPreferences(p, persist: false)
-        let state = PanelListState()
-        state.synthetic = DemoSections.items("pinned-five", now: store.lastRefresh)
-        state.pins = DemoSections.pins("pinned-five", now: store.lastRefresh)
-        #expect(SessionListModel(store: store, state: state).lists.pinned == 5)
+        let listState = demoList(state, now: store.lastRefresh)
+        let lists = SessionListModel(store: store, state: listState).lists
         let usage = PanelUsageModel(store: store, feeds: nil)
-        return NSHostingController(rootView: PanelView(store: store, listState: state,
-                                                       maxHeight: cap, usage: usage))
+        let height = NSHostingController(rootView: PanelView(store: store, listState: listState,
+                                                             maxHeight: cap, usage: usage))
             .view.fittingSize.height
+        return (height, lists)
     }
 
-    @Test("最擠：放得下才畫，畫了釘選與清單一列都不多收；收掉時不留空白",
-          arguments: [600, 680, 760, 900, 1_000, 1_100, 1_300, 2_000] as [CGFloat])
-    func theSectionNeverSqueezesTheList(cap: CGFloat) {
-        let natural = crowded(cap: nil, on: false)
-        let off = crowded(cap: cap, on: false), on = crowded(cap: cap, on: true)
-        #expect(on <= cap)
-        if natural + sectionHeight <= cap {
-            #expect(on == natural + sectionHeight, "放得下卻沒畫，或高度沒算進去")
-        } else {
-            #expect(on == off, "不夠高時要跟沒有這一段一模一樣")
+    private func demoList(_ state: String, now: Date) -> PanelListState {
+        let list = PanelListState()
+        list.synthetic = DemoSections.items(state, now: now)
+        list.pins = DemoSections.pins(state, now: now)
+        list.expanded = DemoSections.expansion(state)
+        return list
+    }
+
+    @Test("清單不受限時畫出來的高度就是 lists.natural", arguments: DemoSections.states)
+    func unlimitedListsAreNatural(state: String) {
+        let store = DemoAccounts.store(count: 1, now: Date())
+        let model = SessionListModel(store: store,
+                                     state: demoList(state, now: store.lastRefresh))
+        let view = SessionLists(model: model, now: store.lastRefresh,
+                                contextThresholds: store.contextThresholds,
+                                toggle: { _ in }, act: { _ in })
+        let host = NSHostingController(rootView: view.frame(width: 380))
+        #expect(host.view.fittingSize.height == model.lists.natural)
+    }
+
+    /// 真的排一次版，問版面擺不擺用量段：擺了才會有人在看用量。
+    /// 高度分不出來（清單連續地收，畫不畫總高可以一樣），所以要問回報。
+    private func isDrawn(_ state: String, accounts: Int, cap: CGFloat) async throws -> Bool {
+        let rig = try Rig()
+        defer { rig.close() }
+        try await rig.start()
+        let store = DemoAccounts.store(count: accounts, now: Date())
+        var p = store.preferences
+        p.panelStyle = .full
+        p.showsPanelUsage = true
+        store.setPreferences(p, persist: false)
+        let usage = PanelUsageModel(store: store, feeds: rig.shell.feeds)
+        usage.open()
+        let view = NSHostingView(rootView: PanelView(
+            store: store, listState: demoList(state, now: store.lastRefresh),
+            maxHeight: cap, usage: usage))
+        try await lay(view)
+        return try await rig.usageRunsAfter100Seconds()
+    }
+
+    /// 可用高度 `cap` 之下用量段該畫與否，以及面板因此該有多高。
+    /// - Parameter fits: 照理該畫。畫了的話清單分到的是扣掉其他東西剩下的那些。
+    private func expectPanel(_ state: String = "pinned-five", accounts: Int = 3, cap: CGFloat,
+                             fits: Bool,
+                             sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let drawn = try await isDrawn(state, accounts: accounts, cap: cap)
+        #expect(drawn == fits, "版面擺不擺", sourceLocation: sourceLocation)
+        let free = measure(state, accounts: accounts, cap: nil, on: false)
+        // 清單以外的全部（不含用量段）。
+        let chrome = free.height - free.lists.natural
+        let off = measure(state, accounts: accounts, cap: cap, on: false).height
+        let on = measure(state, accounts: accounts, cap: cap, on: true).height
+        #expect(on <= cap, sourceLocation: sourceLocation)
+        guard fits else {
+            #expect(on == off, "收掉時要跟沒有這一段一模一樣", sourceLocation: sourceLocation)
+            return
         }
+        let plan = free.lists.fitted(into: cap - chrome - sectionHeight)
+        #expect(plan.pins.hidden == 0, "畫了用量段不可以多收釘選", sourceLocation: sourceLocation)
+        #expect(on == chrome + sectionHeight + plan.total, "高度沒算進去，或清單沒照剩下的高度分",
+                sourceLocation: sourceLocation)
     }
 
-    @Test("剛好放得下的高度照畫，少 1pt 就收掉")
-    func theBoundaryIsExact() {
-        let natural = crowded(cap: nil, on: false)
-        let room = natural + sectionHeight
-        #expect(crowded(cap: room, on: true) == room)
-        #expect(crowded(cap: room - 1, on: true) == crowded(cap: room - 1, on: false))
+    @Test("最擠：600／680／760 收掉、900 畫得出來",
+          arguments: [(600, false), (680, false), (760, false), (900, true)] as [(CGFloat, Bool)])
+    func theCrowdedSet(cap: CGFloat, fits: Bool) async throws {
+        try await expectPanel(cap: cap, fits: fits)
+    }
+
+    @Test("一般清單在 900 畫得出來", arguments: [1, 3])
+    func theNormalSetDrawsAt900(accounts: Int) async throws {
+        try await expectPanel("mixed", accounts: accounts, cap: 900, fits: true)
+    }
+
+    /// 清單至少要分到的高度（全是版面常數，跟字型無關）。
+    /// 「需要你」第一張（區標 14＋卡 78＋「還有 N 個」16）、間距 8、執行中露得出第一列的
+    /// 名稱（14＋33＋16）、摘要列 26。最擠的那一組再加釘選 5 個整塊 196。
+    private static let normalRoom: CGFloat = 108 + 8 + 63 + 26
+    private static let crowdedRoom: CGFloat = 196 + normalRoom
+
+    @Test("剛好夠的高度就畫，少 1pt 就收掉", arguments: ["pinned-five", "mixed"])
+    func theBoundaryIsExact(state: String) async throws {
+        let free = measure(state, cap: nil, on: false)
+        let room = state == "mixed" ? Self.normalRoom : Self.crowdedRoom
+        let threshold = free.height - free.lists.natural + sectionHeight + room
+        try await expectPanel(state, cap: threshold, fits: true)
+        try await expectPanel(state, cap: threshold - 1, fits: false)
+    }
+
+    @Test("拿回報的總高再排一次，結果不變", arguments: ["pinned-five", "mixed", "running"])
+    func theReportedHeightIsStable(state: String) {
+        for cap in stride(from: CGFloat(560), through: 1_440, by: 40) {
+            let first = measure(state, cap: cap, on: true).height
+            #expect(first <= cap)
+            #expect(measure(state, cap: first, on: true).height == first, "上限 \(cap)")
+        }
     }
 
     @Test("版面回報的跟畫出來的一致，同一個高度排幾次都一樣", arguments: [349, 350, 600] as [CGFloat])
@@ -304,7 +381,11 @@ struct PanelUsageWiringTests {
         let seen = Seen()
         let rest = PlacedHeights()
         let view = NSHostingView(rootView: CappedHeight(cap: cap) {
-            PanelUsageRoom(opening: 0, placed: { seen.shows.append($0) }) {
+            PanelUsageRoom(opening: 0,
+                           lists: PanelListLayout.lists(pinned: 0, needsYou: [], running: [],
+                                                        lookCount: 0, idleCount: 0,
+                                                        expanded: .nothing),
+                           placed: { seen.shows.append($0) }) {
                 Color.clear.frame(width: 380, height: 100)
                 Color.clear.frame(width: 380, height: 50)
                 RecordPlacement(seen: rest) {

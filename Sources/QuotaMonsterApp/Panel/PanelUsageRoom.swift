@@ -2,12 +2,14 @@ import SwiftUI
 import QuotaMonsterCore
 
 /// 完整版面的三塊：上面固定的、用量段、session 清單以下（高度不夠時壓它）。
-/// 排法跟 `VStack(spacing: 0)` 一樣，只多一件事：用量段放得下才畫（`PanelFit.drawsOptional`）。
+/// 排法跟 `VStack(spacing: 0)` 一樣，只多一件事：用量段畫不畫由 `PanelFit.drawsOptional` 決定。
 ///
 /// 子視圖依序是上面三塊，一定剛好三個（沒有用量段也要佔位，高 0）。
 struct PanelUsageRoom: Layout {
     /// 換一個值就重排一次（面板每打開一次加一）：畫不畫要重新回報。
     let opening: Int
+    /// 第三塊裡的清單拿去分高度的同一份。
+    let lists: PanelListLayout.Lists
     /// 排版時回報用量段畫不畫。沒有用量段的版面不叫。
     let placed: @MainActor @Sendable (Bool) -> Void
 
@@ -26,7 +28,8 @@ struct PanelUsageRoom: Layout {
         let section = subviews[1].sizeThatFits(ideal).height
         let wanted = subviews[2].sizeThatFits(ideal).height
         let shows = section > 0
-            && PanelFit.drawsOptional(section, with: [top, wanted], into: available)
+            && PanelFit.drawsOptional(section, top: top, block: wanted, lists: lists,
+                                      into: available)
         let room = available.map { max(0, $0 - top - (shows ? section : 0)) }
         let rest = subviews[2].sizeThatFits(ProposedViewSize(width: width, height: room)).height
         return Plan(top: top, section: section, rest: rest, shows: shows)

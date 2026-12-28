@@ -105,7 +105,7 @@ struct PanelView: View {
     }
 
     private func fullContent(_ model: SessionListModel) -> some View {
-        PanelUsageRoom(opening: usage?.openings ?? 0,
+        PanelUsageRoom(opening: usage?.openings ?? 0, lists: model.lists,
                        placed: { [usage] in usage?.placed(fits: $0) }) {
             VStack(spacing: 0) {
                 header(model)
