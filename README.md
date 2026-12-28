@@ -1,101 +1,63 @@
-<div align="center">
+<p align="center">
+  <img src="docs/images/050-hero.png" width="100%" alt="QuotaMonster 0.5.0：你的 Claude Code 控制台。">
+</p>
 
-<img src="docs/images/icon.png" width="128" alt="QuotaMonster">
+<p align="center">
+  <b>住在 macOS 選單列的 Claude Code 小幫手。</b><br>
+  額度剩多少、誰在跑、誰在等你，抬頭就看到。
+</p>
 
-# QuotaMonster
+<h3 align="center"><a href="https://github.com/cookiesmonster7926/QuotaMonster/releases/latest">下載 QuotaMonster</a></h3>
 
-**同時開十個 Claude Code，也知道該先去看哪一個。**
+<p align="center"><sub>免費 · 開放原始碼 · Apple Silicon · macOS 14 以上</sub></p>
 
-住在 macOS 選單列：額度剩多少、誰在跑、誰在等你，抬頭就看到。
+<br>
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg)](#安裝)
-[![Arch](https://img.shields.io/badge/arch-Apple%20Silicon-orange.svg)](#安裝)
-[![Release](https://img.shields.io/github/v/release/cookiesmonster7926/QuotaMonster)](https://github.com/cookiesmonster7926/QuotaMonster/releases/latest)
+<h2 align="center">0.5.0 全新功能</h2>
 
-### [⬇️ 下載最新版](https://github.com/cookiesmonster7926/QuotaMonster/releases/latest)
+<p align="center">
+  <img src="docs/images/050-wait.png" width="100%" alt="誰在等你，一眼就知道。等你的排最上面，重要的釘選，不急的先放著。">
+</p>
 
-</div>
+<p align="center">
+  <img src="docs/images/050-usage.png" width="100%" alt="Token 花到哪去了？哪一天、哪個專案、哪個模型，一扇視窗看完。">
+</p>
 
----
+<p align="center">
+  <img src="docs/images/050-tickets.png" width="49%" alt="工單看板：派出去的工作，做到哪了？Claude Code 裡的 mod，連上選單列。">
+  <img src="docs/images/050-rex.png" width="49%" alt="Rex：點一下，就到那個分頁。">
+</p>
 
-<div align="center">
+<p align="center">
+  <img src="docs/images/050-mac.png" width="49%" alt="多台電腦：好幾台電腦，同一份清單。透過 Rex 或 herdr，在這裡一起看。">
+  <img src="docs/images/050-acct.png" width="49%" alt="多個帳號：每個帳號，各看各的額度。用得最兇的，自動放到最前面。">
+</p>
 
-# 0.5.0
+<p align="center"><sub>畫面內容都是示範資料。工單看板 mod 還沒有公開；沒有它，其他功能都照常。</sub></p>
 
-## 從一個圖示，變成你的 Claude Code 控制台
+<br>
 
-<img src="docs/images/panel-full.png" width="380" alt="完整面板">
-<img src="docs/images/panel-simple.png" width="380" alt="簡易面板">
+<h2 align="center">也更好用了</h2>
 
-<sub>畫面內容都是示範資料</sub>
+<p align="center">
+  <img src="docs/images/050-better.png" width="100%" alt="裝好就有額度，不用再另外設定狀態列。額度更準，5 小時、7 天、各個模型自己更新。更省記憶體，對話紀錄再長也不會一次吃掉大量記憶體。不再被切掉，session 再多都收在螢幕裡。">
+</p>
 
-</div>
-
-## 全新功能
-
-### 一眼看出誰在等你
-
-等你決定的排最上面，做完的、還在跑的各歸各的。
-最在意的 session 釘在頂端，現在不想處理的先放著。
-
-### 全新的用量視窗
-
-<div align="center">
-  <img src="docs/images/window-usage.png" width="820" alt="用量視窗">
-</div>
-
-哪一天用最多？哪個專案最花 token？都在一扇視窗裡。
-
-### 工單看板，連上選單列
-
-<div align="center">
-  <img src="docs/images/window-tickets.png" width="820" alt="工單時間軸">
-</div>
-
-Claude Code 裡的工單看板 mod，現在跟選單列聯動。
-派出去的工作做到第幾張，面板上直接看；想知道每一張花了多久，打開時間軸。
-
-<sub>工單看板 mod 還沒有公開。沒有它，其他功能都照常。</sub>
-
-### 支援 Rex
-
-點一下 session，直接跳到 Rex 裡的那個分頁。
-
-### 支援多台電腦
-
-透過 Rex 或 herdr，其他電腦上的 Claude Code 也出現在同一份清單裡。
-
-### 支援多個帳號
-
-每個帳號的額度分開看，哪個 session 用的是哪個帳號也標得清清楚楚。
-
-## 更好用了
-
-- **裝好就有額度**：不用再另外設定狀態列。
-- **額度更準**：5 小時、7 天、各個模型，數字會自己更新。
-- **更省記憶體**：對話紀錄再長，也不會一次吃掉大量記憶體。
-- **面板不再被切掉**：session 再多，都收在螢幕裡，往下捲就好。
-- **7 天額度的帳號也支援**：沒有 5 小時額度的帳號，現在也能正確顯示。
-
-## 你的資料留在你的電腦
-
-用量由 app 讀取本機的對話紀錄算出來，不保存對話內容，也不上傳。
-額度每 5 分鐘透過你電腦上的 Claude Code 查詢一次，不花 token，可以關掉。
-[完整的隱私說明](.github/SECURITY.md)
+<br>
 
 ## 安裝
-
-需要 Apple Silicon 的 Mac，macOS 14 以上。
 
 1. [下載最新版](https://github.com/cookiesmonster7926/QuotaMonster/releases/latest)，把 QuotaMonster 拖進「應用程式」。
 2. 打開它。這個 app 沒有經過 Apple 公證，第一次會被擋下來。
 3. 到「系統設定 → 隱私權與安全性」，按「仍要打開」。
 
----
+## 隱私
 
-<div align="center">
+用量由 app 讀取這台電腦上的對話紀錄算出來，不保存對話內容，也不上傳。
+額度每 5 分鐘透過你電腦上的 Claude Code 查詢一次，不花 token，可以關掉。[完整說明](.github/SECURITY.md)
 
-[使用說明](docs/guide.md) · [更新紀錄](CHANGELOG.md) · [參與開發](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)
+<br>
 
-</div>
+<p align="center">
+  <a href="docs/guide.md">使用說明</a> · <a href="CHANGELOG.md">更新紀錄</a> · <a href="CONTRIBUTING.md">參與開發</a> · <a href="LICENSE">Apache License 2.0</a>
+</p>
