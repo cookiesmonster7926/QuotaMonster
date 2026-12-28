@@ -45,6 +45,7 @@
   - **rex**（Rex 終端機的命令列工具）：**裝了 Rex 的話預設會執行**，app 開著時約每 3 秒一次，
     用唯讀腳本問本機的 Rex 每個 pane 裡的 Claude 在做什麼，不連網；每分鐘另外讀一次本機的主機清單。
     **只有你在偏好設定裡勾了別台電腦時**，它才經 https 連到那台，讀 session 的分頁標題與狀態。
+    **只有你按「跳過去」時**，它另外切本機 Rex 的分頁 —— 這一個指令會改 Rex 的畫面，不是唯讀。
     偏好設定 → 更多設定 →「讀取 Rex 的 session 狀態」→ 關，以上全部都不執行。
   - **herdr**：**只有你打開「顯示 herdr 連著的遠端機器」（預設關）時**，
     它執行 [herdr](https://herdr.dev) 問它連著的其他機器上有哪些 Claude session：
@@ -54,11 +55,13 @@
   三者的細節在第 4 節。
 - **要完全不連網**：更新檢查、額度報表、herdr 都關掉，而且不勾任何別台電腦。
 - **讀：** `~/.claude.json` 與 `~/.claude-*/.claude.json`（找帳號）、`~/.claude/sessions/`、
-  `~/.claude/projects/` 的一部分（活著的 session 的 transcript 會整份讀過一次，之後只讀新增的部分，
-  細節在第 1 節）、本機 `claude` 行程的環境變數（只取 `CLAUDE_CONFIG_DIR`），
+  `~/.claude/projects/` 底下**所有**的 `.jsonl`（算用量，只留數字那些欄位，不只活著的 session；
+  面板另外讀活著的 session 的 transcript，細節在第 1 節）、工作目錄往上的 `.git`（分專案用）、
+  工單看板 mod 的共用檔、本機 `claude` 行程的環境變數（只取 `CLAUDE_CONFIG_DIR`），
   加上它自己的 Application Support 目錄。
 - **寫：** app 自己只寫 `~/Library/Application Support/QuotaMonster/` 底下（更新檢查的那個請求，
-  macOS 另外會替它留網路快取，見第 2 節）。它執行的 `claude`
+  macOS 另外會替它留網路快取，見第 2 節）。裡面的用量帳本**含專案的完整路徑**、派工紀錄
+  **含工單描述**。它執行的 `claude`
   會照 Claude Code 自己的習慣更新自己的檔案（見第 4 節）。
 - **動到 `~/.claude/settings.json` 的只有** statusline tee 的安裝腳本，它只改
   `statusLine.command` 一個字串，動手前留時間戳備份，
@@ -76,7 +79,10 @@
 | 本機 `claude` 行程的啟動參數與環境（`sysctl KERN_PROCARGS2`） | 只取 `CLAUDE_CONFIG_DIR` 的值，決定 session 算在哪個帳號。只對 session 註冊表裡、不是桌面 App 的行程讀 | 核心回的是**整塊啟動參數與環境變數，裡面可能有金鑰**；程式只把 `CLAUDE_CONFIG_DIR` 的值轉成字串，其餘解析完就丟，不存、不記錄 |
 | `~/.claude/sessions/<pid>.json` | session 註冊表：pid、sessionId、`cwd`、啟動時間、狀態，以及（有的話）session 名稱與 Claude Code 版本 | 只讀 |
 | `~/.claude/projects/<slug>/<sessionId>.jsonl` | transcript。subagent 的下場、這一輪講完了沒有、回覆第一行的標記、它在等你批准什麼、自動標題 | 只讀。活著的 session 那一份**整份讀一次**，之後約每 3 秒讀新增的部分；另有幾個時刻只讀檔尾。見下一小節 |
-| `~/.claude/projects/<slug>/<sessionId>/` 底下的 `agent-*.meta.json`、`workflows/*.json`、`journal.jsonl` | subagent 樹（含每個 agent 的任務描述）與 workflow 狀態 | 只讀。`agent-*.jsonl` 只看修改時間，不開檔 |
+| `~/.claude/projects/<slug>/<sessionId>/` 底下的 `agent-*.meta.json`、`workflows/*.json`、`journal.jsonl` | subagent 樹（含每個 agent 的任務描述）與 workflow 狀態 | 只讀。畫這棵樹時 `agent-*.jsonl` 只看修改時間，不開檔（算用量時會開，下一列） |
+| `~/.claude/projects/` 底下**所有**的 `.jsonl`（含路徑裡有 `subagents` 的） | 算用量。只看 `type` 是 `assistant`、有 `message.usage` 的行，取：`timestamp`、`cwd`、`message.model`、`message.id`、`requestId`、四種 token 數，再加「是不是 subagent」（看路徑） | 只讀。提到 `usage` 的行整行解析成 JSON（那一行含對話內容），只取左邊這些，其餘不取、不存。第一次整份讀，之後只讀新增的部分。見下一小節第 3 點 |
+| 用量紀錄裡出現過的工作目錄往上的 `.git` | 把同一個 repo 的子資料夾與工作樹算成一個專案 | 只看有沒有 `.git`，往上到家目錄或根目錄就停；`.git` 是檔案時讀它的第一行，再讀它指向的資料夾裡的 `commondir`。不執行 `git`。「專案怎麼歸類」選「依資料夾」時也照讀 |
+| `~/Library/Application Support/ticket-board/sessions/<session id>.json` | 工單看板（ticket-board，一個 Claude Code mod）寫的共用檔：專案名、分支名、兩個上限，每張工單的描述、類型、模型、狀態、呼叫數、token、有沒有寫檔、開始與結束時間 | 只讀，app 不寫也不刪這個資料夾。app 開著時約每 60 秒一次，工單分頁看得到時約每 5 秒。沒裝那個 mod 就沒有東西可讀 |
 | `~/Library/Application Support/QuotaMonster/**` | 它自己的快取、偏好、額度歷史 | 讀寫，見第 2 節 |
 | `~/Library/Sounds`、`/System/Library/Sounds` | **只列檔名**，給偏好設定的音效下拉選單用 | 只列目錄，不開檔 |
 | 行程表（`kill(pid, 0)`、`sysctl KERN_PROC`、`proc_pidpath`） | 註冊表裡那個 pid 還活著嗎；擁有這個 session 的終端機是哪個 app；父行程鏈上的執行檔路徑（分辨 session 是從 Rex、herdr、桌面 App 還是終端機開的） | 不送訊號 |
@@ -101,14 +107,20 @@ transcript 裡是你的整段對話，所以講細一點〔讀碼〕。
 
 **讀多少、多久讀一次**
 
-1. 只讀**還活著的 session** 的 transcript。app 啟動後第一次更新（或新 session 出現時）
+1. 面板與通知只讀**還活著的 session** 的 transcript（算用量另外讀全部，第 3 點）。
+   app 啟動後第一次更新（或新 session 出現時）
    把那一份**從頭整份讀一次**，之後每次更新（約每 3 秒）只讀新增的部分。檔案被換掉、
    變短或開頭變了，就再從頭讀一次。
 2. 另外有幾個時刻只讀檔尾（64KB）：要開等待浮窗時；transcript 安靜 90 秒、判斷這一輪
    講完沒有時（64KB 裡一則 assistant 都沒有才擴到 256KB）；session 沒有自己取名字時，
    讀 Claude Code 寫下的自動標題（每個 session 最多每 60 秒一次）。
+3. **算用量讀全部**：`~/.claude/projects/` 底下每一個 `.jsonl`，不管 session 還活不活著，沒有開關。
+   app 啟動就做；之後用量頁或面板的用量段有人在看時約每 60 秒一輪，沒人看時約每 15 分鐘一輪。
+   檔案大小與 inode 沒變的不開。只取第 1 節那一列寫的欄位。只看 `~/.claude/projects/`，
+   別的設定資料夾自己獨立的 `projects` 不算。
 
-**從裡面留下什麼**（每一行解析完，只留下面這些；session 結束就放掉）
+**面板這邊從裡面留下什麼**（每一行解析完，只留下面這些；session 結束就放掉。算用量留什麼、
+存在哪，見第 2 節的 `token-ledger/`）
 
 - 出現過的工具呼叫 id，以及每個 subagent 的下場（完成／失敗／被停掉）與時間。
 - 回合資訊：最後一則真人訊息的**時間**、判斷回合用的訊息 id。
@@ -126,12 +138,19 @@ transcript 裡是你的整段對話，所以講細一點〔讀碼〕。
 - 等待的說明：畫在你自己螢幕上的浮窗；**只在你看不到浮窗時**，那一行標題會成為本機通知
   的內文（交給系統的通知中心，之後的保存由系統決定）。
 - 自動標題與 agent 的任務描述：畫在面板上。
-- app 自己**不把對話內容寫進任何檔案，也不送出這台機器**。
+- app 自己**不把對話的訊息內容寫進任何檔案，也不送出這台機器**。但有兩種從對話來的短字串
+  會寫進它自己的資料夾（第 2 節）：釘選的 session 的標題（`pins.json`，可能是自動標題），
+  與工單描述（`board-history/`；那是派工時寫的一句話，沒有取名的 workflow agent 是它 prompt 的開頭
+  〔文件說，看板 mod 的說明〕）。
 
 你自己在終端機跑的診斷指令用同一套讀法。`--dump` 不印回覆的文字（只印分類），但會印
 session 名稱與自動標題；`--render-panel` 產生的圖就是面板的樣子，面板上看得到的字圖裡
 也有；`--measure-ranfor` 會把 `~/.claude/projects/` 底下**所有** transcript 整份讀一次，
-只印統計數字。
+只印統計數字。`--dump-tokens` 也讀全部，只印每天的 token 數與計數（`--projects-summary` 改印
+專案歸類的比例），不印名字與路徑；沒給 `--store` 時帳本寫在暫存資料夾、結束就刪。
+`--render-window` 走跟 app 一樣的讀法畫主視窗，**圖裡有你的專案名與工單描述**；帳本（沒給
+`--store` 時）與看板檔的複本放暫存資料夾，結束就刪。`--render-usage`、`--render-panel-usage`、
+`--render-tickets` 只用合成資料。
 
 ---
 
@@ -149,6 +168,12 @@ app 的程式碼自己指定路徑寫的檔全部在 `~/Library/Application Supp
 | `statusline/<session_id>.json` | Claude Code 餵給狀態列的那份 payload **原文**，一個 byte 不改 | statusline tee 這支 shell script（第 5 節） |
 | `preferences.json` | 你在偏好設定裡選的東西（音效名稱、門檻、開關），包括**帳號暱稱**（依設定資料夾名記）與**勾過或取消過的電腦**（那台在 Rex 或 herdr 裡的 id，加上勾的當下它叫什麼） | app |
 | `preferences.json.bad` | 只有 `preferences.json` 整份不是 JSON 物件（例如手改壞了）、而 app 又要寫偏好時才出現：原檔改名留一份，下一次再發生就蓋掉。內容就是那份原檔 | app |
+| `token-ledger/ledger.tsv` | 用量帳本，一則訊息一筆：訊息與請求的編號、時間、**工作目錄的完整路徑**、模型、是不是 subagent、四種 token 數、一格留給帳號（目前空著）。**沒有對話內容**。對話紀錄被刪掉之後，這裡的歷史還在，不會過期 | app |
+| `token-ledger/progress.json` | 每個紀錄檔讀到哪裡：**檔案路徑**、位移、大小、inode、開頭 256 byte 的雜湊（不是原文） | app |
+| `token-ledger/projects.json` | 工作目錄對到哪個 repo（兩邊都是完整路徑），只記 `.git` 確認過的；工作樹刪掉後靠它歸類。記了不刪 | app |
+| `token-ledger/` 其他 | `lock`（空檔）。讀不懂或版本較新的上面三個檔會改名成 `*.corrupt*`／`*.newer*` 留著。寫入中短暫多一個 `.tmp`。資料夾 0700、檔案 0600〔讀碼〕 | app |
+| `board-history/<session id>.json` | 派工紀錄：看板共用檔的內容（第 1 節那一列）併起來存一份，因為看板會清掉舊檔。依內容最後變動的時間保留 180 天，app 開著時一天清一次。讀不懂的舊紀錄改名成 `.broken` 留著，不會自動刪。沒有另外設權限（系統預設） | app |
+| `pins.json` | 釘選與「先放著」：session id、行程的 pid 與啟動時間、設定資料夾、**session 的標題**（名稱或自動標題）、工作目錄名；先放著的回覆只記種類與雜湊（或完成時間），不記內容。0600。解不開時改名成 `pins.json.bad` | app |
 | `notify-state.json` | 只有 `mutedUntil`（靜音到什麼時候） | app |
 | `update-state.json` | 更新檢查**成功**後寫，只有一個時間（上次問到是什麼時候） | app |
 | `usage-history.jsonl` | 額度時間序列，一行就是 `{時間, 5h%, 7d%}`，**沒有任何文字內容**。清舊資料時短暫多一個 `.qm-tmp` 暫存檔 | app |
@@ -177,7 +202,9 @@ bug 修好之前，早一步用寬權限建出來了；新建的目錄應該是 
 
 會，但只寫到**你自己在命令列上指定的那個路徑**：`--render` / `--render-icon` /
 `--render-panel`（完整版面另外在旁邊寫一張 `panel-rows.png`）/ `--render-alert` /
-`--render-prefs` / `--render-settings` 會把 PNG 寫到你給的目錄或檔名〔讀碼〕。
+`--render-prefs` / `--render-settings` / `--render-usage` / `--render-panel-usage` / `--render-tickets` /
+`--render-window` 會把 PNG 寫到你給的目錄或檔名；`--dump-tokens --store <資料夾>` 把帳本寫在那裡
+（`.claude` 底下的位置會拒絕）〔讀碼〕。
 `--render-panel` / `--render-prefs` / `--render-settings` 加上 `--demo-accounts`／`--demo-machines`
 時，另外在系統暫存資料夾建一個
 `qm-demo-accounts-<隨機>/` 放合成資料，指令結束時刪掉（中途被強制結束的會留下）。
@@ -197,7 +224,11 @@ bug 修好之前，早一步用寬權限建出來了；新建的目錄應該是 
 
 ## 3. 它刪哪些東西
 
-整個 Core 只有一個地方會刪檔：`StatusLineCachePruner`，而且〔讀碼〕：
+會刪掉**資料**的有兩個地方，都只刪 app 自己資料夾裡的東西：派工紀錄超過 180 天的
+`board-history/<session id>.json`（`BoardHistory`，讀不懂的不刪），與 `StatusLineCachePruner`。
+其餘刪的是它自己寫到一半的暫存檔。用量帳本不會自己刪。
+
+`StatusLineCachePruner`〔讀碼〕：
 
 - 只在**它自己的** `~/Library/Application Support/QuotaMonster/statusline/` 裡動手，
   永遠不會走進 `~/.claude/`。
@@ -208,6 +239,10 @@ bug 修好之前，早一步用寬權限建出來了；新建的目錄應該是 
 `--uninstall` **不會**清這個目錄，因為刪使用者的東西要你自己決定；要清就自己 `rm -rf` 它。
 
 App 層另外只刪自己的暫存資料夾（第 2 節的 `herdr/`、`rex/`、`usage-report/` 底下那些）。
+
+**要自己清掉用量與派工紀錄**：先結束 app，再刪 `~/Library/Application Support/QuotaMonster/` 底下的
+`token-ledger/` 與 `board-history/`（釘選是 `pins.json`）。下次打開 app 會從還在的對話紀錄與看板檔
+重建前兩個；已經被清掉的紀錄回不來。看板 mod 自己的 `ticket-board/` 資料夾不歸這個 app 管。
 
 ---
 
@@ -322,7 +357,7 @@ Claude 在工作、做完了、在等你。沒裝 Rex 就一次都不執行。
   `--autostart=false` 表示沒有 Rex server 時**不會**替你啟動一個。腳本是
   `Sources/QuotaMonsterCore/Rex/RexCommand.swift` 裡的常數字串，沒有任何外部輸入拼進去；
   參數陣列不經 shell，環境變數 `REX_*` 先拿掉。
-- **只呼叫四個讀取類 API：** `server.status`、`session.attach_all`、`session.list_blocks`、
+- **定時掃描只呼叫四個讀取類 API：** `server.status`、`session.attach_all`、`session.list_blocks`、
   `com.superlogical.terminal.program_status`。〔讀碼〕`RexCommandTests` 守著這份清單。
   用 `attach_all` 而不是 `attach`：它不加入任何 session、不出現在 client 清單
   〔文件說；另外實測 Rex 1.0.1 呼叫前後 client 數不變〕。
@@ -330,8 +365,21 @@ Claude 在工作、做完了、在等你。沒裝 Rex 就一次都不執行。
 - **關掉：** 偏好設定 → 更多設定 →「讀取 Rex 的 session 狀態」→ 關。正在跑的那一次會被收掉，之後一次都不執行
   （勾過的別台電腦也一起停）；
   每個 session 是從哪裡開的改成只靠父行程鏈與 session 註冊表判斷。
-- 除了掃描之外，按「跳過去」且那個 session 在 Rex 裡時，app 只用系統 API 把 Rex 叫到前面，
-  不經過 `rex`。
+#### 「跳過去」：唯一會改 Rex 畫面的指令
+
+- **什麼時候：** 只有你按提醒卡的「跳過去」，或點面板上本機 Rex session 的列。先用系統 API 把 Rex
+  叫到前面，再在背景切分頁。
+- **執行什麼**（〔讀碼〕`RexJump`、`RexJumper`），三步、每一步都帶 `--autostart=false --timeout 3s`，
+  沒有指定任何遠端 server：
+  1. 重掃一次（上面那支唯讀腳本），找出那個 session 在哪個分頁。
+  2. `client ls --json`：找掛著它的 client。app 只取 id、種類、它掛著的 session、連線方式；
+     原文短暫寫在 `rex/<隨機>/out`，讀完就刪。
+  3. `-C <client> do session.select`：切到那個分頁。**這一步不是唯讀。**
+- **只切這台 Mac 上的 Rex app**（連線方式是 `unix` 的）。掛著它的 app 沒有或不只一個、認不出是哪個
+  分頁、超過 5 秒，就停在「Rex 已在前面」，不重試。
+- **需要 Rex 的 Remote Control 開著**〔文件說 `rex skill show`〕（Rex 預設關）。沒開就被拒絕，
+  app 不改 Rex 的設定。
+- **關掉：**「讀取 Rex 的 session 狀態」關掉時只叫到前面，一次 `rex` 都不執行。
 
 ---
 
@@ -468,7 +516,7 @@ git grep -niE 'keychain|SecItem|find-generic-password' -- Sources scripts
 git grep -n 'executableURL\|launchPath' -- Sources
 
 # 它寫／刪哪些檔
-git grep -n 'write(to\|createFile\|removeItem\|replaceItem' -- Sources
+git grep -nE 'write\(to|createFile|removeItem|replaceItem|unlink\(|rename\(|O_CREAT' -- Sources
 
 # 資料層真的看到了什麼（這支會印出你自己的路徑與 session，貼出來前先看一眼）
 ~/Applications/QuotaMonster.app/Contents/MacOS/QuotaMonsterApp --dump

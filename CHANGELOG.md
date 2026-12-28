@@ -5,6 +5,33 @@
 
 ## [未發布]
 
+### ⚠️ app 開著就會讀全部的對話紀錄算用量
+
+為了算 token 用量，app 現在讀 `~/.claude/projects` 底下**所有**的 `.jsonl`（含 subagent 的），
+不只活著的 session。**沒有開關**，所以先講：
+
+- 只留時間、四種 token 數、模型、工作目錄、是不是 subagent、訊息與請求的編號；對話內容不取、不存。不連網。
+- 結果存在 `~/Library/Application Support/QuotaMonster/token-ledger/`，**裡面有專案的完整路徑**。
+  讀了什麼、存了什麼、怎麼刪，逐項列在 SECURITY.md。
+- 工單看板的資料另外存一份在 `…/QuotaMonster/board-history/`（含工單描述），保留 180 天。
+
+### 新增：主視窗（用量、工單、設定）
+
+- 一扇視窗三個分頁：用量（每天、各專案、時段、token 種類、主線與 subagent）、工單（各 session 的派工時間軸）、設定。
+  工單分頁讀工單看板（ticket-board）mod 寫的共用檔，沒裝就沒有東西可列。
+- 完整版面的面板多一段用量：今天、這 7 天、近 14 天。螢幕高度不夠時先收起它。
+- 設定多一類「用量」：專案怎麼歸類、數字的單位、在面板顯示用量。
+  「更多設定…」現在開的是主視窗的「設定」分頁。
+- 新的渲染與診斷旗標：`--render-usage`、`--render-panel-usage`、`--render-tickets`、`--render-window`、
+  `--dump-tokens`。
+
+### 新增：「跳過去」切到 Rex 的分頁
+
+- 提醒卡的「跳過去」與面板上本機 Rex session 的列，會把 Rex 叫到前面並切到那個分頁。
+  **這個指令會改 Rex 的畫面，不是唯讀**；定時的掃描仍然只讀。
+- 需要 Rex 開著 Remote Control〔文件說〕；沒開就只把 Rex 叫到前面。只切這台 Mac。
+  「讀取 Rex 的 session 狀態」關掉時也只叫到前面。
+
 ### ⚠️ app 預設會執行 `claude`，由它連到 Anthropic
 
 這一版開始，app 開著時每個帳號每 5 分鐘執行一次 `claude -p /usage`，拿官方的額度報表。
