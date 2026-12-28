@@ -44,7 +44,7 @@ struct UsageSidebar: View {
 
     private func projectRow(_ row: UsageProjectRow) -> some View {
         UsageSidebarRow(model: model, row: row, on: selected == row.scope,
-                        id: "usage.project.\(row.name)")
+                        id: "usage.project.\(row.fullName)")
     }
 
     private func idleToggle(_ count: Int) -> some View {
@@ -82,10 +82,7 @@ private struct UsageSidebarRow: View {
             model.pick(row.scope)
         } label: {
             HStack(spacing: 8) {
-                Text(verbatim: row.name)
-                    .font(.system(size: 12, weight: on ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                UsageNameStack(name: row.name, place: row.place, weight: on ? .semibold : .regular)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 UsageSparkline(bars: row.bars)
                     .fill(UsageTheme.blue.opacity(on ? 1 : 0.6))
@@ -108,8 +105,8 @@ private struct UsageSidebarRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(row.name)
-        .accessibilityLabel("\(row.name)，近 30 天 \(row.monthText) token")
+        .help(row.fullName)
+        .accessibilityLabel("\(row.fullName)，近 30 天 \(row.monthText) token")
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier(id)
     }

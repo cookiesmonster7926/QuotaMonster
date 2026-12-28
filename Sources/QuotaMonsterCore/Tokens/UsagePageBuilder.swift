@@ -13,17 +13,22 @@ extension UsageBook {
         let allRow = row(.all, "全部專案", days, dates, unit: unit)
         let rows = projects
             .filter { $0.value.days.keys.contains { $0 <= dates.today } }
-            .map { row(.project($0.key), $0.value.name, $0.value.days, dates, unit: unit) }
+            .map {
+                row(.project($0.key), $0.value.name, place: $0.value.place, $0.value.days, dates,
+                    unit: unit)
+            }
             .sorted(by: Self.precedes)
 
         // 範圍：帳裡沒有的專案退回全部。
         var chosen = UsageScope.all
         var title = allRow.name
+        var place: String?
         var series = days
         if case .project(let key) = scope, rows.contains(where: { $0.scope == scope }),
            let project = projects[key] {
             chosen = scope
             title = project.name
+            place = project.place
             series = project.days
         }
 
@@ -56,7 +61,7 @@ extension UsageBook {
         return UsagePage(
             scope: chosen,
             total: UsageTile(
-                title: title,
+                title: title, place: place,
                 value: total.map { text($0) + " token" } ?? "—", amount: total,
                 note: dates.first.map { "從 \(dates.short($0)) 有紀錄以來" } ?? "還沒有紀錄"),
             month: UsageTile(title: "近 30 天", value: text(month), amount: month,
@@ -94,11 +99,12 @@ extension UsageBook {
 
     // MARK: 左欄
 
-    private func row(_ scope: UsageScope, _ name: String, _ series: [Date: TokenDaySummary],
-                     _ dates: Days, unit: TokenUnit) -> UsageProjectRow {
+    private func row(_ scope: UsageScope, _ name: String, place: String? = nil,
+                     _ series: [Date: TokenDaySummary], _ dates: Days,
+                     unit: TokenUnit) -> UsageProjectRow {
         let month = dates.sum(series, -29...0)
         return UsageProjectRow(
-            scope: scope, name: name, month: month ?? 0,
+            scope: scope, name: name, place: place, month: month ?? 0,
             monthText: TokenFormat.count(month, unit: unit),
             total: Self.total(series, through: dates.today),
             bars: TokenBars.heights(dates.window(-29...0).map { dates.value(series, $0) }))
@@ -181,11 +187,17 @@ extension UsageBook {
         var who: [UsageShare] = []
         if scope == .all {
             let ranked = (summary?.projects ?? [:])
-                .map { (key: $0.key, name: projects[$0.key]?.name ?? "", total: $0.value.total) }
+                .map { (key: $0.key, name: projects[$0.key]?.name ?? "",
+                        place: projects[$0.key]?.place, total: $0.value.total) }
                 .filter { $0.total > 0 }
-                .sorted { $0.total != $1.total ? $0.total > $1.total : $0.name < $1.name }
+                // 名字會重複：再看上層路徑，順序才不會跟著字典的順序跑。
+                .sorted {
+                    $0.total != $1.total ? $0.total > $1.total
+                        : ($0.name, $0.place ?? "", $0.key ?? "") < ($1.name, $1.place ?? "", $1.key ?? "")
+                }
             top = ranked.prefix(5).map {
-                UsageTopProject(scope: .project($0.key), name: $0.name, total: $0.total,
+                UsageTopProject(scope: .project($0.key), name: $0.name, place: $0.place,
+                                total: $0.total,
                                 totalText: TokenFormat.count($0.total, unit: unit),
                                 fraction: Double($0.total) / Double(ranked[0].total))
             }

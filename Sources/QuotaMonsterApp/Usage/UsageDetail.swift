@@ -101,11 +101,11 @@ private struct UsageTiles: View {
             ForEach(tiles.indices, id: \.self) { index in
                 let tile = tiles[index]
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: tile.title)
+                    UsageNameLine(name: tile.title, place: tile.place)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(UsageBook.fullName(tile.title, in: tile.place))
                     Text(verbatim: tile.value)
                         .font(.system(size: 24, weight: .semibold, design: .rounded))
                         .lineLimit(1)
@@ -116,7 +116,7 @@ private struct UsageTiles: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                .help("\(tile.title)　\(tile.value)")
+                .help("\(UsageBook.fullName(tile.title, in: tile.place))　\(tile.value)")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 6)
                 .accessibilityElement(children: .combine)

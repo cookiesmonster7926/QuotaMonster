@@ -6,7 +6,8 @@ import QuotaMonsterCore
 enum UsageDemo {
 
     static let scenarios = ["all", "project", "older", "loading", "failed", "stale", "empty",
-                            "norecords", "crowded", "crowded-project"]
+                            "norecords", "crowded", "crowded-project", "samenames",
+                            "samenames-project"]
 
     static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -41,6 +42,14 @@ enum UsageDemo {
         case "crowded-project":
             show(book(crowded: true), .ready)
             pickProject(at: 0, in: model)
+        case "samenames": show(book(sameNames: true), .ready)
+        case "samenames-project":
+            show(book(sameNames: true), .ready)
+            // 長名字又撞名、上層路徑也長的那一個：頁首最擠。
+            if case .page(let page, _) = model.screen,
+               let row = page.projects.first(where: { $0.name == longName && $0.place != "code" }) {
+                model.pick(row.scope)
+            }
         default: return nil
         }
         return model
@@ -57,8 +66,12 @@ enum UsageDemo {
         UsageBook(ledger: TokenLedger(), calendar: calendar, home: home, projectID: { $0 })
     }
 
+    /// 剛好 30 個字的資料夾名。
+    private static let longName = "a-demo-folder-name-thirty-char"
+
     /// `crowded`：98 個長名字的專案、五個家族天天都有、數字很大。
-    static func book(crowded: Bool = false) -> UsageBook {
+    /// `sameNames`：一堆同名資料夾（依資料夾歸類時的樣子）與一個撞名的長名。
+    static func book(crowded: Bool = false, sameNames: Bool = false) -> UsageBook {
         var random = Random(seed: crowded ? 7 : 3)
         var ledger = TokenLedger()
         var count = 0
@@ -79,6 +92,15 @@ enum UsageDemo {
                 return ("\(home)/code/\(name)", index < 8 ? 0.9 : 0.12,
                         index < 8 ? 400 - Double(index) * 30 : 6, index < 40 ? 0 : 40 + index)
             }
+        }
+        if sameNames {
+            projects = [
+                ("code/\(longName)", 9.0), ("old-clones-kept-before-the-move/\(longName)", 8),
+                ("code/atlas/api", 7), ("sandbox-copies-kept-after-the-move/api", 6),
+                ("code/atlas/packages/web", 5), ("code/beacon/packages/web", 4),
+                ("code/atlas/src", 3), ("code/beacon/src", 2.5), ("code/comet/src", 2),
+                ("code/orchard", 4.5), ("code/harbor", 1),
+            ].map { ("\(home)/\($0.0)", 0.8, $0.1, 0) }
         }
         let families = ["claude-opus-demo", "claude-sonnet-demo", "claude-fable-demo",
                         "claude-haiku-demo", "claude-unknown-demo"]

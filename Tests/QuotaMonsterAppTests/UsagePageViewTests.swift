@@ -229,6 +229,7 @@ struct UsagePageViewTests {
             "all": "page", "project": "page", "older": "page", "loading": "preparing",
             "failed": "unavailable", "stale": "notice", "empty": "logsMissing",
             "norecords": "noRecords", "crowded": "notice", "crowded-project": "page",
+            "samenames": "page", "samenames-project": "page",
         ])
         #expect(UsageDemo.model("nope") == nil)
     }

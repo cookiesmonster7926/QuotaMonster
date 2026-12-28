@@ -115,16 +115,26 @@ struct UsageBookTests {
                    "/demo/b/x/web", F.home, "/demo/solo", "/demo/z/家目錄", ProjectResolver.temporaryID]
         let book = F.book(ids.map { F.record("2025-03-01", 1, cwd: $0) }
                           + [F.record("2025-03-01", 1, cwd: nil)])
-        #expect(book.projects["/demo/home/work/api"]?.name == "work/api")
-        #expect(book.projects["/demo/home/play/api"]?.name == "play/api")
-        #expect(book.projects["/demo/home/api"]?.name == "~/api")
-        #expect(book.projects["/demo/a/x/web"]?.name == "a/x/web")
-        #expect(book.projects["/demo/b/x/web"]?.name == "b/x/web")
-        #expect(book.projects[F.home]?.name == "家目錄")
-        #expect(book.projects["/demo/solo"]?.name == "solo")
-        #expect(book.projects["/demo/z/家目錄"]?.name == "z/家目錄")
-        #expect(book.projects[ProjectResolver.temporaryID]?.name == "暫存資料夾")
-        #expect(book.projects[String?.none]?.name == "不知道哪個專案")
+        // `name` 永遠只有資料夾名；分辨用的上層路徑放在 `place`。
+        func shown(_ key: String?) -> [String?] {
+            [book.projects[key]?.name, book.projects[key]?.place]
+        }
+        #expect(shown("/demo/home/work/api") == ["api", "work"])
+        #expect(shown("/demo/home/play/api") == ["api", "play"])
+        #expect(shown("/demo/home/api") == ["api", "~"])
+        #expect(shown("/demo/a/x/web") == ["web", "a/x"])
+        #expect(shown("/demo/b/x/web") == ["web", "b/x"])
+        #expect(shown(F.home) == ["家目錄", nil])
+        #expect(shown("/demo/solo") == ["solo", nil])
+        #expect(shown("/demo/z/家目錄") == ["家目錄", "z"])
+        #expect(shown(ProjectResolver.temporaryID) == ["暫存資料夾", nil])
+        #expect(shown(nil) == ["不知道哪個專案", nil])
+    }
+
+    @Test("完整的寫法：有上層路徑才接在後面")
+    func fullName() {
+        #expect(UsageBook.fullName("api", in: "work") == "api，在 work")
+        #expect(UsageBook.fullName("solo", in: nil) == "solo")
     }
 
     @Test("空帳本")

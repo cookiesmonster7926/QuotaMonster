@@ -4,9 +4,16 @@ import Foundation
 public struct UsageBook: Sendable {
 
     public struct Project: Sendable {
-        /// 畫面上的名字（同名的已經分辨過）。
+        /// 資料夾名，永遠不帶上一層。
         public let name: String
+        /// 撞名時分辨得出來的最短上層路徑；不撞名是 nil。
+        public let place: String?
         public let days: [Date: TokenDaySummary]
+    }
+
+    /// 停留說明與朗讀用的完整寫法。
+    public static func fullName(_ name: String, in place: String?) -> String {
+        place.map { "\(name)，在 \($0)" } ?? name
     }
 
     /// 建的時候用的曆法；切日與小時照它的時區。算頁面用同一個，
@@ -66,7 +73,7 @@ public struct UsageBook: Sendable {
                 totals[day, default: TokenLedger.Accumulator()].merge(sum)
                 shares[day, default: [:]][key] = sum.counts
             }
-            projects[key] = Project(name: names[slot], days: days)
+            projects[key] = Project(name: names[slot].name, place: names[slot].place, days: days)
         }
         self.projects = projects
         days = Dictionary(uniqueKeysWithValues: totals.map { day, sum in
@@ -74,9 +81,9 @@ public struct UsageBook: Sendable {
         })
     }
 
-    /// 顯示名，順序同 `keys`。平常是資料夾名；撞名的往上多帶一層、再一層，直到分得出來。
-    /// 家目錄那一層寫 `~`，不寫使用者的帳號名。
-    private static func names(_ keys: [String?], home: String) -> [String] {
+    /// 顯示名，順序同 `keys`。`name` 是資料夾名；撞名的往上多帶一層、再一層，直到分得出來，
+    /// 帶上的那幾層放在 `place`。家目錄那一層寫 `~`，不寫使用者的帳號名。
+    private static func names(_ keys: [String?], home: String) -> [(name: String, place: String?)] {
         let resolver = ProjectResolver(home: home)
         var root = home
         while root.count > 1, root.hasSuffix("/") { root.removeLast() }
@@ -113,7 +120,12 @@ public struct UsageBook: Sendable {
                 names[i] = mine.suffix(depth[i]).joined(separator: "/")
                 changed = true
             }
-            if !changed { return names }
+            if !changed { break }
+        }
+        return keys.indices.map { i in
+            guard let mine = parts[i], depth[i] > 1 else { return (names[i], nil) }
+            return (String(mine[mine.count - 1]),
+                    mine.suffix(depth[i]).dropLast().joined(separator: "/"))
         }
     }
 }

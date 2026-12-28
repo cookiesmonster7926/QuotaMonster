@@ -59,9 +59,7 @@ struct UsageDayCardView: View {
         } label: {
             VStack(spacing: 3) {
                 HStack {
-                    Text(verbatim: top.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    UsageNameLine(name: top.name, place: top.place)
                     Spacer(minLength: 8)
                     Text(verbatim: top.totalText)
                         .monospacedDigit()
@@ -79,8 +77,8 @@ struct UsageDayCardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("\(top.name)　\(top.totalText) token（點了看這個專案）")
-        .accessibilityLabel("\(top.name)，\(top.totalText) token")
-        .accessibilityIdentifier("usage.top.\(top.name)")
+        .help("\(top.fullName)　\(top.totalText) token（點了看這個專案）")
+        .accessibilityLabel("\(top.fullName)，\(top.totalText) token")
+        .accessibilityIdentifier("usage.top.\(top.fullName)")
     }
 }

@@ -14,6 +14,8 @@ public enum UsageScope: Hashable, Sendable {
 public struct UsageTile: Equatable, Sendable {
     /// 第一格是範圍名稱（「全部專案」或專案名）。
     public let title: String
+    /// 只有第一格在看撞名的專案時有。
+    public var place: String? = nil
     /// 大字。第一格帶「 token」。
     public let value: String
     /// `value` 背後的數字；nil ＝ 不知道。
@@ -26,6 +28,8 @@ public struct UsageTile: Equatable, Sendable {
 public struct UsageProjectRow: Equatable, Sendable {
     public let scope: UsageScope
     public let name: String
+    public var place: String? = nil
+    public var fullName: String { UsageBook.fullName(name, in: place) }
     /// 近 30 天。
     public let month: Int
     public let monthText: String
@@ -118,6 +122,8 @@ public struct UsageHours: Equatable, Sendable {
 public struct UsageTopProject: Equatable, Sendable {
     public let scope: UsageScope
     public let name: String
+    public var place: String? = nil
+    public var fullName: String { UsageBook.fullName(name, in: place) }
     public let total: Int
     public let totalText: String
     /// 0…1，相對第一名。
