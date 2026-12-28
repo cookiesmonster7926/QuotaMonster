@@ -101,9 +101,10 @@ jobs:
         run: bash scripts/test_install_statusline_tee.sh
 
       # ⚠️ 一律走 scripts/test.sh，不可以直接 swift test（見 docs/quotamonster.md 規矩 27）。
+      # test_ci.sh 就是 test.sh 加一個看門狗：卡住時印出停在哪一行，再判失敗。
       - name: swift test（經 scripts/test.sh）
         if: ${{ !cancelled() }}
-        run: bash scripts/test.sh
+        run: bash scripts/test_ci.sh
 
       # 〔實測 2026-09-21〕debug 過不代表 release 過：release 是另一套最佳化與
       # 另一組 warning。兩種工具鏈下的 release build 都在開發機上跑過，都 Build complete。
