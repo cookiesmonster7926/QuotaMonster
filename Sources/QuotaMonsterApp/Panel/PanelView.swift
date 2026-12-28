@@ -33,6 +33,9 @@ struct PanelView: View {
     /// 按了用量段。收面板與開視窗同樣交給注入端。
     var openUsage: (() -> Void)?
 
+    /// 按了清單上本機的一列。nil ＝ 沒接上，列按不了。
+    var jump: SessionJump?
+
     /// 使用者按了版面切換鍵，或展開／收合了閒置區 —— 面板高度變了。
     ///
     /// ⚠️ **注入端要在下一跳重新指派 `popover.contentSize`。**
@@ -99,6 +102,7 @@ struct PanelView: View {
             footer
         }
         .frame(width: width)
+        .environment(\.sessionJump, jump)
         // ⚠️ `.task` 掛在最外層，不是掛在某一個版面上 ——
         // 掛在裡面的話切換版面會重跑一次，而且簡易頁會用上一次抓到的數字開場。
         .task { store.refresh() }

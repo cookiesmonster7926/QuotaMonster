@@ -104,9 +104,8 @@ struct PanelCaptionTests {
         #expect(PanelCaption.tickets(.init(done: 9, total: 10, running: 2))
                 == "工單 9／10 · 2 張在跑")
         #expect(PanelCaption.tickets(.init(done: 9, total: 10, running: nil)) == "工單 9／10")
-        // 0 是知道的數字。
-        #expect(PanelCaption.tickets(.init(done: 10, total: 10, running: 0))
-                == "工單 10／10 · 0 張在跑")
+        // 沒有在跑的也不寫「0 張在跑」，跟工單頁一致。
+        #expect(PanelCaption.tickets(.init(done: 10, total: 10, running: 0)) == "工單 10／10")
     }
 
     @Test("展開與收合的字樣")

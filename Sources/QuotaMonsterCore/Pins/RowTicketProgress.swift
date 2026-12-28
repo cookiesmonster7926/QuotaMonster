@@ -1,6 +1,6 @@
 /// 一個 session 的工單進度。整個 nil ＝ 那一行不畫。
 ///
-/// 目前沒有資料來源；欄位先留著，列的高度估算要靠它判斷有沒有那一行。
+/// 本機的 session 由 `PanelTickets.progress` 給；列的高度估算靠它判斷有沒有那一行。
 public struct RowTicketProgress: Equatable, Sendable {
     /// 完成幾張。
     public let done: Int

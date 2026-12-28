@@ -127,6 +127,8 @@ struct SessionRow: View {
         .background(RoundedRectangle(cornerRadius: 7).fill(.quaternary.opacity(0.35)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .modifier(RowJumpArea(pid: session.session.pid, rowID: session.session.sessionId,
+                              corner: 7))
     }
 
     private var header: some View {

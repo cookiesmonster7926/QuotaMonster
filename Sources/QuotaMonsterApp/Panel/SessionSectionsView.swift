@@ -473,6 +473,7 @@ struct CompactSessionRow: View {
         .overlayPreferenceValue(CompactYield.self) { yieldedNote($0) }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .modifier(RowJumpArea(pid: item.session.session.pid, rowID: item.id, corner: 5))
     }
 
     private func noteText(_ note: String) -> some View {

@@ -74,10 +74,11 @@ public enum PanelCaption {
         return shown?.kind == .look ? shown?.text : nil
     }
 
-    /// 工單進度那一行。在跑幾張不知道就只寫前半。
+    /// 工單進度那一行。沒有在跑的、或不知道有幾張在跑，就只寫前半（工單頁也是 0 就不寫）。
     public static func tickets(_ progress: RowTicketProgress) -> String {
         let done = "工單 \(progress.done)／\(progress.total)"
-        return progress.running.map { "\(done) · \($0) 張在跑" } ?? done
+        guard let running = progress.running, running > 0 else { return done }
+        return "\(done) · \(running) 張在跑"
     }
 
     /// 「可以看・閒置」那一行與執行中那一行的展開字樣。
