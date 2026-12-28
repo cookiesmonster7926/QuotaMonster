@@ -380,8 +380,8 @@ public enum PanelListLayout {
     /// 閒置展開後的精簡列（不含摘要列）。
     public static func idleList(rows: Int) -> Block {
         guard rows > 0 else { return .none }
-        let bottoms = (0..<rows).map {
-            CGFloat($0 + 1) * compactRow + CGFloat($0) * compactSpacing
+        let bottoms = (0..<rows).map { (i: Int) -> CGFloat in
+            CGFloat(i + 1) * compactRow + CGFloat(i) * compactSpacing
         }
         return Block(header: 0, rowBottoms: bottoms, padding: bottomPadding,
                      shown: min(rows, visibleIdleRows))

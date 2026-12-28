@@ -168,10 +168,15 @@ enum TicketsDemo {
         ])
 
     private static let unknown = Session(
-        id: "demo-unknown", project: "delta-notes", branch: "main", tickets: (1...9).map { i in
-            Ticket(name: "舊紀錄第 \(i) 張", ago: 1700 - Double(i * i) * 2.5, minutes: nil,
-                   calls: i == 4 ? 88 : 11 + i, tokens: 40_000 + i * 9_300)
-        }, isLive: false, age: 90_000)
+        id: "demo-unknown", project: "delta-notes", branch: "main",
+        tickets: (1...9).map(unknownTicket), isLive: false, age: 90_000)
+
+    private static func unknownTicket(_ i: Int) -> Ticket {
+        let ago: Double = 1700 - Double(i * i) * 2.5
+        let calls: Int = i == 4 ? 88 : 11 + i
+        let tokens: Int = 40_000 + i * 9_300
+        return Ticket(name: "舊紀錄第 \(i) 張", ago: ago, minutes: nil, calls: calls, tokens: tokens)
+    }
 
     private static let many = Session(
         id: "demo-many", project: "epsilon-very-long-project-name-for-layout-check",

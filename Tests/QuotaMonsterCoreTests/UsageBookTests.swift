@@ -106,7 +106,8 @@ struct UsageBookTests {
         }
         #expect(asked.sorted() == [F.alpha, F.alpha + "/sub", F.beta])
         let alpha = try #require(book.projects[F.alpha])
-        #expect(alpha.days.values.reduce(0) { $0 + $1.counts.output } == 2 * (5 + 13 + 19))
+        let output: Int = alpha.days.values.map(\.counts.output).reduce(0, +)
+        #expect(output == 74)
     }
 
     @Test("顯示名：固定的三類，同名的加上一層一層的資料夾名到分得出來")

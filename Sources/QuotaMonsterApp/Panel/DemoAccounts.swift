@@ -27,20 +27,22 @@ enum DemoAccounts {
 
     /// 預設帳號沒有 5 小時窗口；第二個三列都有、用得最兇；第三個沒有分模型、讀數舊 12 分鐘。
     static func specs(_ count: Int, now: Date) -> [Spec] {
-        let week: TimeInterval = 3 * 86400, five: TimeInterval = 2 * 3600 + 14 * 60 + 30
-        let all = [
+        let day: TimeInterval = 86400
+        let week: TimeInterval = 3 * day
+        let five: TimeInterval = 8070, longFive: TimeInterval = 16890  // 2:14:30、4:41:30
+        let all: [Spec] = [
             Spec(folder: nil, plan: "Ultra", rows: [
                 row(.sevenDay, 20, resetsIn: week, now: now),
                 row(.scoped(name: "Fable"), 8, resetsIn: week, now: now),
             ]),
             Spec(folder: ".claude-acct-b", plan: "Max", rows: [
                 row(.fiveHour, 62, resetsIn: five, now: now),
-                row(.sevenDay, 41, resetsIn: week + 86400, now: now),
-                row(.scoped(name: "Fable"), 77, resetsIn: week + 86400, now: now),
+                row(.sevenDay, 41, resetsIn: week + day, now: now),
+                row(.scoped(name: "Fable"), 77, resetsIn: week + day, now: now),
             ]),
-            Spec(folder: ".claude-acct-c", plan: "Pro", age: 12 * 60, rows: [
-                row(.fiveHour, 4, resetsIn: 4 * 3600 + 41 * 60 + 30, now: now),
-                row(.sevenDay, 11, resetsIn: week - 86400, now: now),
+            Spec(folder: ".claude-acct-c", plan: "Pro", age: 720, rows: [
+                row(.fiveHour, 4, resetsIn: longFive, now: now),
+                row(.sevenDay, 11, resetsIn: week - day, now: now),
             ]),
         ]
         return Array(all.prefix(count))
@@ -55,8 +57,8 @@ enum DemoAccounts {
         // 清單一個一個加長：沒問過的永遠排在問過的前面，所以這一輪問到的就是新加的那個。
         // `failure` 是那次成功到期後又問了一次而失敗；只支援一個帳號帶它，所以排最前面問。
         var listed: [String] = []
-        let pairs = zip(accounts, specs).filter { $0.1.failure != nil }
-            + zip(accounts, specs).filter { $0.1.failure == nil }
+        let all: [(ClaudeAccount, Spec)] = Array(zip(accounts, specs))
+        let pairs = all.filter { $0.1.failure != nil } + all.filter { $0.1.failure == nil }
         for (account, spec) in pairs {
             listed.append(account.id)
             let asked = now.addingTimeInterval(-spec.age)
