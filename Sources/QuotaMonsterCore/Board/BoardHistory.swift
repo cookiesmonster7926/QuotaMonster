@@ -117,9 +117,16 @@ public struct BoardHistory: Sendable {
         }
         guard let data = merged.encoded() else { return .failed }
         do {
+            // 裡面有工單描述：只有自己能讀。資料夾先收緊，檔案寫好的那一瞬間別人也進不來。
+            // 只拿掉別人的權限，不替自己加：使用者設成唯讀的照樣寫不進去。
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let mode = try fm.attributesOfItem(atPath: directory.path)[.posixPermissions] as? Int,
+               mode & 0o077 != 0 {
+                try fm.setAttributes([.posixPermissions: mode & 0o700], ofItemAtPath: directory.path)
+            }
             if setAside { try fm.moveItem(at: url, to: asideURL(for: url)) }
             try data.write(to: url, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
             return .failed
         }

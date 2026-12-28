@@ -55,6 +55,17 @@ macOS 選單列 app（Swift 6 / AppKit / SwiftPM），看 Claude Code 的額度�
   **所有決策都在這裡**，因為只有這裡有測試 target。
 - `Sources/QuotaMonsterApp/` —— AppKit / SwiftUI。**只有路由與繪圖，不可以有決策。**
 
+主視窗與它的資料（讀什麼、存什麼見 `.github/SECURITY.md` 第 1、2 節）：
+
+| 要找的 | 在哪 |
+|---|---|
+| 用量：掃紀錄檔、去重帳本、存檔、專案歸類、頁面資料 | `QuotaMonsterCore/Tokens/`（入口 `TokenUsageUpdater`、`ProjectMemory`、`UsageBook`） |
+| 工單：讀看板 mod 的共用檔、派工紀錄、頁面資料 | `QuotaMonsterCore/Board/`（`BoardHistory`、`BoardPage`） |
+| 定期更新的兩個監看器 | `QuotaMonsterApp/App/UsageLedgerMonitor`、`BoardMonitor`、`MonitorCadence` |
+| 主視窗與接線 | `QuotaMonsterApp/Window/`（`MainShell`、`MainFeeds`、`MainWindow`） |
+| 用量頁、工單頁、面板用量段 | `QuotaMonsterApp/Usage/`、`Tickets/`、`Panel/PanelUsage*` |
+| 「跳過去」切 Rex 分頁（唯一會改 Rex 畫面的指令） | 判斷 `QuotaMonsterCore/Rex/RexJump`，執行 `QuotaMonsterApp/Alert/RexJumper` |
+
 ## 怎麼建、怎麼跑、怎麼驗
 
 ```bash
@@ -863,7 +874,7 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 
 - **為什麼**：要指定分頁需要 Accessibility + Screen Recording 兩個授權（〔實測〕`AXIsProcessTrusted() == false`、AX 回 `kAXErrorAPIDisabled (-25211)`；螢幕上 20 個視窗，`kCGWindowName` 拿得到 **0 個**），而〔實測〕三個真實 session 有**兩個根本沒有 tty** —— 三個授權提示換一個在三分之二場合仍然無效的功能。改成在面板上顯示 session 自己的名字（`usage-c9`），讓使用者知道找哪個分頁。這是**寫下來的拒絕，不是待辦**。
 - **證據**：OwningApplicationResolver.swift:5-15；docs/build-log.md:930、1552-1556
-- **Rex 的註記**：Rex 的 pane 底下是 `claude → shell → login → rex（server）`，沒有一層是 GUI app，沿父行程鏈找會落空。所以來源判成 Rex 的 session 直接啟用 `com.superlogical.rex`（`SessionOrigin.activationBundleId`；不需要授權）—— **至少會把 Rex 叫到前面**。上面「到不了分頁」的兩個理由在 Rex 裡不成立（定位用 pid → block id，切換有指令可下，但要使用者開 Remote Control），技術上可行〔讀碼＋文件說〕，**還沒做**。啟用 Rex 這一步只有單元測試與讀碼，沒有實際按過〔未驗證〕。
+- **Rex 的註記**：Rex 的 pane 底下是 `claude → shell → login → rex（server）`，沒有一層是 GUI app，沿父行程鏈找會落空。所以來源判成 Rex 的 session 直接啟用 `com.superlogical.rex`（`SessionOrigin.activationBundleId`；不需要授權）—— **至少會把 Rex 叫到前面**。上面「到不了分頁」的兩個理由在 Rex 裡不成立（定位用 pid → block id，切換有指令可下，但要使用者開 Remote Control），所以 **Rex 是這條拒絕的例外**：`RexJump`／`RexJumper` 先把 Rex 叫到前面，再在背景切到那個分頁，只切本機。同一組指令對真的 Rex 切過去再切回來過〔實測〕；從提醒卡按下去的整條路還沒走過〔未驗證〕。
 
 **5. 完成訊號不出聲（mockup 寫的 `Purr` 音效不做）；「未讀」的第二個鐘不做（勾一直等到你打開面板、顯示「58 分前完成」）。**
 
@@ -1354,7 +1365,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | `--dump` | 資料層看到的真實世界（兩個額度來源怎麼挑、session、agent 樹、歷史、展望與拒絕理由）。每列 session 標來源（Rex／herdr／App／終端機／來源不明），Rex 對得上的加 pane 狀態，最後一行各來源個數。每列另標回覆第一行的種類（`decide`／`look`／`noNeed`／`—`，**不印文字**），`TurnHeadline.shown` 藏掉的註明「忙碌中，不畫」（字樣是舊的：之後又動過的也算在裡面），再加一行各種類個數。⚠️ 會執行兩次本機的 `rex`（唯讀掃描，同 `--probe-rex`；以及 `rex hosts` 主機清單）；掃不到會印原因。尊重「讀取 Rex 的 session 狀態」偏好：關掉時不執行 `rex`、印「Rex 掃描已在偏好設定關閉」。另印每台電腦一行（**不連任何別台電腦**、不印遠端標題）與每個帳號的列、來源、年齡、每列 session 算在哪個帳號；**不執行 `claude`**，所以沒有分模型列 | 任何 UI 的事；額度報表拿不拿得到（那是 `--render-panel --with-usage-report`）；別台電腦連不連得上；app 裡 3 秒一拍的排程、沒掃到時的沿用與降級（一次性行程沒有上一拍） |
 | `--render <dir> --dark` | 選單列圖示每個狀態長什麼樣（1x / 2x / 8x） | 它在真的選單列上會不會被別的項目擠掉 |
 | `--render-panel <f> --dark` | 面板剛打開（清單捲在最上面、照螢幕高度夾過）長什麼樣、自然高度幾 pt；整份清單另外輸出 `panel-rows.png`，並印出清單的估算高度與實際高度 | 捲動與按鈕按不按得到、`Menu` 之類離屏會壞的元件 |
-| `--render-panel … --demo-sections mixed\|expanded\|calm\|crowded\|finished\|arrived\|arrived-empty` | 「需要你／執行中／閒置」三區在各種情境下的版面（**合成**的 session，但經真的 `PanelSections` 與出貨的 view，會印出來說明）。`finished` 是剛完成的列；`arrived`／`arrived-empty` 模擬面板開著時有人開始等你（「＋N 個剛出現」）。加 `--visible-height <n>` 假裝螢幕可用高度是 n，看矮螢幕怎麼分高度 | 真的 session 會分到哪一區 —— 那要不帶 demo 跑；捲動時「還有 N 個在下面」的 N 會不會跟著變 |
+| `--render-panel … --demo-sections mixed\|expanded\|calm\|crowded\|finished\|arrived\|arrived-empty\|look\|running\|pinned\|pinned-five\|pinned-tall\|pinned-idle` | 「需要你／執行中／閒置」三區在各種情境下的版面（**合成**的 session，但經真的 `PanelSections` 與出貨的 view，會印出來說明）。`finished` 是剛完成的列；`arrived`／`arrived-empty` 模擬面板開著時有人開始等你（「＋N 個剛出現」）。加 `--visible-height <n>` 假裝螢幕可用高度是 n，看矮螢幕怎麼分高度 | 真的 session 會分到哪一區 —— 那要不帶 demo 跑；捲動時「還有 N 個在下面」的 N 會不會跟著變 |
 | `--render-panel … --panel simple\|full` | 兩種版面各自長什麼樣（**只覆寫記憶體，不碰偏好檔**）。⚠️ 簡易版面沒有 session 清單，所以它**不**另外渲染 `panel-rows.png` | 切換那一下順不順 —— 那要 `--probe-panel-switch` |
 | `--probe-update [--as <版本>]` | 更新檢查那條路通不通、現在會說什麼。⚠️ **會真的連網**（使用者主動下的指令，與偏好無關）。`--as 0.0.1` 假裝自己是舊版，用來驗「有新版」那條路 | 面板那一條畫得對不對 —— 那是 `--render-panel --demo-update` |
 | `--render-panel … --demo-update` / `--demo-outage` | 「有新版」與「一直問不到」兩條的版面（**合成**的，會印出來說明） | 真的檢查會不會成功 |
@@ -1379,6 +1390,12 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
 | `--probe-panel-clamp [--tall\|--normal\|--grow]` | 內容比螢幕高時，popover 視窗的頂緣／底緣在不在螢幕裡（規矩 27）。走**跟點圖示同一條**展開路徑；版面強制成完整版（只改記憶體）；session 全部是**合成**的、額度與歷史是這台機器的（會印出來）。`--grow` 是開著的時候從矮換成超高。在螢幕裡 exit 0、超出 exit 1、**量不到 exit 2**（沒有螢幕、沒有 window、按鈕位置量不到、沒造出比螢幕高的內容）。⚠️ 會在螢幕上開一個 popover 約 3 秒 | 夾住之後清單捲起來好不好看 —— 這台沒有螢幕錄製權限，要使用者截圖 |
 | `--render-prefs <f> --dark` | 偏好設定小視窗的版面與深色配色（scale 2） | 它在真的視窗裡拿不拿得到鍵盤焦點 |
 | `--render-settings <f> [--size 寬x高]` | 「更多設定…」那一頁的版面（一律深色）；可搭 `--demo-accounts`、`--demo-machines` | 視窗有沒有到最前面、暱稱欄打不打得進字 |
+| `--render-usage <f> [情境] [--size 寬x高]` | 用量頁的版面（**合成**資料；情境見 `UsageDemo.scenarios`） | 真資料的數字對不對（那是 `--dump-tokens`） |
+| `--render-panel-usage <f> [情境] [--unit wanYi\|kmb]` | 面板用量段每種狀態的版面（**合成**；不給情境是總表） | 面板放不放得下這一段（那是 `--render-panel … --demo-usage <情境>`） |
+| `--render-tickets <f> [--scenario <情境>] [--size 寬x高]` | 工單頁的版面（**合成**的看板資料） | 真的看板檔讀不讀得到 |
+| `--render-window <f> --tab usage\|tickets\|settings [--home <夾>] [--store <夾>] [--memory]` | 整扇主視窗走出貨的接線畫出來。⚠️ 沒給 `--home` 就讀**這台機器的真資料**（圖裡有專案名與工單描述）；視窗不上螢幕，帳本與看板檔複本放暫存資料夾 | 視窗拿不拿得到焦點、停留與點擊 |
+| `--render-panel … --demo-usage off\|<情境>` | 面板裡的用量段（**合成**），以及高度不夠時有沒有先收起它 | 監看器的節奏 |
+| `--dump-tokens [--store <夾>] [--projects <夾>] [--projects-summary]` | 跑一次用量帳本更新，只印每天的 token 數與計數。沒給 `--store` 寫暫存資料夾、結束就刪 | 畫面對不對 |
 | `--probe-login` | 開機自動啟動的真實狀態（bundle 路徑、原始 rawValue、對應到哪一格、按下去會做什麼）。加 `--register` / `--unregister` 會**真的動手**並印出前後狀態 | 下次登入到底會不會起來 —— 那要真的登出才知道 |
 
 **三條使用規矩：**
@@ -1666,7 +1683,7 @@ IDE 把開著的檔案塞在同一則訊息前面（`<ide_opened_file>` 區塊�
   所以手動靜音是唯一的防線。
 - **osascript 的署名永遠是「指令碼編輯器」**，而且**偵測不到**使用者有沒有在
   系統設定裡把它關掉。自建 applet 實測回 `-10814`，一則都送不出。
-- **「跳過去」只到 app 層級，到不了分頁**（見第二節的拒絕 4）。
+- **「跳過去」除了 Rex 以外只到 app 層級，到不了分頁**（見第二節的拒絕 4）。
 - **VS Code 外掛的 session 對額度數字沒有任何貢獻**（規矩 36）。
   〔實測 2026-09-22〕它不呼叫 `statusLine` 命令，所以永遠沒有 payload ——
   沒有 ctx 細條；額度靠規矩 33 的報表那一個來源，報表關掉的話

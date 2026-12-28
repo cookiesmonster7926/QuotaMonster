@@ -312,7 +312,7 @@ struct SettingsPage: View {
         }
         // ⚠️ 預設開（沒勾別台電腦時只問本機的 Rex，沒裝 Rex 的人一次都不會執行到）。
         onOff("readsRexStatus", "讀取 Rex 的 session 狀態",
-              "裝了 Rex 的話每 3 秒左右用唯讀指令問一次本機的 Rex；只有上面勾了的電腦才會連過去。關掉就一次都不執行",
+              "裝了 Rex 的話每 3 秒左右用唯讀指令問一次本機的 Rex，按「跳過去」時會切它的分頁；只有上面勾了的電腦才會連過去。關掉就一次都不執行",
               store.readsRexStatus) { store.setReadsRexStatus($0) }
         // ⚠️ 預設關：打開之後 app 會定期執行 herdr，herdr 再經使用者自己的 SSH 連出去。
         onOff("showsRemoteSessions", "顯示 herdr 連著的遠端機器",

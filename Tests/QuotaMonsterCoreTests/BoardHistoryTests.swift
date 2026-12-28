@@ -29,6 +29,22 @@ struct BoardHistoryTests {
         #expect(h.save(s) == .unchanged(s))
     }
 
+    @Test("裡面有工單描述：資料夾與檔案只有自己能讀；原本比較寬的存下一次就收緊")
+    func privateToTheUser() throws {
+        func mode(_ url: URL) throws -> Int? {
+            try fm.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        }
+        let (h, file) = try make()
+        _ = h.save(F.session(at: F.nowMs, tickets: [F.ticket("t", ["calls": 1])]))
+        #expect(try mode(h.directory) == 0o700)
+        #expect(try mode(file) == 0o600)
+        try chmod(h.directory, 0o755)
+        try chmod(file, 0o644)
+        _ = h.save(F.session(at: F.nowMs + 1000, tickets: [F.ticket("t", ["calls": 2])]))
+        #expect(try mode(h.directory) == 0o700)
+        #expect(try mode(file) == 0o600)
+    }
+
     @Test("舊紀錄裡有、新檔裡沒有的工單要留著；同 id 以 at 較大的為準")
     func keepsDroppedTickets() throws {
         let (h, _) = try make()
