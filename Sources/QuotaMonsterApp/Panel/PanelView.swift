@@ -426,7 +426,8 @@ struct PanelView: View {
 
     func simpleContent(_ model: SessionListModel) -> some View {
         SimplePanelBody(store: store, onDark: onDark, counts: model.current,
-                        listState: listState, select: feature)
+                        listState: listState, pins: model.pins, refusal: model.refusal,
+                        act: act, select: feature)
     }
 
     /// 展開／收合清單上的一區。面板高度跟著變，所以要叫注入端重算。
