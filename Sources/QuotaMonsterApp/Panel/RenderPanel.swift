@@ -166,14 +166,18 @@ enum RenderPanel {
             listState.synthetic = items
             listState.showDemoPins(state, now: store.lastRefresh)
             listState.expanded = DemoSections.expansion(state)
+            // 簡易版面沒有清單，只看得到釘選；沒指定 `--panel simple` 就強制完整版。
+            let simple = arguments.firstIndex(of: "--panel").map {
+                arguments.count > $0 + 1 && arguments[$0 + 1] == PanelStyle.simple.rawValue
+            } ?? false
             var p = store.preferences
-            p.panelStyle = .full                        // 簡易版面沒有清單
+            p.panelStyle = simple ? .simple : .full
             store.setPreferences(p, persist: false)
             // ⚠️ 與 `--demo-quota` 併用時，「額度區是這台機器的」就不成立了。
             let quotaNote = syntheticQuota ? "額度區見上一行" : "額度區仍是這台機器的"
             FileHandle.standardError.write(Data(
                 ("⚠️ session 清單（\(state)）是**合成**的：名稱、專案、headline、來源、ctx 都是編的；"
-                 + "\(quotaNote)；版面強制完整版\n").utf8))
+                 + "\(quotaNote)；版面\(simple ? "照指定的簡易版" : "強制完整版")\n").utf8))
         }
 
         // `--demo-refuse`：在合成清單上按一顆沒釘的圖釘；釘滿時區標旁就寫拒絕的字。

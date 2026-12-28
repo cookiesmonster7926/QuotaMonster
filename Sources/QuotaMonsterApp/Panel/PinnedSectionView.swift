@@ -92,6 +92,45 @@ struct PinnedSection: View {
     }
 }
 
+/// 簡易版面上的釘選區。
+struct SimplePinnedBlock: View {
+    /// 跟上面分隔線的距離；下面的留白是 `PinFit` 自己的 `pinBottom`。
+    static let top: CGFloat = 10
+
+    let entries: [PinEntry]
+    let refusal: PinRefusal?
+    let now: Date
+    let contextThresholds: ContextThresholds
+    let act: (PinAction) -> Void
+
+    var body: some View {
+        WholePinRows(count: entries.count) {
+            PinnedSection(entries: entries, refusal: refusal, now: now,
+                          contextThresholds: contextThresholds, act: act)
+        }
+        .padding(.top, Self.top)
+    }
+}
+
+/// 釘選區給多高就收到整列（`PinFit`），用不到的還回去。問理想高度時是全部露出。
+/// 完整版面由 `SessionListsStack` 分高度，用不到這個。
+private struct WholePinRows: Layout {
+    let count: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
+                      cache: inout ()) -> CGSize {
+        let fit = PanelListLayout.PinFit.fitting(count, into: proposal.height ?? .infinity)
+        return CGSize(width: proposal.width ?? 0, height: fit.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+                       subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width,
+                                                         height: bounds.height))
+    }
+}
+
 /// 區標、露出的那幾列、收掉幾個。各段高度照 `PinFit.height` 的算式。
 struct PinnedSectionContent: View {
     let entries: [PinEntry]

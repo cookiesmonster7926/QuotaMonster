@@ -9,6 +9,7 @@ import QuotaMonsterCore
 /// ### 它回答哪一個問題
 /// 「我還有多少額度」。完整版回答的是「每一個 session 現在怎麼了」——
 /// 兩者不是同一頁的兩種皮，所以這裡**不放** session 逐列、每日圖表、分模型第三欄。
+/// 例外是使用者自己釘的那幾個（沒釘就不畫）。
 ///
 /// ### ⚠️ 有人在等你的時候，兩條額度弧會消失
 /// 那不是這個檔案的設計，是 `GlyphRenderer` 今天的行為：`isAlerting` 時直接分流到
@@ -24,6 +25,11 @@ struct SimplePanelBody: View {
     let counts: PanelSections
     /// 大欄是哪個帳號，與完整版面同一份。
     let listState: PanelListState
+    /// 釘選與被拒絕的原因，與完整版面同一份（`SessionListModel`）。
+    let pins: [PinEntry]
+    let refusal: PinRefusal?
+    /// 按了圖釘或「先放著」。沒有預設值：漏接的話按鈕是死的。
+    let act: (PinAction) -> Void
     let select: (String) -> Void
 
     /// 標記畫多大。⚠️ 這是版面常數不是門檻 —— 它唯一的影響是好不好看。
@@ -107,6 +113,16 @@ struct SimplePanelBody: View {
             activity
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16).padding(.vertical, 11)
+
+            // 釘選在 session 數字下面。沒有釘選時這裡什麼都沒有。
+            if !pins.isEmpty {
+                Divider().opacity(0.5)
+                SimplePinnedBlock(entries: pins, refusal: refusal, now: store.lastRefresh,
+                                  contextThresholds: store.contextThresholds, act: act)
+                    // ⚠️ 不可以拿掉。沒有它，有釘選時上面的讀數欄會分不到理想高度、被壓扁
+                    // （註腳的 `minimumScaleFactor` 讓它縮得下去）。要讓的是釘選區。
+                    .layoutPriority(-1)
+            }
             // 讀不到的電腦，與完整版面同一份。沒事時什麼都不畫、不佔高度。
             MachineLines(lines: MachineLine.lines(store.machineBoard, herdr: store.remoteView))
         }
