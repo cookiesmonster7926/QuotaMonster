@@ -124,7 +124,24 @@ final class DataStore {
 
     /// `pins.json` 在、卻讀不到的期間按過的動作；nil ＝ 沒有這回事。
     /// ⚠️ 非 nil 時不可以存檔：畫面上那一份不是存下來的那一份。
-    @ObservationIgnored private var heldPinActions: [PinAction]?
+    @ObservationIgnored private var heldPinActions: [HeldPinAction]?
+    /// `process` 只有取消有：按的當下從畫面上查到的，重放時編號可能對不到。
+    private typealias HeldPinAction = (action: PinAction, process: ProcessIdentity?)
+
+    /// 上一次沒存進去，每拍重存到成功。記憶體那份是完整的，整份存就好。
+    /// ⚠️ 只由 `savePins` 改，而它只在讀到內容之後才被呼叫。
+    @ObservationIgnored private var hasUnsavedPins = false
+
+    private func savePins() {
+        hasUnsavedPins = !PinStore.save(pinBoard, to: pinsFile)
+    }
+
+    private func apply(_ action: PinAction, process: ProcessIdentity?,
+                       to board: inout PinBoard) -> PinRefusal? {
+        guard case .unpin(let id) = action else { return board.perform(action) }
+        board.unpin(id, process: process, live: Set(localSessions.map(\.session.sessionId)))
+        return nil
+    }
 
     /// 讀不到就之後每拍再試；讀到了，把期間按過的套在讀到的那份上。
     private func loadPins() {
@@ -135,30 +152,34 @@ final class DataStore {
         }
         var board = stored.board
         let held = heldPinActions ?? []
-        for action in held { _ = board.perform(action) }
+        for item in held { _ = apply(item.action, process: item.process, to: &board) }
         heldPinActions = nil
         pinBoard = board
-        if !held.isEmpty { PinStore.save(board, to: pinsFile) }
+        if !held.isEmpty { savePins() }
     }
 
-    /// 按圖釘、取消、先放著。立刻改、立刻存；存不進去畫面照樣是按了的樣子。
+    /// 按圖釘、取消、先放著。立刻改、立刻存；存不進去畫面照樣是按了的樣子，之後補存。
     func perform(_ action: PinAction) -> PinRefusal? {
+        // 要在重讀之前查：讀回來的那份可能還是 `/clear` 之前的編號。
+        var process: ProcessIdentity?
+        if case .unpin(let id) = action {
+            process = pinBoard.pins.first { $0.sessionId == id }?.process
+        }
         if heldPinActions != nil { loadPins() }
         var next = pinBoard
-        let refusal = next.perform(action)
+        let refusal = apply(action, process: process, to: &next)
         guard next != pinBoard else { return refusal }
         // 取消的是這段期間釘的：那一次釘也丟掉。`/clear` 之後編號換了，重放時取消不到它。
-        if case .unpin(let id) = action,
-           let process = pinBoard.pins.first(where: { $0.sessionId == id })?.process {
+        if let process {
             heldPinActions?.removeAll {
-                if case .pin(let session) = $0 { session.process == process } else { false }
+                if case .pin(let session) = $0.action { session.process == process } else { false }
             }
         }
         pinBoard = next
         if heldPinActions == nil {
-            PinStore.save(next, to: pinsFile)
+            savePins()
         } else {
-            heldPinActions?.append(action)
+            heldPinActions?.append((action, process))
         }
         return refusal
     }
@@ -177,6 +198,8 @@ final class DataStore {
     /// 一拍一次：釘選跟著行程走、失效的「先放著」丟掉。有變才寫檔。
     private func reconcilePins() {
         if heldPinActions != nil { loadPins() }
+        // 要在下一行之前：取消掉最後一個之後，那一份是空的，也得存進去。
+        if hasUnsavedPins { savePins() }
         guard !pinBoard.pins.isEmpty || !pinBoard.setAside.isEmpty else { return }
         let shown = Set(sessions.map(\.session.sessionId))
         let live: [PinnedSession]? = registryReadable ? localSessions.map { s in
@@ -193,7 +216,7 @@ final class DataStore {
         var next = pinBoard
         if next.reconcile(sessions: live, rows: sessionSummaries) {
             pinBoard = next
-            if savesReconciledPins, heldPinActions == nil { PinStore.save(next, to: pinsFile) }
+            if savesReconciledPins, heldPinActions == nil { savePins() }
         }
         let alive = Set(localSessions.map(\.session.sessionId))
         let unsure = Set(pinBoard.pins

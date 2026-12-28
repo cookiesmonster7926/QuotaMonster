@@ -113,6 +113,14 @@ public struct PinBoard: Equatable, Sendable, Codable {
         pins.removeAll { $0.sessionId == sessionId }
     }
 
+    /// 取消，編號對不到就認行程：`/clear` 換了編號，這一份裡可能還是舊的。
+    /// 那一筆的對話在別處開著（`live`）就是別的釘選，不動它。
+    public mutating func unpin(_ sessionId: String, process: ProcessIdentity?, live: Set<String>) {
+        // 行程不知道時不可以比對：nil 對 nil 會把別的釘選一起刪掉。
+        guard !isPinned(sessionId), let process else { return unpin(sessionId) }
+        pins.removeAll { $0.process == process && !live.contains($0.sessionId) }
+    }
+
     // ── 先放著 ─────────────────────────────────────────────────
 
     /// - Returns: false ＝ 這一列不給先放著（`PanelSections.canSetAside`）。
