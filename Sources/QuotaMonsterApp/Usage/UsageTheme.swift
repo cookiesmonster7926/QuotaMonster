@@ -14,6 +14,8 @@ enum UsageTheme {
     static let ramp = [hex(0x17365C), hex(0x20569B), blue, hex(0x9BCBFF)]
     static let emptyCell = Color.white.opacity(0.07)
     static let dayCard = Color.white.opacity(0.06)
+    /// 最不重要的小字，跟工單頁同一個。
+    static let quiet = TicketsTheme.quiet
 
     static func family(_ family: TokenModelFamily) -> Color {
         switch family {

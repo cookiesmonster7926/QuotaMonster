@@ -263,6 +263,14 @@ if CommandLine.arguments.contains("--render-usage") {
     exit(0)
 }
 
+// `--render-tickets <png>`：工單頁（合成資料）。`--scenario <情境>`、`--size <寬>x<高>`。
+if let i = CommandLine.arguments.firstIndex(of: "--render-tickets") {
+    let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./tickets.png"
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { TicketsRender.run(path: path) }
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--probe-login") {
     _ = NSApplication.shared
     // 傳 --register / --unregister 才會真的動手。

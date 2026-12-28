@@ -61,7 +61,7 @@ struct UsageDailyChart: View {
             Spacer(minLength: 0).frame(height: 4)
             Text(verbatim: daily.peakText ?? "近 30 天沒有用量")
                 .font(.system(size: 9.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(UsageTheme.quiet)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             bars
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.7)

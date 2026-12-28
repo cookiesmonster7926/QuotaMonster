@@ -112,7 +112,7 @@ private struct UsageTiles: View {
                         .minimumScaleFactor(0.6)
                     Text(verbatim: tile.note)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(UsageTheme.quiet)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
