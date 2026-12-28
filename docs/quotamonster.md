@@ -61,6 +61,7 @@ macOS 選單列 app（Swift 6 / AppKit / SwiftPM），看 Claude Code 的額度�
 |---|---|
 | 用量：掃紀錄檔、去重帳本、存檔、專案歸類、頁面資料 | `QuotaMonsterCore/Tokens/`（入口 `TokenUsageUpdater`、`ProjectMemory`、`UsageBook`） |
 | 工單：讀看板 mod 的共用檔、派工紀錄、頁面資料 | `QuotaMonsterCore/Board/`（`BoardHistory`、`BoardPage`） |
+| 釘選與「先放著」（畫在選單列面板） | 規則 `QuotaMonsterCore/Pins/PinBoard`、存檔 `PinStore`；分區 `Panel/PanelSections`；畫面 `QuotaMonsterApp/Panel/PinnedSectionView` |
 | 定期更新的兩個監看器 | `QuotaMonsterApp/App/UsageLedgerMonitor`、`BoardMonitor`、`MonitorCadence` |
 | 主視窗與接線 | `QuotaMonsterApp/Window/`（`MainShell`、`MainFeeds`、`MainWindow`） |
 | 用量頁、工單頁、面板用量段 | `QuotaMonsterApp/Usage/`、`Tickets/`、`Panel/PanelUsage*` |
@@ -435,7 +436,8 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 - ⚠️ **面板「需要你」的歸區同一個道理：回合停了沒有，看 transcript，不只看 status。**
   回覆第一行的「需要你決定／需要你看」（`ReplyHeadline` → `TurnHeadline.shown`）：
   - 那一則是最後一則 assistant 訊息、`stop_reason` 是 `end_turn`、之後沒有新活動
-    → 不管註冊表報什麼都畫，歸「需要你」；完成標記過期不改變歸區。
+    → 不管註冊表報什麼都畫，要你決定的歸「等你」、要你看的歸「可以看」；
+    完成標記過期不改變歸區。
   - 之後有別的 assistant 訊息（文字、`tool_use`、`thinking`）→ 不畫。
   - 兩邊都沒有證據（例如那一則接著要呼叫工具）→ 忙碌時不畫，其餘照畫。
   - **判斷只看 transcript，Rex pane 的狀態不進來。** session 在等背景指令、monitor、MCP task 時
@@ -443,7 +445,7 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
     註冊表是 `shell` 的那幾列，Rex 報的都是 `working`），所以它不是「這一輪又動起來」的證據。
     曾經拿它藏那一行：「回合停了、背景還在跑、還在等使用者決定」的列會消失。
     Rex 掃描目前在畫面上的用途只有來源標；pane 狀態只有 `--dump`／`--probe-rex` 印得出來。
-  - 第一行是「不需要你」的列不因為剛完成而進「需要你」，照註冊表歸執行中或閒置，勾照畫。
+  - 第一行是「不需要你」的列不因為剛完成而進「可以看」，照註冊表歸執行中或閒置，勾照畫。
   - 註冊表在等待（等權限、被問問題）的列，名稱底下那一行寫它在等什麼
     （`PanelCaption.needLine`），不寫上一句回覆。
   - API 錯誤的合成訊息（`isApiErrorMessage`，或 `message.model` 是 `<synthetic>`）整行不看：
@@ -456,10 +458,12 @@ bash scripts/make_app.sh          # 組 .app 並裝到 ~/Applications
 - ⚠️ **「需要你」有兩個數字，定義不同，不要拿一個去對另一個：**
   - **圖示的警示**（`GlyphState.blockedSessions`，tooltip 的「N 個 session 在等你」）＝只算
     註冊表的等待（等權限、被問問題）。
-  - **面板的 NEEDS YOU**（`PanelSections.needsYou`）＝上面那些，加上回覆第一行要你決定／要你看的，
-    加上剛完成的（第一行寫「不需要你」的除外）。
-  - tooltip 另有一段「N 個回覆在等你看」（`GlyphTooltip`）＝要你決定／要你看、而註冊表不在等待的
-    列；剛完成但沒有那兩種第一行的列不算。它不點亮圖示。
+  - **面板的 NEEDS YOU**（`PanelSections.waitingCount`，含釘選的）＝上面那些，加上回覆第一行要你決定的。
+    要你看的與剛完成的（第一行寫「不需要你」的除外）算在「可以看」。
+  - tooltip 另有兩段（`GlyphTooltip`）：「N 個回覆在等你決定」＝要你決定、而註冊表不在等待的列；
+    「N 個可以看」＝「可以看」那一區。都不點亮圖示。
+  - 按了「先放著」的列兩邊都不算，歸閒置；註冊表在等待的列不理「先放著」。
+    釘選的列畫在釘選區，但照樣算進它原本那一區的數字。
 
 **22. 沉澱窗不是偵測。安靜只決定「何時去看」，決定「完成沒」的是 transcript 尾端那一則的 `stop_reason`；沉澱窗 90 秒不可往下砍；宣告完成前必須確認那一則 end_turn 之後沒有任何真人訊息。**
 

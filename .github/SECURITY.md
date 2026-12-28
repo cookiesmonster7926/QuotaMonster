@@ -173,7 +173,7 @@ app 的程式碼自己指定路徑寫的檔全部在 `~/Library/Application Supp
 | `token-ledger/projects.json` | 工作目錄對到哪個 repo（兩邊都是完整路徑），只記 `.git` 確認過的；工作樹刪掉後靠它歸類。記了不刪 | app |
 | `token-ledger/` 其他 | `lock`（空檔）。讀不懂或版本較新的上面三個檔會改名成 `*.corrupt*`／`*.newer*` 留著。寫入中短暫多一個 `.tmp`。資料夾 0700、檔案 0600〔讀碼〕 | app |
 | `board-history/<session id>.json` | 派工紀錄：看板共用檔的內容（第 1 節那一列）併起來存一份，因為看板會清掉舊檔。依內容最後變動的時間保留 180 天，app 開著時一天清一次。讀不懂的舊紀錄改名成 `.broken` 留著，不會自動刪。資料夾 0700、檔案 0600〔讀碼〕 | app |
-| `pins.json` | 釘選與「先放著」：session id、行程的 pid 與啟動時間、設定資料夾、**session 的標題**（名稱或自動標題）、工作目錄名；先放著的回覆只記種類與雜湊（或完成時間），不記內容。0600。解不開時改名成 `pins.json.bad` | app |
+| `pins.json` | 釘選與「先放著」：session id、行程的 pid 與啟動時間、設定資料夾、**session 的標題**（名稱或自動標題）、工作目錄名；先放著的（最多 100 筆）記 session id、回覆的種類、第一行那段字的雜湊與訊息編號（或完成時間），不記內容。0600。解不開時，下一次要寫才改名成 `pins.json.bad`（已經有一份就再加一段編號），不會自動刪。寫入中短暫多一個 `.tmp-*`〔讀碼〕 | app |
 | `notify-state.json` | 只有 `mutedUntil`（靜音到什麼時候） | app |
 | `update-state.json` | 更新檢查**成功**後寫，只有一個時間（上次問到是什麼時候） | app |
 | `usage-history.jsonl` | 額度時間序列，一行就是 `{時間, 5h%, 7d%}`，**沒有任何文字內容**。清舊資料時短暫多一個 `.qm-tmp` 暫存檔 | app |
