@@ -212,6 +212,7 @@ struct MainWindowTests {
         #expect(rig.window.window === w)
         #expect(rig.screen.presented == [w, w])
         #expect(rig.window.pages?.tab == .tickets)
+        try await monitorWait { Host.settle(); return !Self.ids(host, "tickets.session.").isEmpty }
         #expect(!Self.ids(host, "tickets.session.").isEmpty)
     }
 
@@ -230,6 +231,7 @@ struct MainWindowTests {
         try await rig.idle()
         Host.settle()
         #expect(Self.selected(host, "main.tab.") == ["main.tab.tickets"])
+        try await monitorWait { Host.settle(); return !Self.ids(host, "tickets.session.").isEmpty }
         #expect(!Self.ids(host, "tickets.session.").isEmpty)
         #expect(Self.ids(host, "usage.").isEmpty, "看不到的分頁要拆掉")
 
