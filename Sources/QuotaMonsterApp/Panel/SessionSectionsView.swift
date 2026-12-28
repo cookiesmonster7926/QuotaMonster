@@ -1,33 +1,43 @@
 import SwiftUI
 import QuotaMonsterCore
 
-/// session 清單：需要你、執行中、閒置摘要列、展開的閒置列。歸哪一區由 `PanelSections` 決定，
-/// 螢幕裝不下時每一區多高由 `PanelListLayout.Lists.fitted` 決定 —— 這裡只畫。
+/// session 清單：需要你、執行中、「可以看 · 閒置」那一行、展開的精簡列。歸哪一區由
+/// `PanelSections` 決定，螢幕裝不下時每一區多高由 `PanelListLayout.Lists.fitted` 決定 —— 這裡只畫。
 struct SessionLists: View {
     let model: SessionListModel
     let now: Date
     let contextThresholds: ContextThresholds
     var offscreen = false
-    var toggleIdle: () -> Void = {}
+    /// 按了某一區的展開／收合。沒有預設值：漏接的話那幾顆按鈕是死的。
+    let toggle: (PanelListLayout.Expansion) -> Void
 
     var body: some View {
         let lists = model.lists
-        let summary = model.sections.idleSummary
-        // ⚠️ 一定要剛好四個子視圖（沒有內容的也要佔位），`SessionListsStack` 照順序認。
+        let runningCount = lists.running.rowBottoms.count
+        // ⚠️ 一定要剛好六個子視圖（沒有內容的也要佔位），`SessionListsStack` 照順序認。
         SessionListsStack(lists: lists) {
+            // 釘選區。
+            VStack(spacing: 0) {}
             VStack(spacing: 0) { section(.needsYou, lists.needsYou) }
             VStack(spacing: 0) { section(.running, lists.running) }
+            // 執行中的兩種畫法都給版面，它照分到的高度擺其中一個。
+            VStack(spacing: 0) {
+                if runningCount > 0 {
+                    RunningLine(count: runningCount, expanded: false) { toggle(.running) }
+                }
+            }
             // 摘要列在捲動區**外面**：上面再多，它都看得到、按得到。
             VStack(spacing: 0) {
-                if summary.total > 0 {
-                    IdleSummaryRow(summary: summary, expanded: model.idleExpanded,
-                                   toggle: toggleIdle)
+                if lists.summary > 0 {
+                    CombinedSummaryRow(lookCount: model.sections.look.count,
+                                       idle: model.sections.idleSummary,
+                                       expanded: lists.expanded, toggle: toggle)
                 }
             }
             VStack(spacing: 0) {
-                if !lists.idle.rowBottoms.isEmpty {
-                    ListViewport(block: lists.idle, offscreen: offscreen) {
-                        IdleRowsContent(model: model, now: now)
+                if !lists.list.rowBottoms.isEmpty {
+                    ListViewport(block: lists.list, offscreen: offscreen) {
+                        CompactRowsContent(model: model, area: lists.expanded, now: now)
                     }
                 }
             }
@@ -39,7 +49,12 @@ struct SessionLists: View {
     private func section(_ kind: MainSection.Kind, _ block: PanelListLayout.Block) -> some View {
         if !block.rowBottoms.isEmpty {
             let section = MainSection(kind: kind, model: model)
-            SectionHeader(section: section)
+            if kind == .running, model.lists.expanded == .running {
+                // 展開的執行中：區標就是收合鍵。
+                RunningLine(count: section.items.count, expanded: true) { toggle(.running) }
+            } else {
+                SectionHeader(section: section)
+            }
             ListViewport(block: block, offscreen: offscreen) {
                 SectionRows(section: section, padding: block.padding, now: now,
                             contextThresholds: contextThresholds)
@@ -48,7 +63,8 @@ struct SessionLists: View {
     }
 }
 
-/// 上面的兩區與閒置區誰先拿到高度。
+/// 版面分出來的高度交給哪一塊。子視圖依序是：釘選、需要你、執行中（列）、執行中（一行）、
+/// 「可以看 · 閒置」、精簡列。
 struct SessionListsStack: Layout {
     let lists: PanelListLayout.Lists
 
@@ -64,13 +80,19 @@ struct SessionListsStack: Layout {
                        subviews: Subviews, cache: inout ()) {
         // ⚠️ 拿到的是 `sizeThatFits` 回報的高度；同一個高度再分一次結果不變（Core 有測試）。
         let plan = lists.fitted(into: bounds.height)
-        let heights = [plan.needsYou.total, plan.running.total, plan.summary, plan.idle.total]
+        let run = plan.running.total
+        let heights = [plan.pins.height, plan.needsYou.total,
+                       plan.runningIsLine ? nil : run, plan.runningIsLine ? run : nil,
+                       plan.summary, plan.list.total]
         var y = bounds.minY
         for (index, pair) in zip(subviews, heights).enumerated() {
-            if index == 1 { y += plan.gap }
-            pair.0.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
-                         proposal: ProposedViewSize(width: bounds.width, height: pair.1))
-            y += pair.1
+            // 執行中那兩格的前面才是兩區之間的間距。
+            if index == 2 { y += plan.gap }
+            // `Layout` 沒有「不放」這個選項；這次不用的那一格丟到畫面外。
+            let x = pair.1 == nil ? -10_000 : bounds.minX
+            pair.0.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                         proposal: ProposedViewSize(width: bounds.width, height: pair.1 ?? 0))
+            y += pair.1 ?? 0
         }
     }
 }
@@ -88,10 +110,10 @@ struct MainSection {
     init(kind: Kind, model: SessionListModel) {
         switch kind {
         case .needsYou:
-            title = PanelCaption.combinedTitle(model.sections)
+            title = PanelCaption.needsYou
             tint = .orange
             note = model.newlyAppeared
-            items = model.rows(in: model.sections.needsYou + model.sections.look)
+            items = model.rows(in: model.sections.needsYou)
         case .running:
             title = PanelCaption.running
             tint = .secondary
@@ -141,6 +163,7 @@ struct SectionRows: View {
                                origin: item.origin,
                                account: item.account,
                                machine: item.machine,
+                               tickets: item.tickets,
                                now: now,
                                contextThresholds: contextThresholds)
                 case .remote(let item):
@@ -188,45 +211,103 @@ struct NewlyAppearedNote: View {
     }
 }
 
-/// 「閒置 N …… 展開 ▸」那一列。整列都按得到。
-struct IdleSummaryRow: View {
-    let summary: PanelSections.IdleSummary
+/// 「執行中 N　展開 ▸」那一行：執行中放不下列時畫它，展開後當收合鍵。整行都按得到。
+struct RunningLine: View {
+    let count: Int
     let expanded: Bool
     let toggle: () -> Void
 
     var body: some View {
         // ⚠️ `Button`，不可以是 `DisclosureGroup`／`Menu` —— 離屏渲染要畫得出來。
         Button(action: toggle) {
-            HStack(spacing: 6) {
-                Text(PanelCaption.idle).font(.system(size: 10, weight: .semibold))
-                Text("\(summary.total)")
-                    .font(.system(size: 10, weight: .semibold)).monospacedDigit()
-                if let stale = PanelCaption.stale(summary) {
-                    Text(stale).font(.system(size: 10)).foregroundStyle(.tertiary)
-                }
+            HStack(spacing: 5) {
+                Text(PanelCaption.running).font(.system(size: 10, weight: .semibold))
+                Text("\(count)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                Text(PanelCaption.expandToggle(expanded)).font(.system(size: 10))
+                    .padding(.leading, 6)
                 Spacer(minLength: 4)
-                Text(expanded ? "收合 ▾" : "展開 ▸").font(.system(size: 10))
             }
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .padding(.horizontal, 14)
-            .frame(height: PanelListLayout.idleSummary)
+            .frame(height: PanelListLayout.runningLine)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 }
 
-/// 閒置展開後的精簡列。
-struct IdleRowsContent: View {
+/// 「可以看 N 展開 ▸ · 閒置 N（…）展開 ▸」那一行。兩半各是一顆按鈕；0 的那一半不寫。
+struct CombinedSummaryRow: View {
+    let lookCount: Int
+    let idle: PanelSections.IdleSummary
+    /// 目前展開哪一區：那一半寫「收合」。
+    let expanded: PanelListLayout.Expansion
+    let toggle: (PanelListLayout.Expansion) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if lookCount > 0 {
+                half(.look, PanelCaption.look, lookCount, aside: nil)
+                    .fixedSize()
+            }
+            if lookCount > 0, idle.total > 0 {
+                Text("·").font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+            if idle.total > 0 {
+                half(.idle, PanelCaption.idle, idle.total, aside: PanelCaption.stale(idle))
+                    .layoutPriority(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, 14)
+        .frame(height: PanelListLayout.combinedLine)
+        .overlay(alignment: .top) { Rectangle().fill(.quaternary).frame(height: 0.5) }
+    }
+
+    private func half(_ area: PanelListLayout.Expansion, _ title: String, _ count: Int,
+                      aside: String?) -> some View {
+        Button { toggle(area) } label: {
+            // 間距掛在各段自己身上：丟掉的那一段才不會留下一格空白。
+            HStack(spacing: 0) {
+                Text(title).font(.system(size: 10, weight: .semibold)).fixedSize()
+                Text("\(count)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                    .fixedSize().padding(.leading, 5)
+                if let aside {
+                    // 窄的時候整段不畫 —— 截成「（其中 4…」比沒有更糟。
+                    DroppedWhenNarrow(min: .infinity) {
+                        Text(aside).font(.system(size: 10)).foregroundStyle(.tertiary)
+                            .padding(.leading, 3)
+                    }
+                    .layoutPriority(-1)
+                }
+                Text(PanelCaption.expandToggle(expanded == area)).font(.system(size: 10))
+                    .fixedSize().padding(.leading, 6)
+            }
+            .frame(height: PanelListLayout.combinedLine)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 可以看或閒置展開後的精簡列。
+struct CompactRowsContent: View {
     let model: SessionListModel
+    /// `.look` 或 `.idle`。
+    let area: PanelListLayout.Expansion
     let now: Date
 
     var body: some View {
+        let rows = area == .look ? model.sections.look : model.sections.idle
         VStack(spacing: PanelListLayout.compactSpacing) {
-            ForEach(model.rows(in: model.sections.idle), id: \.id) { row in
+            ForEach(model.rows(in: rows), id: \.id) { row in
                 switch row {
-                case .local(let item):  CompactSessionRow(item: item, now: now)
+                case .local(let item):
+                    CompactSessionRow(item: item, note: area == .look ? item.lookNote : nil,
+                                      now: now)
                 case .remote(let item): CompactRemoteRow(item: item)
                 }
             }
@@ -235,9 +316,11 @@ struct IdleRowsContent: View {
     }
 }
 
-/// 一列一行：狀態、名稱、專案、來源、閒置多久。不畫 ctx 條與 agent 區。
+/// 一列一行：狀態、名稱、專案、來源、多久沒動。不畫 ctx 條與 agent 區。
 struct CompactSessionRow: View {
     let item: SessionListItem
+    /// 標題後面那句話（可以看的列）。nil ＝ 不畫。
+    var note: String? = nil
     let now: Date
 
     @Environment(\.colorScheme) private var scheme
@@ -259,10 +342,18 @@ struct CompactSessionRow: View {
             Text(item.title)
                 .font(.system(size: 11)).lineLimit(1).truncationMode(.tail).layoutPriority(2)
             RowProject(name: item.session.project, size: 9.5,
-                       droppable: item.account != nil || item.machine != nil)
+                       droppable: note != nil || item.account != nil || item.machine != nil)
             OriginBadge(origin: item.origin)
             if let machine = item.machine { MachineBadge(name: machine) }
             if let account = item.account { AccountBadge(name: account) }
+            if let note {
+                // 下限讓很長的標題不會把這句話整個擠掉；剩下的寬度它排在專案名前面。
+                ClampedWidth(min: 96, max: .infinity) {
+                    Text(note).font(.system(size: 10)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .layoutPriority(0.5)
+            }
             Spacer(minLength: 4)
             Text(PanelCaption.idleAge(item.idleSeconds))
                 .font(.system(size: 9.5, design: .monospaced)).monospacedDigit()

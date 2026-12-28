@@ -146,7 +146,7 @@ enum RenderPanel {
             DemoMachines.apply(state, to: store, now: store.lastRefresh)
             listState.synthetic = state == "off"
                 ? [] : DemoSections.items("mixed", now: store.lastRefresh)
-            listState.idleExpanded = true
+            listState.expanded = .idle
             FileHandle.standardError.write(Data(
                 ("⚠️ 電腦（\(state)）、電腦名、session 清單全部是**合成**的；沒有連任何機器\n").utf8))
         }
@@ -163,7 +163,7 @@ enum RenderPanel {
                 listState.open(with: opened)
             }
             listState.synthetic = items
-            listState.idleExpanded = state == "expanded"
+            listState.expanded = DemoSections.expansion(state)
             var p = store.preferences
             p.panelStyle = .full                        // 簡易版面沒有清單
             store.setPreferences(p, persist: false)
@@ -271,27 +271,34 @@ enum RenderPanel {
         let model = SessionListModel(store: store, state: listState)
         let main = MainSectionsContent(model: model, now: store.lastRefresh,
                                        contextThresholds: store.contextThresholds)
-        let idle = IdleRowsContent(model: model, now: store.lastRefresh)
+        let look = CompactRowsContent(model: model, area: .look, now: store.lastRefresh)
+        let idle = CompactRowsContent(model: model, area: .idle, now: store.lastRefresh)
         func measured(_ view: some View) -> CGFloat {
             NSHostingController(rootView: view.frame(width: 380)).view.fittingSize.height
         }
         let lists = model.lists
-        let idleBlock = PanelListLayout.idleList(rows: model.sections.idle.count)
         if lists.mainContent > 0 {
             FileHandle.standardError.write(Data(
                 ("清單（需要你＋執行中）估算 \(lists.mainContent)pt、實際 \(measured(main))pt、"
                  + "不捲動露出 \(lists.mainViewport)pt\n").utf8))
         }
-        if idleBlock.content > 0 {
+        func report(_ name: String, _ count: Int, _ view: some View) {
+            let block = PanelListLayout.idleList(rows: count)
+            guard block.content > 0 else { return }
             FileHandle.standardError.write(Data(
-                ("閒置精簡列 估算 \(idleBlock.content)pt、實際 \(measured(idle))pt、"
-                 + "不捲動露出 \(idleBlock.natural)pt\n").utf8))
+                ("\(name)精簡列 估算 \(block.content)pt、實際 \(measured(view))pt、"
+                 + "不捲動露出 \(block.natural)pt\n").utf8))
         }
+        report("可以看", model.sections.look.count, look)
+        report("閒置", model.sections.idle.count, idle)
 
+        // 一行只能寫一區「收合」，這張圖兩區都攤開，所以照收合的寫法畫那一行。
         let all = VStack(spacing: 0) {
             if lists.mainContent > 0 { main }
-            if model.sections.idle.count > 0 {
-                IdleSummaryRow(summary: model.sections.idleSummary, expanded: true) {}
+            if lists.summary > 0 {
+                CombinedSummaryRow(lookCount: model.sections.look.count,
+                                   idle: model.sections.idleSummary, expanded: .nothing) { _ in }
+                look
                 idle
             }
         }

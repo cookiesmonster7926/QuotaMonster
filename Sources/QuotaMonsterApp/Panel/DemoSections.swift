@@ -9,7 +9,17 @@ import QuotaMonsterCore
 enum DemoSections {
 
     static let states = ["mixed", "expanded", "calm", "crowded", "finished",
-                         "arrived", "arrived-empty"]
+                         "arrived", "arrived-empty", "look", "running"]
+
+    /// 那個情境打開時展開哪一區。
+    static func expansion(_ state: String) -> PanelListLayout.Expansion {
+        switch state {
+        case "expanded": .idle
+        case "look":     .look
+        case "running":  .running
+        default:         .nothing
+        }
+    }
 
     /// 面板打開那一刻看到的列。nil ＝ 這個情境不模擬凍結。
     ///
@@ -26,7 +36,8 @@ enum DemoSections {
                   headline: TurnHeadline? = nil, origin: SessionOrigin = .unknown,
                   ctx: (percent: Int, tokens: Int)? = nil, agents: [String] = [],
                   done: Int = 0,
-                  idle: TimeInterval? = nil, finished: TimeInterval? = nil) -> SessionListItem {
+                  idle: TimeInterval? = nil, finished: TimeInterval? = nil,
+                  tickets: RowTicketProgress? = nil) -> SessionListItem {
             serial += 1
             let id = "demo-\(serial)"
             let session = LiveSession(session: ClaudeSession(
@@ -52,7 +63,7 @@ enum DemoSections {
                     SessionFinish(sessionId: id, finishedAt: now.addingTimeInterval(-$0),
                                   ranFor: 312)
                 },
-                headline: headline, origin: origin, idleSeconds: idle)
+                headline: headline, origin: origin, idleSeconds: idle, tickets: tickets)
         }
 
         func decide(_ t: String) -> TurnHeadline { TurnHeadline(kind: .decide, text: t) }
@@ -63,7 +74,7 @@ enum DemoSections {
         case "arrived-empty":
             return [item("示範：登入流程", "demo-auth", .waiting(.inputNeeded), origin: .rex,
                          ctx: (34, 136_000))]
-        case "mixed", "expanded", "arrived":
+        case "mixed", "expanded", "arrived", "look":
             return [
                 item("示範：付款頁重構", "demo-shop", .idle,
                      headline: decide("付款頁要先重構還是先補測試？我建議先把金額計算的測試補齊再動版面"),
@@ -72,8 +83,10 @@ enum DemoSections {
                      origin: .herdr, ctx: (62, 248_000),
                      agents: ["示範：整理欄位對照", "示範：比對舊版輸出"]),
                 item("示範：登入流程", "demo-auth", .busy, origin: .rex, ctx: (90, 360_000),
-                     agents: ["示範：掃過期權杖路徑"], done: 4),
-                item("示範：資料清理腳本", "demo-etl", .busy, origin: .herdr, ctx: (5, 21_000)),
+                     agents: ["示範：掃過期權杖路徑"], done: 4,
+                     tickets: RowTicketProgress(done: 9, total: 10, running: 2)),
+                item("示範：資料清理腳本", "demo-etl", .busy, origin: .herdr, ctx: (5, 21_000),
+                     tickets: RowTicketProgress(done: 3, total: 7, running: nil)),
                 item("示範：文件翻譯", "demo-docs", .busy, origin: .desktopApp,
                      ctx: (12, 121_000)),
                 item("示範：首頁動畫", "demo-web", .idle, headline: TurnHeadline(kind: .noNeed,
@@ -86,19 +99,27 @@ enum DemoSections {
                 item("示範：效能基準", "demo-bench", .idle, idle: 6 * day),
                 item("示範：一次性資料搬移，名稱故意寫得很長看它怎麼被截", "demo-migration-archive",
                      .idle, origin: .herdr, idle: 12 * day),
+                // 可以看：有寫「需要你看」的兩列，與只是剛做完、沒寫字的一列。
+                item("示範：版面草稿", "demo-layout", .idle,
+                     headline: look("三個版面草稿放在桌面，請看版面與用詞"), origin: .rex, idle: 720),
+                item("示範：週末資料整理，名稱故意寫得很長看後面那句還在不在", "demo-weekend", .idle,
+                     headline: look("清理後的欄位對照表"), origin: .herdr, idle: 3600),
+                item("示範：文件目錄重排", "demo-toc", .idle, idle: 7200, finished: 7200),
                 item("示範：不知道閒置多久", "demo-misc", .idle, origin: .desktopApp),
             ]
         case "calm":
             return [item("示範：登入流程", "demo-auth", .busy, origin: .rex,
                          ctx: (34, 136_000))]
-        case "crowded":
+        case "crowded", "running":
             var out: [SessionListItem] = []
             let origins: [SessionOrigin] = [.rex, .herdr, .desktopApp, .terminal]
-            for i in 1...6 {
+            // 九個裡三個是可以看，其餘六個在等你。
+            for i in 1...9 {
                 let headline: TurnHeadline? = i % 3 == 1
                     ? decide("第 \(i) 件事要不要現在做，還是排到下一輪一起處理？")
                     : i % 3 == 2 ? look("第 \(i) 份草稿放在桌面，請看版面與用詞") : nil
-                out.append(item("示範：等你的工作 \(i)", "demo-need-\(i)",
+                let kind = i % 3 == 2 ? "可以看" : "等你"
+                out.append(item("示範：\(kind)的工作 \(i)", "demo-need-\(i)",
                                 headline == nil ? .waiting(.inputNeeded) : .idle,
                                 headline: headline, origin: origins[i % 4],
                                 ctx: (30 + i * 9, (30 + i * 9) * 4_000),
@@ -107,7 +128,9 @@ enum DemoSections {
             for i in 1...12 {
                 out.append(item("示範：執行中的工作 \(i)", "demo-run-\(i)", .busy,
                                 origin: origins[i % 4], ctx: (i * 8, i * 32_000),
-                                agents: i % 4 == 1 ? ["示範：子工作 A", "示範：子工作 B"] : []))
+                                agents: i % 4 == 1 ? ["示範：子工作 A", "示範：子工作 B"] : [],
+                                tickets: i == 2 ? RowTicketProgress(done: 4, total: 12, running: 3)
+                                                : nil))
             }
             for i in 1...30 {
                 out.append(item("示範：閒置的工作 \(i)", "demo-idle-\(i)", .idle,

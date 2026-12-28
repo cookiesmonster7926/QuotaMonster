@@ -63,11 +63,28 @@ public enum PanelCaption {
         status.badge.map { needsHuman ? waitingBadge : $0 }
     }
 
-    /// 閒置摘要列的後半句。沒有超過門檻的就整句不寫；不知道閒置多久的不算在內。
+    /// 可以看的精簡列：「需要你看」後面的字。nil ＝ 那一列沒寫（只是剛做完）。
+    public static func lookNote(headline: TurnHeadline?, status: SessionRowStatus) -> String? {
+        let shown = TurnHeadline.shown(headline, status: status)
+        return shown?.kind == .look ? shown?.text : nil
+    }
+
+    /// 工單進度那一行。在跑幾張不知道就只寫前半。
+    public static func tickets(_ progress: RowTicketProgress) -> String {
+        let done = "工單 \(progress.done)／\(progress.total)"
+        return progress.running.map { "\(done) · \($0) 張在跑" } ?? done
+    }
+
+    /// 「可以看・閒置」那一行與執行中那一行的展開字樣。
+    public static func expandToggle(_ expanded: Bool) -> String {
+        expanded ? "收合 ▾" : "展開 ▸"
+    }
+
+    /// 閒置那一半的括號。沒有超過門檻的就整句不寫；不知道閒置多久的不算在內。
     public static func stale(_ summary: PanelSections.IdleSummary) -> String? {
         guard summary.stale > 0 else { return nil }
         let days = Int(PanelSections.staleAfter / 86_400)
-        return "其中 \(summary.stale) 個超過 \(days) 天沒動"
+        return "（其中 \(summary.stale) 個超過 \(days) 天）"
     }
 
     /// 精簡列右側的「閒置多久」。不知道 → 「—」，不是 0。
@@ -123,12 +140,5 @@ extension PanelCaption {
         let line = "\(total) 個 session · \(sections.runningCount) 執行 · "
             + "\(sections.idleCount) \(idle) · \(sections.waitingCount) \(needsYou)"
         return sections.lookCount > 0 ? "\(line) · \(sections.lookCount) \(look)" : line
-    }
-
-    /// 完整版面現在把「等你」與「可以看」畫在同一塊；區標照裡面實際有什麼寫。
-    /// 兩區分開畫之後這一支就可以拿掉。
-    public static func combinedTitle(_ sections: PanelSections) -> String {
-        if sections.look.isEmpty { return needsYou }
-        return sections.needsYou.isEmpty ? look : "\(needsYou)・\(look)"
     }
 }

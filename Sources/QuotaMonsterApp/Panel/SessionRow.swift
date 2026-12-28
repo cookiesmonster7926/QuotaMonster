@@ -22,6 +22,8 @@ struct SessionRow: View {
     var account: String? = nil
     /// 電腦短標。nil ＝ 清單上只有一台 —— 不畫。
     var machine: String? = nil
+    /// 工單進度。nil ＝ 那一行不畫。高度估算看的是同一個值（`SessionListItem.shape`）。
+    var tickets: RowTicketProgress? = nil
     /// ⚠️ 從外面注入，**不在這裡呼叫 `Date()`** —— 同一次繪製裡的所有時間
     /// 要來自同一個時刻，否則鮮度線與「N 分前完成」會各自對著不同的現在。
     let now: Date
@@ -50,6 +52,7 @@ struct SessionRow: View {
                     .frame(height: PanelListLayout.needLineHeight)
             }
             contextRow
+            if let tickets { ticketRow(tickets) }
             if let tree {
                 // 只顯示還在跑的。已完成的 workflow 收合成一行 ——
                 // 八個 10/10 的綠色 pip 沒有告訴你任何需要知道的事，
@@ -298,6 +301,18 @@ struct SessionRow: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 3).padding(.vertical, 0.5)
             .background(RoundedRectangle(cornerRadius: 2.5).fill(colour))
+    }
+
+    private func ticketRow(_ tickets: RowTicketProgress) -> some View {
+        HStack(spacing: 6) {
+            Rectangle().fill(.quaternary).frame(width: 1).padding(.leading, 2)
+            kindBadge("單", Color(red: 0.42, green: 0.36, blue: 0.84))
+            Text(PanelCaption.tickets(tickets))
+                .font(.system(size: 10.5, weight: .medium)).monospacedDigit().lineLimit(1)
+            Spacer(minLength: 4)
+        }
+        // 與其他子列同高，高度估算（`PanelListLayout.detailLine`）才對得上。
+        .frame(height: PanelListLayout.detailLine - 5)
     }
 
     private func workflowRow(_ wf: WorkflowGroup) -> some View {

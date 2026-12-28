@@ -18,11 +18,22 @@ struct SessionListItem {
     /// 電腦名。只有清單上超過一台電腦時才有。
     var machine: String? = nil
     let idleSeconds: TimeInterval?
+    /// 工單進度。nil ＝ 那一行不畫；真資料目前沒有來源，一律 nil。
+    var tickets: RowTicketProgress? = nil
 
     var id: String { session.session.sessionId }
 
     var summary: PanelRowSummary {
-        PanelRowSummary(session, finish: finish, headline: headline, idleSeconds: idleSeconds)
+        var row = PanelRowSummary(session, finish: finish, headline: headline,
+                                  idleSeconds: idleSeconds)
+        row.tickets = tickets
+        return row
+    }
+
+    /// 可以看的精簡列在標題後面帶的字。
+    var lookNote: String? {
+        PanelCaption.lookNote(headline: headline,
+                              status: SessionRowStatus(session: session, finish: finish))
     }
 
     var shape: PanelListLayout.RowShape {
@@ -35,7 +46,8 @@ struct SessionListItem {
             hasContextLine: ContextGauge(context, thresholds: .standard) != nil,
             // ⚠️ 行數由 Core 的 `detailLineCount` 回答 —— 它就是 `SessionRow` 照著畫的
             // `detailLines` 的 `count`（只數還在跑的＋一行收合）。
-            detailLines: tree?.detailLineCount ?? 0)
+            detailLines: tree?.detailLineCount ?? 0,
+            hasTicketLine: tickets != nil)
     }
 }
 
@@ -66,8 +78,13 @@ extension DataStore {
 @Observable
 final class PanelListState {
 
-    /// 閒置區是不是展開著。
-    var idleExpanded = false
+    /// 目前展開哪一區（執行中、可以看、閒置），同時最多一區。
+    var expanded: PanelListLayout.Expansion = .nothing
+
+    /// 按了某一區的展開／收合。
+    func toggle(_ area: PanelListLayout.Expansion) {
+        expanded = expanded.toggled(area)
+    }
 
     /// 只給 `--render-panel --demo-sections`：用這一份**合成**的列，不讀 `DataStore`。
     var synthetic: [SessionListItem]?
@@ -95,10 +112,10 @@ final class PanelListState {
         generation += 1
     }
 
-    /// 面板關掉：解凍，閒置收合回去。
+    /// 面板關掉：解凍，展開的區收合回去。
     func close() {
         freeze = nil
-        idleExpanded = false
+        expanded = .nothing
         unpinAccount()
         generation += 1
     }
@@ -149,8 +166,8 @@ struct SessionListModel {
     /// ⚠️ 這個數字**不等於**選單列圖示的警示：圖示只算註冊表的等待，這裡還算回覆第一行
     /// 要你決定／要你看的、以及剛完成的。
     let current: PanelSections
-    /// 閒置區是不是展開著。
-    let idleExpanded: Bool
+    /// 使用者展開的是哪一區。
+    let expanded: PanelListLayout.Expansion
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
@@ -161,7 +178,7 @@ struct SessionListModel {
         let summaries = items.map(\.summary) + remote.map(\.row.summary)
         sections = state.sections(summaries: summaries)
         current = PanelSections(summaries)
-        idleExpanded = state.idleExpanded
+        expanded = state.expanded
     }
 
     /// 現在要你、但凍結的區裡沒有的列，說明差在哪。寫不寫在 Core。
@@ -181,10 +198,12 @@ struct SessionListModel {
 
     /// 清單每一區的高度。
     var lists: PanelListLayout.Lists {
-        // 「可以看」暫時跟「等你」畫在同一塊（`MainSection`），高度要一起算。
-        PanelListLayout.lists(needsYou: rows(in: sections.needsYou + sections.look).map(\.shape),
+        // 釘選區的那一格還沒有列。
+        PanelListLayout.lists(pinned: 0,
+                              needsYou: rows(in: sections.needsYou).map(\.shape),
                               running: rows(in: sections.running).map(\.shape),
+                              lookCount: sections.look.count,
                               idleCount: sections.idle.count,
-                              idleExpanded: idleExpanded)
+                              expanded: expanded)
     }
 }

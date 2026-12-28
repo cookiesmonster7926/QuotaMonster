@@ -162,6 +162,16 @@ struct PanelListLayoutPinsTests {
         }
     }
 
+    @Test("按一區：展開它、收起別區；再按一次收合")
+    func toggling() {
+        for current in L.Expansion.allCases {
+            for area in [L.Expansion.running, .look, .idle] {
+                #expect(current.toggled(area) == (current == area ? .nothing : area),
+                        "\(current) 按 \(area)")
+            }
+        }
+    }
+
     // ── 最擠的案例 ─────────────────────────────────────────────
 
     @Test("最擠 355pt：5 個釘選全在、等你一張完整卡片、執行中一行")
@@ -380,18 +390,18 @@ struct PanelListLayoutPinsTests {
         }
         func nothing(_ b: L.Block, _ fit: L.Fit) -> Bool { !b.rowBottoms.isEmpty && fit.scroll <= 0 }
         let lists = available - summary - h.gap
-        let runRoom = lists - showing(h.needsYou, 1) - h.idle.minimum
+        let runRoom = lists - showing(h.needsYou, 1) - h.list.minimum
         let firstRow = showing(h.running, 1)
         let runFloor = firstRow <= runRoom + 0.5 ? firstRow
             : h.running.header + L.minPeek + L.moreLine
         let kept = h.running.fitted(into: min(runFloor, runRoom))
-        let floor = min(showing(h.idle, 2), lists - showing(h.needsYou, 1) - kept.total)
-        let reserved = nothing(h.running, kept) ? h.idle.minimum : max(h.idle.minimum, floor)
+        let floor = min(showing(h.list, 2), lists - showing(h.needsYou, 1) - kept.total)
+        let reserved = nothing(h.running, kept) ? h.list.minimum : max(h.list.minimum, floor)
         let upper = lists - reserved
         let needs = h.needsYou.fitted(into: upper - kept.total)
         let run = h.running.fitted(into: upper - needs.total)
         let starved = nothing(h.needsYou, needs) || nothing(h.running, run)
-        let idle = h.idle.fitted(into: starved ? h.idle.minimum : lists - needs.total - run.total)
+        let idle = h.list.fitted(into: starved ? h.list.minimum : lists - needs.total - run.total)
         return Old(needs: needs, run: run, idle: idle)
     }
 
@@ -446,22 +456,6 @@ struct PanelListLayoutPinsTests {
                 #expect(plan.needsYou == before.needs, note)
                 #expect(plan.running == before.run, note)
                 #expect(plan.list == before.idle, note)
-            }
-        }
-    }
-
-    @Test("過渡的舊入口（現在的畫面）跟改之前逐值相同", arguments: oldCases)
-    func legacyEntryIsUnchanged(c: Case) {
-        for expanded in [false, true] {
-            let h = L.lists(needsYou: c.needs, running: c.running,
-                            idleCount: c.idle, idleExpanded: expanded)
-            for available in stride(from: CGFloat(0), through: 1400, by: 1) {
-                let before = Self.old(h, summary: c.idle > 0 ? 30 : 0, into: available)
-                let plan = h.fitted(into: available)
-                #expect(plan.needsYou == before.needs && plan.running == before.run
-                        && plan.list == before.idle && !plan.runningIsLine
-                        && plan.pins.height == 0,
-                        "\(c) \(expanded) \(available)")
             }
         }
     }

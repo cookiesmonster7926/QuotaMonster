@@ -391,13 +391,13 @@ struct PanelView: View {
     //    popover.contentSize —— 第一次展開會拿到還沒算好的高度，面板就縮了一半。
     //    數字在 Core 的 `PanelListLayout`，`PanelListHeightTests` 拿真的 view 量來對。
 
-    private func sessionList(_ model: SessionListModel) -> some View {
+    /// 不是 private：清單的接線測試單獨畫它、點它。
+    func sessionList(_ model: SessionListModel) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Text("工作階段 SESSIONS").sectionLabel()
                 // 「等你」那一塊是空的就沒有區標可以掛。寫在這裡：不加一行，下面的列不位移。
-                if model.sections.needsYou.isEmpty, model.sections.look.isEmpty,
-                   let note = model.newlyAppeared {
+                if model.sections.needsYou.isEmpty, let note = model.newlyAppeared {
                     NewlyAppearedNote(text: note)
                 }
                 Spacer()
@@ -414,7 +414,7 @@ struct PanelView: View {
             }
             SessionLists(model: model, now: store.lastRefresh,
                          contextThresholds: store.contextThresholds, offscreen: offscreen,
-                         toggleIdle: toggleIdle)
+                         toggle: toggle)
         }
     }
 
@@ -423,9 +423,9 @@ struct PanelView: View {
                         listState: listState, select: feature)
     }
 
-    /// 展開／收合閒置區。面板高度跟著變，所以要叫注入端重算。
-    func toggleIdle() {
-        listState.idleExpanded.toggle()
+    /// 展開／收合清單上的一區。面板高度跟著變，所以要叫注入端重算。
+    func toggle(_ area: PanelListLayout.Expansion) {
+        listState.toggle(area)
         onPanelStyleChange?()
     }
 

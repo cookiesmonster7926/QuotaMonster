@@ -25,8 +25,6 @@ public enum PanelListLayout {
     public static let spacing: CGFloat = 8           // 區標與列、列與列、區與區之間
     public static let bottomPadding: CGFloat = 10
 
-    /// 過渡（06 拿掉）：現在畫面上那一列只講閒置，新版面是 `combinedLine`。
-    public static let idleSummary: CGFloat = 30      // 「閒置 N …… 展開 ▸」
     /// 「可以看 N · 閒置 N」合成的那一行。
     public static let combinedLine: CGFloat = 26
     /// 執行中縮成的一行「執行中 N　展開 ▸」。
@@ -80,6 +78,9 @@ public enum PanelListLayout {
     /// 目前展開哪一區；同時最多一區。
     public enum Expansion: Equatable, Sendable, CaseIterable {
         case nothing, running, look, idle
+
+        /// 按了 `area` 的展開／收合之後展開哪一區。
+        public func toggled(_ area: Expansion) -> Expansion { self == area ? .nothing : area }
     }
 
     /// 釘選區：露幾列、收掉幾個。不捲動。
@@ -204,11 +205,6 @@ public enum PanelListLayout {
         public let summary: CGFloat
         /// 目前展開哪一區。指到空的那一區時已經改成 `.nothing`。
         public let expanded: Expansion
-        /// 過渡（06 拿掉）：現在畫面的排法 —— 執行中不縮成一行、展開不保兩列。
-        fileprivate let legacy: Bool
-
-        /// 過渡（06 拿掉）：App 目前讀的名字。
-        public var idle: Block { list }
 
         /// 需要你與執行中之間的間距。
         public var gap: CGFloat {
@@ -246,12 +242,12 @@ public enum PanelListLayout {
             // 剛好又放得下多一列釘選，拿總高再分一次就不是同一個結果。
             let height = pinned > 0 ? (available + 0.001).rounded(.down) : available
             let room = height - summary - gap
-            // 執行中最矮是一行（過渡的舊排法沒有這一行）。
-            let line = legacy || running.rowBottoms.isEmpty ? 0 : runningLine
-            let openRunning = !legacy && expanded == .running
+            // 執行中最矮是一行。
+            let line = running.rowBottoms.isEmpty ? 0 : runningLine
+            let openRunning = expanded == .running
             // 展開那一區要留的高度；沒展開的是 0。
             let runOpen = openRunning ? running.showing(expandedFloorRows) : 0
-            let listOpen = legacy ? 0 : list.showing(expandedFloorRows)
+            let listOpen = list.showing(expandedFloorRows)
             // 釘選拿走「需要你」與執行中要先保的之外的。「需要你」保第一張卡片，最多保到一張
             // 一般卡片的高度；有展開時只保到區標。
             let firstCard = min(needsYou.showing(1), needsYou.header + Self.peekedCard)
@@ -274,15 +270,7 @@ public enum PanelListLayout {
             // 用收過的高度去扣：保底收不出東西的時候，那段高度還給「需要你」。
             let kept = runningFit(into: runFloor)
 
-            let reserved: CGFloat
-            if legacy {
-                let floor = min(list.showing(expandedFloorRows),
-                                lists - needsYou.showing(1) - kept.total)
-                reserved = running.showsNothing(kept) ? list.minimum : max(list.minimum, floor)
-            } else {
-                reserved = listKept
-            }
-            let upper = lists - reserved
+            let upper = lists - listKept
 
             var needsRoom = upper - kept.total
             // 執行中已經是一行，代表「需要你」早就收到第一張了：縮出來的那一點不讓它長回兩張。
@@ -292,7 +280,7 @@ public enum PanelListLayout {
             let isLine = run == Self.runningAsLine
             // 上面有哪一區一列都沒露出時，精簡列只拿它保住的那些。
             let starved = needsYou.showsNothing(needs) || running.showsNothing(run) || isLine
-            let listFit = list.fitted(into: starved ? (legacy ? list.minimum : reserved)
+            let listFit = list.fitted(into: starved ? listKept
                                       : lists - needs.total - run.total)
             return Plan(pins: pins, needsYou: needs, running: run, runningIsLine: isLine,
                         expanded: expanded, list: listFit, gap: gap, summary: summary)
@@ -307,7 +295,7 @@ public enum PanelListLayout {
         /// 執行中分到 `height`：一列都露不出來就縮成一行。
         private func runningFit(into height: CGFloat) -> Fit {
             let fit = running.fitted(into: height)
-            return !legacy && running.showsNothing(fit) ? Self.runningAsLine : fit
+            return running.showsNothing(fit) ? Self.runningAsLine : fit
         }
     }
 
@@ -324,9 +312,6 @@ public enum PanelListLayout {
         public let list: Fit
         public let gap: CGFloat
         public let summary: CGFloat
-
-        /// 過渡（06 拿掉）：App 目前讀的名字。
-        public var idle: Fit { list }
 
         public var total: CGFloat {
             pins.height + needsYou.total + gap + running.total + summary + list.total
@@ -350,31 +335,15 @@ public enum PanelListLayout {
         case .nothing, .running: 0
         }
         let open = (expanded == .running ? !running.isEmpty : listRows > 0) ? expanded : .nothing
-        return lists(pinned: pinned, needsYou: needsYou, running: running,
+        // 上半最下面的那一區才留底部間距。
+        return Lists(pinned: pinned,
+                     needsYou: section(needsYou, shown: needsYou.count,
+                                       padding: running.isEmpty ? bottomPadding : 0),
+                     running: section(running, shown: min(running.count, visibleRunningRows),
+                                      padding: bottomPadding),
                      list: idleList(rows: listRows),
                      summary: lookCount + idleCount > 0 ? combinedLine : 0,
-                     expanded: open, legacy: false)
-    }
-
-    /// 過渡（06 拿掉）：現在畫面的排法。
-    public static func lists(needsYou: [RowShape], running: [RowShape],
-                             idleCount: Int, idleExpanded: Bool) -> Lists {
-        lists(pinned: 0, needsYou: needsYou, running: running,
-              list: idleExpanded ? idleList(rows: idleCount) : .none,
-              summary: idleCount > 0 ? idleSummary : 0,
-              expanded: idleExpanded && idleCount > 0 ? .idle : .nothing, legacy: true)
-    }
-
-    private static func lists(pinned: Int, needsYou: [RowShape], running: [RowShape],
-                              list: Block, summary: CGFloat, expanded: Expansion,
-                              legacy: Bool) -> Lists {
-        // 上半最下面的那一區才留底部間距。
-        Lists(pinned: pinned,
-              needsYou: section(needsYou, shown: needsYou.count,
-                                padding: running.isEmpty ? bottomPadding : 0),
-              running: section(running, shown: min(running.count, visibleRunningRows),
-                               padding: bottomPadding),
-              list: list, summary: summary, expanded: expanded, legacy: legacy)
+                     expanded: open)
     }
 
     private static func section(_ rows: [RowShape], shown: Int, padding: CGFloat) -> Block {

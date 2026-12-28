@@ -32,7 +32,7 @@ struct PanelMachinesTests {
     func model(_ store: DataStore, local: [SessionListItem]? = nil) -> SessionListModel {
         let state = PanelListState()
         state.synthetic = local ?? locals
-        state.idleExpanded = true
+        state.expanded = .idle
         return SessionListModel(store: store, state: state)
     }
 
@@ -51,7 +51,7 @@ struct PanelMachinesTests {
     }
 
     func idle(_ m: SessionListModel) -> some View {
-        IdleRowsContent(model: m, now: Date(timeIntervalSince1970: 2_000_000))
+        CompactRowsContent(model: m, area: .idle, now: Date(timeIntervalSince1970: 2_000_000))
     }
 
     // ── 電腦標 ─────────────────────────────────────────────────
