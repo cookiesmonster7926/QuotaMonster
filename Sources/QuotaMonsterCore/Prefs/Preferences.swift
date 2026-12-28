@@ -240,6 +240,8 @@ public struct Preferences: Equatable, Sendable, Codable {
         if machines == nil, c.contains(.shownMachines),
            (try? c.decodeNil(forKey: .shownMachines)) != true { showsRemoteSessions = false }
         machineNames = field(.machineNames)
+        tokenUnit = field(.tokenUnit)
+        projectGrouping = field(.projectGrouping)
     }
 
     /// 解不開就是 nil 的一個 Bool，不讓整張表跟著丟掉。
@@ -335,4 +337,36 @@ public struct Preferences: Equatable, Sendable, Codable {
         // `rename` 會原子地蓋掉舊的那一份，而且不會遞迴刪掉同名的資料夾。
         return rename(url.path, url.appendingPathExtension("bad").path) == 0
     }
+
+    // ── 用量 ───────────────────────────────────────────────────
+    // 新欄位附加在這裡。解碼那兩行在 `init(from:)` 最後。
+
+    /// 數量用哪一套單位寫。nil ＝ 沒調過。
+    public var tokenUnit: TokenUnit?
+
+    /// 用量頁的專案怎麼分。nil ＝ 沒調過。
+    public var projectGrouping: ProjectGroupingMode?
+}
+
+/// 用量頁的「專案」是什麼。
+public enum ProjectGroupingMode: String, Equatable, Sendable, Codable, CaseIterable {
+    /// 同一個 git repo 的子資料夾與工作樹算一個（`ProjectResolver`）。
+    case repository
+    /// 每個工作目錄各算一個。
+    case folder
+
+    public static let standard: ProjectGroupingMode = .repository
+
+    public var label: String {
+        switch self {
+        case .repository: "依 repo"
+        case .folder: "依資料夾"
+        }
+    }
+}
+
+extension Preferences {
+    /// 實際用哪一套。**預設只定義在各自的 `standard`。**
+    public var tokenUnitChoice: TokenUnit { tokenUnit ?? .standard }
+    public var projectGroupingChoice: ProjectGroupingMode { projectGrouping ?? .standard }
 }

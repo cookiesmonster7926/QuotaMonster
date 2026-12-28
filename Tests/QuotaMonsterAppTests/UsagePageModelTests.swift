@@ -195,23 +195,44 @@ struct UsagePageModelTests {
         let p = try page(model())
         let used = try cell(p, F.day(-3))
         #expect(UsageText.day(used.date, cal) == "3 月 16 日")
-        #expect(UsageText.cell(used, cal) == "3 月 16 日　7,000 萬 token")
+        #expect(UsageText.cell(used, cal, .wanYi) == "3 月 16 日　7,000 萬 token")
         let m = model()
         m.turnOlder()
         let before = try #require(try page(m).heatmap.columns.flatMap { $0 }
             .last { $0.state == .beforeRecords })
-        #expect(UsageText.cell(before, cal).hasSuffix("還沒開始記"))
-        #expect(UsageText.bar(UsageDailyBar(date: F.day(-3), total: nil, segments: []), cal)
+        #expect(UsageText.cell(before, cal, .wanYi).hasSuffix("還沒開始記"))
+        #expect(UsageText.bar(UsageDailyBar(date: F.day(-3), total: nil, segments: []), cal, .wanYi)
                 == "3/16　還沒開始記")
-        #expect(UsageText.bar(UsageDailyBar(date: F.day(-3), total: 0, segments: []), cal)
+        #expect(UsageText.bar(UsageDailyBar(date: F.day(-3), total: 0, segments: []), cal, .wanYi)
                 == "3/16　0 token")
-        #expect(UsageText.hour(14, total: 12_000) == "14 時到 15 時　1 萬 token")
-        #expect(UsageText.dailySummary(p.daily, cal).contains("最高"))
-        #expect(UsageText.dailySummary(p.daily, cal).contains("3/16"))
+        #expect(UsageText.hour(14, amountText: "1 萬") == "14 時到 15 時　1 萬 token")
+        #expect(UsageText.dailySummary(p.daily, cal, .wanYi).contains("最高"))
+        #expect(UsageText.dailySummary(p.daily, cal, .wanYi).contains("3/16"))
         #expect(UsageText.hoursSummary(p.hours, of: "一天裡什麼時候用").contains("10 時"))
         let zero = UsageHours(totals: [Int](repeating: 0, count: 24),
-                              heights: [Double](repeating: 0, count: 24))
+                              heights: [Double](repeating: 0, count: 24),
+                              amountTexts: [String](repeating: "0", count: 24))
         #expect(UsageText.hoursSummary(zero, of: "那天的時段") == "那天的時段，沒有用量")
+    }
+
+    @Test("單位：頁面與停留說明照傳進來的；換了專案、翻了頁還是同一套")
+    func unit() throws {
+        let cal = F.calendar
+        let m = UsagePageModel()
+        m.show(book: F.book(), status: .ready, now: F.now, unit: .kmb)
+        #expect(m.unit == .kmb)
+        #expect(try page(m).month.value == "100.0M")
+        m.pick(.project(F.alpha))
+        #expect(try page(m).month.value == "80.0M")
+        let used = try cell(try page(m), F.day(-3))
+        #expect(UsageText.cell(used, cal, .kmb) == "3 月 16 日　50.0M token")
+        #expect(UsageText.bar(UsageDailyBar(date: F.day(-3), total: 12_000, segments: []), cal, .kmb)
+                == "3/16　12.0K token")
+        #expect(UsageText.dailySummary(try page(m).daily, cal, .kmb).contains("最高 50.0M token"))
+
+        m.show(book: F.book(), status: .ready, now: F.now, unit: .wanYi)
+        #expect(m.unit == .wanYi)
+        #expect(try page(m).month.value == "8,000 萬")
     }
 
     // ── 版面 ───────────────────────────────────────────────────

@@ -127,9 +127,9 @@ private struct UsageHeatSquare: View {
             Color.clear.frame(width: width, height: height)
         case .beforeRecords:
             face
-                .help(UsageText.cell(cell, model.calendar))
+                .help(UsageText.cell(cell, model.calendar, model.unit))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(UsageText.cell(cell, model.calendar))
+                .accessibilityLabel(UsageText.cell(cell, model.calendar, model.unit))
         case .unused, .used:
             Button {
                 model.pick(cell)
@@ -137,8 +137,8 @@ private struct UsageHeatSquare: View {
                 face.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(UsageText.cell(cell, model.calendar))
-            .accessibilityLabel(UsageText.cell(cell, model.calendar))
+            .help(UsageText.cell(cell, model.calendar, model.unit))
+            .accessibilityLabel(UsageText.cell(cell, model.calendar, model.unit))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("usage.day.\(UsageText.shortDay(cell.date, model.calendar))")
         }

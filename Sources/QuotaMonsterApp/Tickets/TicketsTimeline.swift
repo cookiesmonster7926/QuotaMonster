@@ -5,6 +5,7 @@ import QuotaMonsterCore
 struct TicketsTimelineCard: View {
     let detail: BoardDetail
     let columns: TicketsColumns
+    let unit: TokenUnit
 
     var body: some View {
         let several = detail.batches.count > 1
@@ -30,7 +31,7 @@ struct TicketsTimelineCard: View {
                 ForEach(detail.batches) { batch in
                     Section {
                         ForEach(batch.lines) { line in
-                            TicketsLineRow(line: line, batch: batch, columns: columns)
+                            TicketsLineRow(line: line, batch: batch, columns: columns, unit: unit)
                         }
                     } header: {
                         TicketsAxisHeader(batch: batch, columns: columns, showsNote: several)
@@ -112,6 +113,7 @@ private struct TicketsLineRow: View {
     let line: BoardLine
     let batch: BoardBatch
     let columns: TicketsColumns
+    let unit: TokenUnit
 
     var body: some View {
         HStack(spacing: TicketsColumns.gap) {
@@ -124,7 +126,7 @@ private struct TicketsLineRow: View {
             TicketsTrack(line: line, ticks: TicketsAxis.ticks(batch), width: columns.track,
                          height: Self.height)
                 .help(TicketsText.hover(line))
-            TicketsTail(line: line, columns: columns)
+            TicketsTail(line: line, columns: columns, unit: unit)
         }
         .frame(height: Self.height)
         .accessibilityElement(children: .ignore)
@@ -192,6 +194,7 @@ private struct TicketsSwatch: View {
 private struct TicketsTail: View {
     let line: BoardLine
     let columns: TicketsColumns
+    let unit: TokenUnit
 
     var body: some View {
         HStack(spacing: 0) {
@@ -216,7 +219,7 @@ private struct TicketsTail: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             if columns.showsModelAndToken {
-                Text(TokenFormat.count(line.tokens))
+                Text(TokenFormat.count(line.tokens, unit: unit))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)

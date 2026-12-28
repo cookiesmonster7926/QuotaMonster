@@ -387,6 +387,8 @@ struct SettingsPageTests {
             ("pref.contextYellow.minus", "context 黃色門檻，調低", "70%"),
             ("pref.contextRed.plus", "context 紅色門檻，調高", "90%"),
             ("pref.morningHour.plus", "靜音到明早的時刻，調高", "08:00"),
+            ("pref.projectGrouping.next", "專案歸類，下一個", "依 repo"),
+            ("pref.tokenUnit.previous", "數字單位，上一個", "萬／億"),
         ]
         let controls = host.controls
         for (id, label, value) in wanted {
@@ -394,6 +396,24 @@ struct SettingsPageTests {
             #expect(control.label == label)
             #expect(control.value == value, "\(id)")
         }
+    }
+
+    @Test("「用量」這一類排在額度與通知之間，兩顆控制項照樣張")
+    func theUsageCategory() throws {
+        let store = try store()
+        let host = Host(page(store, Calls()), size: Self.pageSize)
+        defer { host.close() }
+        let sidebar = host.controls.filter { $0.id.hasPrefix("settings.category.") }
+        #expect(sidebar.map(\.id).map { String($0.dropFirst("settings.category.".count)) }
+                == ["panel", "quota", "usage", "notify", "machines", "general"])
+        #expect(sidebar.first { $0.id == "settings.category.usage" }?.label == "用量")
+        // 按下去值跟著換，左右兩顆方向相反但只有兩個值。
+        #expect(host.press("pref.tokenUnit.next"))
+        #expect(store.preferences.tokenUnit == .kmb)
+        #expect(host.controls.first { $0.id == "pref.tokenUnit.next" }?.value == "K／M／B")
+        #expect(host.press("pref.projectGrouping.previous"))
+        #expect(store.preferences.projectGrouping == .folder)
+        #expect(host.controls.first { $0.id == "pref.projectGrouping.next" }?.value == "依資料夾")
     }
 
     @Test("暱稱欄的標籤帶資料夾名")
@@ -487,7 +507,7 @@ struct SettingsPageTests {
     func theSidebarScrolls(smallest: Bool) throws {
         let size = smallest ? MainWindow.minSize : Self.pageSize
         let store = try store(), view = page(store, Calls())
-        #expect(view.categories.map(\.title) == ["選單列面板", "額度", "通知", "電腦", "一般"])
+        #expect(view.categories.map(\.title) == ["選單列面板", "額度", "用量", "通知", "電腦", "一般"])
         let host = Host(view, size: size)
         defer { host.close() }
         let scroll = try #require(host.views(NSScrollView.self).first)

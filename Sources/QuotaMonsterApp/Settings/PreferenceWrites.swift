@@ -54,6 +54,17 @@ extension DataStore {
         }
     }
 
+    func cycleProjectGrouping(_ step: Int) {
+        let next = cycled(ProjectGroupingMode.allCases, from: preferences.projectGroupingChoice,
+                          by: step)
+        edit { $0.projectGrouping = next }
+    }
+
+    func cycleTokenUnit(_ step: Int) {
+        let next = cycled(TokenUnit.allCases, from: preferences.tokenUnitChoice, by: step)
+        edit { $0.tokenUnit = next }
+    }
+
     func setReadsUsageReport(_ on: Bool) { edit { $0.readsUsageReport = on } }
 
     /// 空白＝拿掉暱稱（`Preferences.sanitised()`）。

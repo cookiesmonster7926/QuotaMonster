@@ -4,14 +4,16 @@ extension UsageBook {
 
     /// 用量頁。`scope` 不在帳裡就退回全部；`selectedDay` 是 nil、在未來、或在開始記之前，
     /// 就選這個範圍最近有用量的那一天；`heatPage` 超出範圍會夾回來。今天之後的紀錄不算。
+    /// 頁面裡的數量字串全部照 `unit` 寫。
     public func page(scope: UsageScope = .all, selectedDay: Date? = nil, heatPage: Int = 0,
-                     now: Date) -> UsagePage {
+                     now: Date, unit: TokenUnit) -> UsagePage {
         let dates = Days(self, now: now)
+        func text(_ n: Int?) -> String { TokenFormat.count(n, unit: unit) }
 
-        let allRow = row(.all, "全部專案", days, dates)
+        let allRow = row(.all, "全部專案", days, dates, unit: unit)
         let rows = projects
             .filter { $0.value.days.keys.contains { $0 <= dates.today } }
-            .map { row(.project($0.key), $0.value.name, $0.value.days, dates) }
+            .map { row(.project($0.key), $0.value.name, $0.value.days, dates, unit: unit) }
             .sorted(by: Self.precedes)
 
         // 範圍：帳裡沒有的專案退回全部。
@@ -32,7 +34,7 @@ extension UsageBook {
         if chosen == .all {
             // 開始記未滿 30 天就用實際天數。
             let average = month.flatMap { month in dates.recorded.map { month / min(30, $0) } }
-            monthNote = "平均每天 " + TokenFormat.count(average)
+            monthNote = "平均每天 " + text(average)
         } else {
             monthNote = "全部的 " + TokenFormat.percent(month ?? 0, of: allRow.month)
         }
@@ -55,34 +57,34 @@ extension UsageBook {
             scope: chosen,
             total: UsageTile(
                 title: title,
-                value: total.map { TokenFormat.count($0) + " token" } ?? "—", amount: total,
+                value: total.map { text($0) + " token" } ?? "—", amount: total,
                 note: dates.first.map { "從 \(dates.short($0)) 有紀錄以來" } ?? "還沒有紀錄"),
-            month: UsageTile(title: "近 30 天", value: TokenFormat.count(month), amount: month,
+            month: UsageTile(title: "近 30 天", value: text(month), amount: month,
                              note: monthNote),
-            week: UsageTile(title: "這 7 天", value: TokenFormat.count(week), amount: week,
-                            note: "前 7 天 " + TokenFormat.count(dates.sum(series, -13 ... -7))),
-            today: UsageTile(title: "今天到現在", value: TokenFormat.count(today), amount: today,
-                             note: "昨天 " + TokenFormat.count(dates.value(series, dates.shift(dates.today, -1)))),
+            week: UsageTile(title: "這 7 天", value: text(week), amount: week,
+                            note: "前 7 天 " + text(dates.sum(series, -13 ... -7))),
+            today: UsageTile(title: "今天到現在", value: text(today), amount: today,
+                             note: "昨天 " + text(dates.value(series, dates.shift(dates.today, -1)))),
             allRow: allRow,
             projects: rows,
             heatmap: heatmap(series, dates, page: heatPage),
-            dayCard: dayCard(series, dates, scope: chosen, selected: selectedDay),
-            daily: daily(series, dates),
-            hours: Self.hours(hours),
+            dayCard: dayCard(series, dates, scope: chosen, selected: selectedDay, unit: unit),
+            daily: daily(series, dates, unit: unit),
+            hours: Self.hours(hours, unit: unit),
             kinds: Self.shares([(.cacheRead, "重讀快取", counts.cacheRead),
                                 (.cacheWriteAndInput, "寫入快取＋新輸入", counts.cacheCreation + counts.input),
-                                (.output, "模型輸出", counts.output)], unknown: unknown),
-            who: Self.who(subagent: subagent, of: counts.total, unknown: unknown))
+                                (.output, "模型輸出", counts.output)], unknown: unknown, unit: unit),
+            who: Self.who(subagent: subagent, of: counts.total, unknown: unknown, unit: unit))
     }
 
     /// 面板的今天、這 7 天、近 14 天長條。
-    public func panelSummary(now: Date) -> UsagePanelSummary {
+    public func panelSummary(now: Date, unit: TokenUnit) -> UsagePanelSummary {
         let dates = Days(self, now: now)
         let today = dates.value(days, dates.today)
         let week = dates.sum(days, -6...0)
         return UsagePanelSummary(
-            today: today, todayText: TokenFormat.count(today),
-            week: week, weekText: TokenFormat.count(week),
+            today: today, todayText: TokenFormat.count(today, unit: unit),
+            week: week, weekText: TokenFormat.count(week, unit: unit),
             bars: TokenBars.heights(dates.window(-13...0).map { dates.value(days, $0) }))
     }
 
@@ -93,10 +95,11 @@ extension UsageBook {
     // MARK: 左欄
 
     private func row(_ scope: UsageScope, _ name: String, _ series: [Date: TokenDaySummary],
-                     _ dates: Days) -> UsageProjectRow {
+                     _ dates: Days, unit: TokenUnit) -> UsageProjectRow {
         let month = dates.sum(series, -29...0)
         return UsageProjectRow(
-            scope: scope, name: name, month: month ?? 0, monthText: TokenFormat.count(month),
+            scope: scope, name: name, month: month ?? 0,
+            monthText: TokenFormat.count(month, unit: unit),
             total: Self.total(series, through: dates.today),
             bars: TokenBars.heights(dates.window(-29...0).map { dates.value(series, $0) }))
     }
@@ -161,7 +164,7 @@ extension UsageBook {
     // MARK: 單日卡
 
     private func dayCard(_ series: [Date: TokenDaySummary], _ dates: Days, scope: UsageScope,
-                         selected: Date?) -> UsageDayCard? {
+                         selected: Date?, unit: TokenUnit) -> UsageDayCard? {
         guard let first = dates.first else { return nil }
         let asked = selected.map { dates.calendar.startOfDay(for: $0) }
             .flatMap { $0 >= first && $0 <= dates.today ? $0 : nil }
@@ -183,26 +186,29 @@ extension UsageBook {
                 .sorted { $0.total != $1.total ? $0.total > $1.total : $0.name < $1.name }
             top = ranked.prefix(5).map {
                 UsageTopProject(scope: .project($0.key), name: $0.name, total: $0.total,
-                                totalText: TokenFormat.count($0.total),
+                                totalText: TokenFormat.count($0.total, unit: unit),
                                 fraction: Double($0.total) / Double(ranked[0].total))
             }
         } else {
             families = Self.shares(UsageFamilies.order.compactMap { family in
                 let amount = summary?.families[family]?.total ?? 0
                 return amount > 0 ? (.family(family), UsageFamilies.label(family), amount) : nil
-            }, unknown: false)
-            who = Self.who(subagent: summary?.subagent.total ?? 0, of: total, unknown: false)
+            }, unknown: false, unit: unit)
+            who = Self.who(subagent: summary?.subagent.total ?? 0, of: total, unknown: false,
+                           unit: unit)
         }
 
         return UsageDayCard(
             date: date, title: "\(parts.month ?? 0) 月 \(parts.day ?? 0) 日 週\(weekday)",
-            total: total, totalText: TokenFormat.count(total), projects: top, families: families,
-            who: who, hours: Self.hours(summary?.hours ?? [Int](repeating: 0, count: 24)))
+            total: total, totalText: TokenFormat.count(total, unit: unit), projects: top,
+            families: families,
+            who: who, hours: Self.hours(summary?.hours ?? [Int](repeating: 0, count: 24), unit: unit))
     }
 
     // MARK: 近 30 天
 
-    private func daily(_ series: [Date: TokenDaySummary], _ dates: Days) -> UsageDaily {
+    private func daily(_ series: [Date: TokenDaySummary], _ dates: Days,
+                       unit: TokenUnit) -> UsageDaily {
         let window = dates.window(-29...0)
         let totals = window.map { dates.value(series, $0) }
         let peak = totals.compactMap { $0 }.max() ?? 0
@@ -222,27 +228,30 @@ extension UsageBook {
             legend: UsageFamilies.order.filter(present.contains)
                 .map { UsageLegendItem(family: $0, label: UsageFamilies.label($0)) },
             peakIndex: peak > 0 ? totals.lastIndex(of: peak) : nil,
-            peakText: peak > 0 ? "最高 " + TokenFormat.count(peak) : nil,
+            peakText: peak > 0 ? "最高 " + TokenFormat.count(peak, unit: unit) : nil,
             axisLabels: [dates.monthDay(window[0]), dates.monthDay(window[15]), "今天"])
     }
 
-    private static func hours(_ totals: [Int]) -> UsageHours {
+    private static func hours(_ totals: [Int], unit: TokenUnit) -> UsageHours {
         let peak = totals.max() ?? 0
         return UsageHours(totals: totals,
-                          heights: totals.map { peak > 0 ? Double($0) / Double(peak) : 0 })
+                          heights: totals.map { peak > 0 ? Double($0) / Double(peak) : 0 },
+                          amountTexts: totals.map { TokenFormat.count($0, unit: unit) })
     }
 
-    private static func who(subagent: Int, of total: Int, unknown: Bool) -> [UsageShare] {
+    private static func who(subagent: Int, of total: Int, unknown: Bool,
+                            unit: TokenUnit) -> [UsageShare] {
         shares([(.subagent, "subagent", subagent), (.mainThread, "主線", total - subagent)],
-               unknown: unknown)
+               unknown: unknown, unit: unit)
     }
 
     /// `unknown` ＝ 一筆紀錄都沒有：數量寫「—」而不是 0。
-    private static func shares(_ parts: [(UsageShareKind, String, Int)], unknown: Bool) -> [UsageShare] {
+    private static func shares(_ parts: [(UsageShareKind, String, Int)], unknown: Bool,
+                               unit: TokenUnit) -> [UsageShare] {
         let total = parts.reduce(0) { $0 + $1.2 }
         return parts.map { kind, label, amount in
             UsageShare(kind: kind, label: label, amount: amount,
-                       amountText: unknown ? "—" : TokenFormat.count(amount),
+                       amountText: unknown ? "—" : TokenFormat.count(amount, unit: unit),
                        percentText: TokenFormat.percent(amount, of: total),
                        fraction: total > 0 ? Double(amount) / Double(total) : 0)
         }

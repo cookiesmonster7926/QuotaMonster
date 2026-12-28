@@ -111,6 +111,8 @@ public struct UsageHours: Equatable, Sendable {
     public let totals: [Int]
     /// 固定 24 格，0…1（照實際比例，最高＝1；全部是 0 就都是 0）。
     public let heights: [Double]
+    /// 固定 24 格，每一格數量的寫法（停留說明用）。
+    public let amountTexts: [String]
 }
 
 public struct UsageTopProject: Equatable, Sendable {

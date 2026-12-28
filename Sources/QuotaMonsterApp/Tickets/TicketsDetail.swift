@@ -5,6 +5,7 @@ import QuotaMonsterCore
 struct TicketsDetailPane: View {
     let page: BoardPage
     let sessionId: String
+    let unit: TokenUnit
 
     private static let padding: CGFloat = 18
     /// 四格排一列至少要這麼寬，不夠就兩列。
@@ -34,8 +35,8 @@ struct TicketsDetailPane: View {
     @ViewBuilder private var content: some View {
         if let layout = TicketsAxis.layout(page, sessionId: sessionId, width: width) {
             VStack(spacing: 14) {
-                TicketsTiles(detail: layout.detail, twoRows: width < Self.fourAcross)
-                TicketsTimelineCard(detail: layout.detail, columns: layout.columns)
+                TicketsTiles(detail: layout.detail, twoRows: width < Self.fourAcross, unit: unit)
+                TicketsTimelineCard(detail: layout.detail, columns: layout.columns, unit: unit)
             }
         }
     }
@@ -44,6 +45,7 @@ struct TicketsDetailPane: View {
 private struct TicketsTiles: View {
     let detail: BoardDetail
     let twoRows: Bool
+    let unit: TokenUnit
 
     var body: some View {
         Group {
@@ -71,7 +73,8 @@ private struct TicketsTiles: View {
     }
     private var fourth: some View {
         TicketsTile(id: "tokens", label: "工單 token",
-                    value: TicketsText.tokens(detail.tokens, partial: detail.tokensIsPartial),
+                    value: TicketsText.tokens(detail.tokens, partial: detail.tokensIsPartial,
+                                              unit: unit),
                     note: "看板記到的量")
     }
 }

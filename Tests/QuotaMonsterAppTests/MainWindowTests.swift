@@ -25,6 +25,8 @@ struct MainWindowTests {
         let home: URL
         let clock = Locked(Rig.base)
         let usageCalls = Locked(0)
+        /// 只讀帳本的次數（不掃紀錄檔）。
+        let loadCalls = Locked(0)
         let boardCalls = Locked(0)
         /// 最舊的在前：(session id, 幾分鐘前)。
         let boardRows = Locked<[(String, Double)]>([("aaa", 5), ("bbb", 50), ("ccc", 90)])
@@ -36,10 +38,13 @@ struct MainWindowTests {
         let shell: MainShell
         var window: MainWindow { shell.window }
 
-        init() throws {
+        /// `preferences`：視窗接起來之前就存好的偏好。
+        init(preferences: (inout Preferences) -> Void = { _ in }) throws {
             home = try monitorHome()
             let clock = clock, usageCalls = usageCalls, boardCalls = boardCalls
             let boardRows = boardRows, boardMissing = boardMissing, held = held
+            let loadCalls = loadCalls
+            let grouping = ProjectGroupingSetting()
             let usage = UsageLedgerMonitor<UsageBook>(
                 home: home, tick: 600, now: { clock.value },
                 update: { _, _ in
@@ -48,14 +53,22 @@ struct MainWindowTests {
                     return (Rig.ledger(), TokenUpdateStats())
                 },
                 fingerprint: { _ in nil },
-                build: MainFeeds.usageBuild(home: home))
+                load: { _, _ in
+                    loadCalls.mutate { $0 += 1 }
+                    return Rig.ledger()
+                },
+                build: MainFeeds.usageBuild(home: home, grouping: grouping))
             let board = BoardMonitor(home: home, tick: 600, now: { clock.value }, read: { _, _ in
                 boardCalls.mutate { $0 += 1 }
                 let sessions = boardRows.value.map { Rig.session($0.0, ago: $0.1) }
                 return boardMissing.value ? (nil, sessions) : (sessions, [])
             })
-            feeds = MainFeeds(usage: usage, board: board, homeFolderName: "demo", now: { clock.value })
+            feeds = MainFeeds(usage: usage, board: board, homeFolderName: "demo", grouping: grouping,
+                              now: { clock.value })
             store = DataStore(home: home)
+            var saved = store.preferences
+            preferences(&saved)
+            store.setPreferences(saved)
             let screen = screen
             let window = MainWindow(store: store, feeds: feeds,
                                     present: { screen.presented.append($0) },
@@ -78,7 +91,9 @@ struct MainWindowTests {
             var ledger = TokenLedger()
             let now = Int64(base.timeIntervalSince1970 * 1000)
             // 不放 /tmp 底下：那一類會被併成「暫存」一個專案。
-            for (i, cwd) in ["/srv/demo/alpha", "/srv/demo/beta", "/srv/demo/alpha"].enumerated() {
+            // `alpha/sub` 不在 git 裡：依 repo 併進 `alpha`，依資料夾自己一個。
+            for (i, cwd) in ["/srv/demo/alpha", "/srv/demo/beta", "/srv/demo/alpha",
+                             "/srv/demo/alpha/sub"].enumerated() {
                 ledger.add(TokenRecord(messageID: "msg_\(i)", requestID: "req_\(i)",
                                        timestampMillis: now - Int64(i) * 86_400_000 - 1_000,
                                        cwd: cwd, model: "claude-sonnet-demo", isSubagent: false,
@@ -582,6 +597,158 @@ struct MainWindowTests {
         #expect(pages.boardBuilds == opened + 2, "回到畫面上要用手上最新的一份重畫")
     }
 
+    // ── 設定頁的「用量」 ───────────────────────────────────────
+
+    static func usagePage(_ rig: Rig) throws -> UsagePage {
+        guard case .page(let page, _)? = rig.window.pages?.usage.screen else {
+            throw UsageFixture.NotAPage(screen: "\(String(describing: rig.window.pages?.usage.screen))")
+        }
+        return page
+    }
+
+    static func projects(_ rig: Rig) -> [String] {
+        ((try? usagePage(rig))?.projects.map(\.name) ?? []).sorted()
+    }
+
+    static func tokenTile(_ host: Host) -> String? {
+        TicketsPageViewTests.spoken(host)["tickets.tile.tokens"]
+    }
+
+    @Test("存好的單位：開窗第一格就是那一套，用量頁與工單頁都是")
+    func savedUnitIsUsedFromTheStart() async throws {
+        let rig = try Rig { $0.tokenUnit = .kmb }
+        defer { rig.close() }
+        try await rig.start()
+        let host = try await rig.open(.usage)
+        #expect(try Self.usagePage(rig).today.value == "1.0K")
+        rig.window.show(tab: .tickets)
+        try await rig.idle()
+        Host.settle()
+        #expect(Self.tokenTile(host) == "工單 token，1.0K")
+    }
+
+    @Test("在設定頁按一下單位：回到用量頁與工單頁都換了，不掃紀錄也不重讀帳本")
+    func changingTheUnitInSettings() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try await rig.start()
+        let host = try await rig.open(.usage)
+        #expect(try Self.usagePage(rig).today.value == "1,000")
+        rig.window.show(tab: .settings)
+        Host.settle()
+        let scans = rig.usageCalls.value
+        #expect(host.press("pref.tokenUnit.next"))
+        #expect(rig.store.preferences.tokenUnit == .kmb)
+        rig.window.show(tab: .usage)
+        try await monitorWait(5) {
+            Host.settle()
+            return (try? Self.usagePage(rig).today.value) == "1.0K"
+        }
+        #expect(try Self.usagePage(rig).today.value == "1.0K")
+        rig.window.show(tab: .tickets)
+        try await rig.idle()
+        Host.settle()
+        #expect(Self.tokenTile(host) == "工單 token，1.0K")
+        #expect(rig.usageCalls.value == scans && rig.loadCalls.value == 0)
+    }
+
+    @Test("頁面開著時單位從別處換了：當下跟著換", arguments: [MainTab.usage, .tickets])
+    func theOpenPageFollowsTheUnit(tab: MainTab) async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try await rig.start()
+        let host = try await rig.open(tab)
+        func shown() -> String? {
+            tab == .usage ? try? Self.usagePage(rig).today.value : Self.tokenTile(host)
+        }
+        let wan = tab == .usage ? "1,000" : "工單 token，1,000"
+        let short = tab == .usage ? "1.0K" : "工單 token，1.0K"
+        #expect(shown() == wan)
+        for (unit, expected) in [(TokenUnit.kmb, short), (.wanYi, wan), (.kmb, short)] {
+            var next = rig.store.preferences
+            next.tokenUnit = unit
+            rig.store.setPreferences(next)
+            try await monitorWait(5) {
+                Host.settle()
+                return shown() == expected
+            }
+            #expect(shown() == expected, "\(unit)")
+        }
+    }
+
+    @Test("在設定頁換歸類：只讀帳本重做，紀錄一次都不重掃；換回來也是")
+    func changingTheGroupingRebuilds() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try await rig.start()
+        let host = try await rig.open(.usage)
+        #expect(Self.projects(rig) == ["alpha", "beta"])
+        rig.window.show(tab: .settings)
+        Host.settle()
+        let scans = rig.usageCalls.value
+
+        #expect(host.press("pref.projectGrouping.next"))
+        #expect(rig.store.preferences.projectGrouping == .folder)
+        try await monitorWait(5) {
+            Host.settle()
+            return rig.loadCalls.value == 1 && !rig.feeds.usage.isRunning
+        }
+        rig.window.show(tab: .usage)
+        #expect(Self.projects(rig) == ["alpha", "beta", "sub"])
+
+        rig.window.show(tab: .settings)
+        Host.settle()
+        #expect(host.press("pref.projectGrouping.next"))
+        try await monitorWait(5) {
+            Host.settle()
+            return rig.loadCalls.value == 2 && !rig.feeds.usage.isRunning
+        }
+        rig.window.show(tab: .usage)
+        #expect(Self.projects(rig) == ["alpha", "beta"])
+        #expect(rig.usageCalls.value == scans, "換歸類不可以重掃紀錄")
+    }
+
+    @Test("改別的偏好、或歸類沒變：不重做")
+    func unrelatedPreferencesDoNotRebuild() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try await rig.start()
+        _ = try await rig.open(.usage)
+        let pages = try #require(rig.window.pages)
+        let builds = pages.usage.builds
+        rig.store.setMorningHour(9)
+        rig.store.cycleProjectGrouping(2)   // 轉一圈回到原本的
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.loadCalls.value == 0)
+        #expect(pages.usage.builds == builds)
+    }
+
+    @Test("存好的歸類：第一輪就照它分")
+    func savedGroupingIsUsedFromTheStart() async throws {
+        let rig = try Rig { $0.projectGrouping = .folder }
+        defer { rig.close() }
+        try await rig.start()
+        _ = try await rig.open(.usage)
+        #expect(Self.projects(rig) == ["alpha", "beta", "sub"])
+        #expect(rig.loadCalls.value == 0)
+    }
+
+    @Test("視窗沒開時換歸類也算數；關窗前後換的都不會掉")
+    func groupingChangesWhileClosed() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try await rig.start()
+        _ = try await rig.open(.settings)
+        rig.window.window?.close()
+        rig.store.cycleProjectGrouping(1)
+        try await monitorWait(5) { rig.loadCalls.value == 1 && !rig.feeds.usage.isRunning }
+        _ = try await rig.open(.usage)
+        #expect(Self.projects(rig) == ["alpha", "beta", "sub"])
+        rig.store.cycleProjectGrouping(1)
+        try await monitorWait(5) { Self.projects(rig) == ["alpha", "beta"] }
+        #expect(Self.projects(rig) == ["alpha", "beta"], "開著的用量頁要跟著換")
+    }
+
     // ── 切分頁、關窗 ───────────────────────────────────────────
 
     @Test("切走再切回來：用量的專案與日子、工單選到的 session 都還在")
@@ -750,6 +917,54 @@ struct MainWindowTests {
         try files.removeItem(at: tree)
         try files.removeItem(at: admin)
         #expect(try await names() == ["alpha"], "刪掉的工作樹要靠記憶歸回去")
+    }
+
+    @Test("正式的接法換歸類：紀錄檔拿掉了也重做得出來（只靠帳本），刪掉的工作樹換回來還認得")
+    func groupingWithTheRealLedger() async throws {
+        let home = try monitorHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let files = FileManager.default
+        let main = home.appendingPathComponent("work/alpha")
+        let tree = home.appendingPathComponent("work/alpha-side")
+        let admin = main.appendingPathComponent(".git/worktrees/side")
+        for folder in [admin, tree] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data("gitdir: \(admin.path)\n".utf8).write(to: tree.appendingPathComponent(".git"))
+        try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
+        let logs = home.appendingPathComponent(".claude/projects/demo")
+        try files.createDirectory(at: logs, withIntermediateDirectories: true)
+        func line(_ id: String, _ cwd: URL) -> String {
+            """
+            {"type":"assistant","timestamp":"2001-09-09T01:00:00.000Z","cwd":"\(cwd.path)",\
+            "requestId":"req_\(id)","message":{"id":"msg_\(id)","model":"claude-sonnet-demo",\
+            "usage":{"input_tokens":1,"output_tokens":2}}}
+
+            """
+        }
+        try Data((line("a", main) + line("b", tree)).utf8)
+            .write(to: logs.appendingPathComponent("s.jsonl"))
+
+        let feeds = MainFeeds.live(home: home, ledgerStore: home.appendingPathComponent("ledger"),
+                                   boardHome: home)
+        func names() -> [String] {
+            (feeds.usage.state.value?.projects.values.map(\.name) ?? []).sorted()
+        }
+        feeds.start()
+        defer { feeds.stop() }
+        try await monitorWait { !feeds.usage.isRunning }
+        #expect(names() == ["alpha"])
+
+        // 紀錄檔與工作樹都拿掉：接下來的每一步只有帳本與記下的專案可以用。
+        try files.removeItem(at: logs)
+        try files.removeItem(at: tree)
+        try files.removeItem(at: admin)
+        feeds.setProjectGrouping(.folder)
+        try await monitorWait { !feeds.usage.isRunning }
+        #expect(names() == ["alpha", "alpha-side"])
+        feeds.setProjectGrouping(.repository)
+        try await monitorWait { !feeds.usage.isRunning }
+        #expect(names() == ["alpha"])
     }
 
     // ── 渲染指令 ───────────────────────────────────────────────

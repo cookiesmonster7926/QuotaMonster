@@ -88,6 +88,21 @@ final class MainWindow: NSObject, NSWindowDelegate {
         super.init()
         feeds.usage.onChange = { [weak self] _ in self?.showUsage() }
         feeds.board.onChange = { [weak self] _ in self?.boardChanged() }
+        // 建構的時候監看器還沒開始：存好的歸類第一輪就用得到。
+        followPreferences()
+    }
+
+    /// 偏好裡跟用量資料有關的兩格，換了就跟上，視窗開不開都一樣。
+    /// （工單頁的單位由 `MainRootView` 直接讀。）
+    private func followPreferences() {
+        let (unit, grouping) = withObservationTracking {
+            (store.preferences.tokenUnitChoice, store.preferences.projectGroupingChoice)
+        } onChange: { [weak self] in
+            // 這裡是「快要換」的時候：排到下一拍才讀得到新的值，也重新登記。
+            Task { @MainActor in self?.followPreferences() }
+        }
+        feeds.setProjectGrouping(grouping)
+        if let pages, pages.usage.unit != unit { showUsage() }
     }
 
     /// 最小化、整扇被蓋住都算看不到。
@@ -170,7 +185,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func showUsage() {
         let state = feeds.usage.state
-        pages?.usage.show(book: state.value, status: UsagePageStatus(state), now: feeds.now())
+        pages?.usage.show(book: state.value, status: UsagePageStatus(state), now: feeds.now(),
+                          unit: store.preferences.tokenUnitChoice)
     }
 
     private func showBoard() {

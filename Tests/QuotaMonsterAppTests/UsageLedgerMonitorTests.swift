@@ -658,6 +658,212 @@ struct UsageLedgerMonitorTests {
         #expect(monitor.state.value == ["5 \(repo.path)", "5 \(repo.path)"])
     }
 
+    // MARK: - 設定換了：只用存好的帳本重做
+
+    /// `offset` 是「外面的設定」：build 的結果跟著它走。`scans` 是掃紀錄檔的次數，`loads` 是只讀帳本的次數。
+    private final class Rebuild {
+        let home: URL
+        let clock = MonitorClock()
+        let offset = Locked(0)
+        let scans = Locked(0)
+        let loads = Locked(0)
+        let scanHeld = Locked(false)
+        let loadHeld = Locked(false)
+        let scanFails = Locked(false)
+        let loadFails = Locked(false)
+        let changes: Locked<[UsageLedgerState<Int>]> = Locked([])
+        /// 最近一次 build 在不在主執行緒。
+        let builtOnMain = Locked(false)
+        let monitor: UsageLedgerMonitor<Int>
+
+        @MainActor
+        init(fingerprint: Int? = nil) throws {
+            home = try monitorHome()
+            let clock = clock, offset = offset, scans = scans, loads = loads
+            let scanHeld = scanHeld, loadHeld = loadHeld, scanFails = scanFails, loadFails = loadFails
+            let builtOnMain = builtOnMain, changes = changes
+            @Sendable func wait(_ held: Locked<Bool>) {
+                let began = Date()
+                while held.value, Date().timeIntervalSince(began) < 30 { usleep(2_000) }
+            }
+            @Sendable func ledger(_ records: Int) -> TokenLedger {
+                var ledger = TokenLedger()
+                for i in 0..<records {
+                    ledger.add(TokenRecord(messageID: "msg_\(i)", requestID: "req_\(i)",
+                                           timestampMillis: 1_000, cwd: "/tmp/demo/alpha",
+                                           model: "claude-demo", isSubagent: false,
+                                           counts: TokenCounts(output: 1)))
+                }
+                return ledger
+            }
+            monitor = UsageLedgerMonitor<Int>(
+                home: home, tick: 600, now: { clock.now },
+                update: { _, _ in
+                    scans.mutate { $0 += 1 }
+                    wait(scanHeld)
+                    if scanFails.value { throw TokenStoreError.io("demo") }
+                    return (ledger(1), TokenUpdateStats())
+                },
+                fingerprint: { _ in fingerprint },
+                load: { _, _ in
+                    loads.mutate { $0 += 1 }
+                    wait(loadHeld)
+                    if loadFails.value { throw TokenStoreError.busy }
+                    return ledger(2)
+                },
+                build: { ledger, _ in
+                    builtOnMain.mutate { $0 = pthread_main_np() != 0 }
+                    return ledger.count + offset.value
+                })
+            monitor.onChange = { state in changes.mutate { $0.append(state) } }
+        }
+
+        @MainActor
+        func close() {
+            scanHeld.mutate { $0 = false }
+            loadHeld.mutate { $0 = false }
+            monitor.stop()
+            try? FileManager.default.removeItem(at: home)
+        }
+
+        @MainActor
+        func start() async {
+            monitor.start()
+            await monitor.waitUntilIdle()
+        }
+
+        @MainActor
+        func tick(after seconds: TimeInterval) async {
+            clock.advance(seconds)
+            monitor.poll()
+            await monitor.waitUntilIdle()
+        }
+    }
+
+    @Test("rebuild：只讀帳本、不掃紀錄檔，資料的時刻不變，下一次掃描也不往後延")
+    func rebuildOnlyLoads() async throws {
+        let rig = try Rebuild()
+        defer { rig.close() }
+        await rig.start()
+        #expect(describe(rig.monitor.state) == "ready 1 @0")
+        rig.clock.advance(500)
+        rig.offset.mutate { $0 = 100 }
+        rig.monitor.rebuild()
+        #expect(rig.monitor.isRunning)
+        await rig.monitor.waitUntilIdle()
+        #expect(describe(rig.monitor.state) == "ready 102 @0")
+        #expect(rig.scans.value == 1 && rig.loads.value == 1)
+        #expect(rig.changes.value.map(describe) == ["ready 1 @0", "ready 102 @0"])
+        #expect(!rig.builtOnMain.value)
+        // 上一次掃描是 900 秒前：照原本的時間到期。
+        await rig.tick(after: 400)
+        #expect(rig.scans.value == 2)
+    }
+
+    @Test("rebuild：舊結果（stale）重做之後還是 stale")
+    func rebuildKeepsStale() async throws {
+        let rig = try Rebuild()
+        defer { rig.close() }
+        await rig.start()
+        rig.scanFails.mutate { $0 = true }
+        await rig.tick(after: 900)
+        #expect(describe(rig.monitor.state) == "stale 1 @0 io")
+        rig.offset.mutate { $0 = 100 }
+        rig.monitor.rebuild()
+        await rig.monitor.waitUntilIdle()
+        #expect(describe(rig.monitor.state) == "stale 102 @0 io")
+    }
+
+    @Test("rebuild：沒有結果、也沒有輪次在跑時什麼都不做；沒 start 也不做")
+    func rebuildWithoutAResult() async throws {
+        let rig = try Rebuild()
+        defer { rig.close() }
+        rig.monitor.rebuild()
+        #expect(!rig.monitor.isRunning)
+        rig.scanFails.mutate { $0 = true }
+        await rig.start()
+        rig.monitor.rebuild()
+        #expect(!rig.monitor.isRunning)
+        #expect(rig.loads.value == 0)
+    }
+
+    @Test("rebuild：那一輪還在跑，等它收完再重做；途中有人要新的也照樣補掃")
+    func rebuildWaitsForTheRound() async throws {
+        let rig = try Rebuild()
+        defer { rig.close() }
+        rig.scanHeld.mutate { $0 = true }
+        rig.monitor.start()
+        try await monitorWait { rig.scans.value == 1 }
+        rig.offset.mutate { $0 = 100 }
+        rig.monitor.rebuild()
+        rig.clock.advance(20)
+        rig.monitor.setWatched(true)
+        #expect(rig.loads.value == 0, "同時只有一輪")
+        rig.scanHeld.mutate { $0 = false }
+        await rig.monitor.waitUntilIdle()
+        #expect(rig.loads.value == 1 && rig.scans.value == 2)
+        #expect(rig.changes.value.map(describe).prefix(2) == ["ready 101 @0", "ready 102 @0"])
+        // 補掃的那一輪排在重做之後。
+        #expect(describe(rig.monitor.state) == "ready 101 @20")
+    }
+
+    @Test("rebuild：重做途中又換一次，再做一次；拍子與開視窗不會插進來")
+    func rebuildAgainWhileRebuilding() async throws {
+        let rig = try Rebuild()
+        defer { rig.close() }
+        await rig.start()
+        rig.loadHeld.mutate { $0 = true }
+        rig.monitor.rebuild()
+        try await monitorWait { rig.loads.value == 1 }
+        rig.monitor.rebuild()
+        rig.clock.advance(10_000)
+        rig.monitor.poll()
+        #expect(rig.scans.value == 1 && rig.loads.value == 1)
+        rig.loadHeld.mutate { $0 = false }
+        await rig.monitor.waitUntilIdle()
+        #expect(rig.loads.value == 2 && rig.scans.value == 1)
+    }
+
+    @Test("rebuild 讀不到帳本：手上的結果不動；下一輪整輪重跑，指紋沒變也不省")
+    func failedRebuildForcesAScan() async throws {
+        let rig = try Rebuild(fingerprint: 7)
+        defer { rig.close() }
+        await rig.start()
+        // 對照：指紋沒變時那一輪不掃。
+        await rig.tick(after: 900)
+        #expect(rig.scans.value == 1)
+        rig.offset.mutate { $0 = 100 }
+        rig.loadFails.mutate { $0 = true }
+        let before = rig.changes.value.count
+        rig.monitor.rebuild()
+        await rig.monitor.waitUntilIdle()
+        #expect(describe(rig.monitor.state) == "ready 1 @900")
+        #expect(rig.changes.value.count == before)
+        await rig.tick(after: 900)
+        #expect(rig.scans.value == 2)
+        #expect(describe(rig.monitor.state) == "ready 101 @1800")
+    }
+
+    @Test("rebuild 途中 stop：結果不收，之後也不再做")
+    func stopDropsTheRebuild() async throws {
+        let rig = try Rebuild()
+        defer { rig.close() }
+        await rig.start()
+        rig.loadHeld.mutate { $0 = true }
+        rig.monitor.rebuild()
+        try await monitorWait { rig.loads.value == 1 }
+        rig.monitor.rebuild()
+        rig.monitor.stop()
+        rig.loadHeld.mutate { $0 = false }
+        await rig.monitor.waitUntilIdle()
+        #expect(describe(rig.monitor.state) == "preparing")
+        #expect(rig.loads.value == 1)
+        // 停掉之前排的重做，不可以留到下一次開始。
+        await rig.start()
+        #expect(rig.monitor.state.value != nil)
+        #expect(rig.loads.value == 1)
+    }
+
     @Test("指定的存檔位置被拒絕時分得出來")
     func forbiddenStore() async throws {
         let home = try monitorHome()

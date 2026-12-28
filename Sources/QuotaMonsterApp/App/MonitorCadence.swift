@@ -33,6 +33,11 @@ struct MonitorCadence {
         startedAt = time
     }
 
+    /// 佔住這一輪的位置、但不是一次掃描（只用帳本重做結果）：起點不動，下一次掃描不往後延。
+    mutating func borrowed() {
+        running = true
+    }
+
     /// 回傳：要不要馬上補跑一次。
     mutating func finished() -> Bool {
         running = false

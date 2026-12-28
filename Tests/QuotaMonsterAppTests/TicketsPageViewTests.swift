@@ -194,6 +194,30 @@ struct TicketsPageViewTests {
         #expect(spoken["tickets.tile.tokens"] == "工單 token，至少 3 萬")
     }
 
+    @Test("單位傳得到上面的 token 格與時間軸右邊那一欄")
+    func unitReachesTheTileAndTheColumn() throws {
+        let page = Self.page([TicketsLayoutTests.session("a", [
+            TicketsLayoutTests.ticket("1", .completed, ago: 9, minutes: 2, tokens: 64_290_000),
+        ])])
+        /// 只留右緣那一欄、四格以下的部分：裡面會變的只有每張工單的 token 字。
+        func column(_ unit: TokenUnit) throws -> (tile: String?, column: Data) {
+            let host = Host(TicketsPageView(page: page, state: .ready, unit: unit), size: Self.wide)
+            defer { host.close() }
+            let rep = try #require(NSBitmapImageRep(data: try host.picture()))
+            let scale = CGFloat(rep.pixelsWide) / Self.wide.width
+            let area = CGRect(x: (Self.wide.width - 110) * scale, y: 130 * scale,
+                              width: 110 * scale, height: 160 * scale)
+            let part = NSBitmapImageRep(cgImage: try #require(rep.cgImage?.cropping(to: area)))
+            return (Self.spoken(host)["tickets.tile.tokens"],
+                    try #require(part.representation(using: .png, properties: [:])))
+        }
+        let wan = try column(.wanYi), again = try column(.wanYi), kmb = try column(.kmb)
+        #expect(wan.tile == "工單 token，6,429 萬")
+        #expect(kmb.tile == "工單 token，64.3M")
+        #expect(wan.column == again.column, "同一套單位畫兩次要一樣，下一行的比較才算數")
+        #expect(wan.column != kmb.column, "時間軸那一欄沒跟著換")
+    }
+
     @Test("換到另一個 session 從頭看起")
     func switchingScrollsToTop() throws {
         let page = Self.page([Self.session("a", ago: 10, count: 40),
