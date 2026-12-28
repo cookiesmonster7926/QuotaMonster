@@ -84,6 +84,7 @@ final class PanelUsageModel {
         guard isOpen, isOn, let feeds else { return }
         let state = feeds.usage.state
         let newSummary = state.value?.panelSummary(now: feeds.now(),
+                                                   updatedAt: state.updatedAt,
                                                    unit: store.preferences.tokenUnitChoice)
         let newStatus = UsagePageStatus(state)
         if summary != newSummary { summary = newSummary }

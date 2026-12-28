@@ -125,7 +125,7 @@ private struct UsageHeatSquare: View {
         switch cell.state {
         case .future:
             Color.clear.frame(width: width, height: height)
-        case .beforeRecords:
+        case .beforeRecords, .unseen:
             face
                 .help(UsageText.cell(cell, model.calendar, model.unit))
                 .accessibilityElement(children: .ignore)
@@ -148,7 +148,7 @@ private struct UsageHeatSquare: View {
         let shape = RoundedRectangle(cornerRadius: max(2, height * 0.2))
         return ZStack {
             switch cell.state {
-            case .beforeRecords, .future:
+            case .beforeRecords, .unseen, .future:
                 // 沒有紀錄 ≠ 沒有用：只畫外框，不填色。
                 shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7)
             case .unused:
@@ -171,7 +171,7 @@ private struct UsageHeatSquare: View {
         switch cell.state {
         case .used(4): .black.opacity(0.75)
         case .used: .white.opacity(0.85)
-        case .unused, .beforeRecords, .future: .white.opacity(0.35)
+        case .unused, .beforeRecords, .unseen, .future: .white.opacity(0.35)
         }
     }
 }

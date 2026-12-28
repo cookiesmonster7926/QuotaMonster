@@ -30,8 +30,8 @@ public struct UsageProjectRow: Equatable, Sendable {
     public let name: String
     public var place: String? = nil
     public var fullName: String { UsageBook.fullName(name, in: place) }
-    /// 近 30 天。
-    public let month: Int
+    /// 近 30 天。nil ＝ 這 30 天一天都沒看過。
+    public let month: Int?
     public let monthText: String
     /// 歷來總量。
     public let total: Int
@@ -44,6 +44,8 @@ public enum UsageHeatState: Equatable, Sendable {
     case future
     /// 整本帳最早那一天之前（還沒開始記）。
     case beforeRecords
+    /// 手上的結果沒看過這一天（最後一次更新在它之前）。不知道有沒有用。
+    case unseen
     /// 有在記、那天沒有用。
     case unused
     /// 1（少）…4（多）。分級規則見 `UsageHeatmap`。
@@ -55,7 +57,7 @@ public struct UsageHeatCell: Equatable, Sendable {
     public let date: Date
     /// 幾號。
     public let day: Int
-    /// `.future`／`.beforeRecords` 是 nil，`.unused` 是 0。
+    /// `.future`／`.beforeRecords`／`.unseen` 是 nil，`.unused` 是 0。
     public let total: Int?
     public let state: UsageHeatState
 }
@@ -155,10 +157,12 @@ public struct UsageDailySegment: Equatable, Sendable {
 
 public struct UsageDailyBar: Equatable, Sendable {
     public let date: Date
-    /// nil ＝ 還沒開始記。
+    /// nil ＝ 還沒開始記，或沒看過（`isUnseen`）。
     public let total: Int?
     /// 由上而下的堆疊順序（`UsageFamilies.order`），只列有用到的。
     public let segments: [UsageDailySegment]
+    /// 手上的結果沒看過這一天。
+    public var isUnseen = false
 }
 
 public struct UsageLegendItem: Equatable, Sendable {
@@ -205,6 +209,8 @@ public struct UsagePage: Equatable, Sendable {
 
 /// 面板的用量小區塊。
 public struct UsagePanelSummary: Equatable, Sendable {
+    /// 帳本裡有沒有今天以前的紀錄。跟「這 7 天有沒有數字」是兩件事：資料太舊時那 7 天全沒看過。
+    public let hasRecords: Bool
     public let today: Int?
     public let todayText: String
     /// 這 7 天（含今天）。

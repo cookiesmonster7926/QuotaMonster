@@ -10,12 +10,14 @@ import Testing
 struct PanelUsageSectionTests {
 
     static func summary(_ unit: TokenUnit = .wanYi) -> UsagePanelSummary {
-        UsagePanelSummary(today: 64_290_000, todayText: TokenFormat.count(64_290_000, unit: unit),
+        UsagePanelSummary(hasRecords: true, today: 64_290_000,
+                          todayText: TokenFormat.count(64_290_000, unit: unit),
                           week: 3_820_000_000, weekText: TokenFormat.count(3_820_000_000, unit: unit),
                           bars: [nil, nil, 0, 0.25, 0.5, 1, 0.3, 0, 0.6, 0.4, 0.8, 0.2, 0.9, 0.1])
     }
 
-    static let noRecords = UsagePanelSummary(today: nil, todayText: "—", week: nil, weekText: "—",
+    static let noRecords = UsagePanelSummary(hasRecords: false, today: nil, todayText: "—",
+                                             week: nil, weekText: "—",
                                              bars: [Double?](repeating: nil, count: 14))
 
     static let statuses: [UsagePageStatus] = [

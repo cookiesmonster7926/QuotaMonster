@@ -15,9 +15,20 @@ extension TicketsText {
     }
 }
 
+// 出貨的程式碼一定要傳「資料是什麼時候的」；沒在驗新舊的測試＝結果是剛剛更新的。
 extension UsagePageModel {
     func show(book: UsageBook?, status: UsagePageStatus, now: Date) {
-        show(book: book, status: status, now: now, unit: .standard)
+        show(book: book, status: status, now: now, updatedAt: now, unit: .standard)
+    }
+
+    func show(book: UsageBook?, status: UsagePageStatus, now: Date, unit: TokenUnit) {
+        show(book: book, status: status, now: now, updatedAt: now, unit: unit)
+    }
+}
+
+extension UsageBook {
+    func panelSummary(now: Date, unit: TokenUnit) -> UsagePanelSummary {
+        panelSummary(now: now, updatedAt: now, unit: unit)
     }
 }
 

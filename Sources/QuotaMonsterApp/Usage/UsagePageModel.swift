@@ -49,7 +49,7 @@ struct UsageSelection: Equatable {
     mutating func pick(_ cell: UsageHeatCell) {
         switch cell.state {
         case .unused, .used: selectedDay = cell.date
-        case .future, .beforeRecords: return
+        case .future, .beforeRecords, .unseen: return
         }
     }
 
@@ -75,7 +75,8 @@ struct UsageSidebarRows: Equatable {
     var shown: [UsageProjectRow] { active + quiet }
 
     init(_ rows: [UsageProjectRow], selected: UsageScope, expanded: Bool) {
-        active = rows.filter { $0.month > 0 }
+        // nil（這 30 天都沒看過）不算「沒有用量」。
+        active = rows.filter { $0.month != 0 }
         let rest = rows.filter { $0.month == 0 }
         idle = rest.count
         quiet = expanded ? rest : rest.filter { $0.scope == selected }
@@ -99,12 +100,15 @@ final class UsagePageModel {
     @ObservationIgnored private var book: UsageBook?
     @ObservationIgnored private var status = UsagePageStatus.preparing
     @ObservationIgnored private var now = Date(timeIntervalSince1970: 0)
+    @ObservationIgnored private var updatedAt: Date?
 
     /// 輸入換了（新的結果、新的狀態、換了單位、或只是時間走了）就叫一次。
-    func show(book: UsageBook?, status: UsagePageStatus, now: Date, unit: TokenUnit) {
+    /// `updatedAt` 是手上這份結果的資料時刻（nil ＝ 不知道），決定哪幾天算「看過」。
+    func show(book: UsageBook?, status: UsagePageStatus, now: Date, updatedAt: Date?, unit: TokenUnit) {
         self.book = book
         self.status = status
         self.now = now
+        self.updatedAt = updatedAt
         self.unit = unit
         if let book { calendar = book.calendar }
         rebuild()
@@ -138,7 +142,7 @@ final class UsagePageModel {
         guard let book else { return screen = Self.withoutRecords(status, otherwise: .preparing) }
         builds += 1
         let page = book.page(scope: selection.scope, selectedDay: selection.selectedDay,
-                             heatPage: selection.heatPage, now: now, unit: unit)
+                             heatPage: selection.heatPage, now: now, updatedAt: updatedAt, unit: unit)
         // 一筆都沒有：不畫一整頁的 0。
         guard page.total.amount != nil else {
             return screen = Self.withoutRecords(status, otherwise: .noRecords)
