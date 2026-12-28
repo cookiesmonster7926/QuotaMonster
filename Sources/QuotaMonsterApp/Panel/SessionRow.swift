@@ -135,13 +135,13 @@ struct SessionRow: View {
             // 一輪講完的那一刻整列的名字會往右跳一下。
             ZStack {
                 switch status {
-                case .finished:
+                case .finished where !awaitsDecision:
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(SignalPalette.color(glow, onDark: scheme == .dark))
-                case .busy, .idle:
+                case .finished, .busy, .idle:
                     Circle()
-                        .fill(session.needsHuman ? Color.orange
+                        .fill(session.needsHuman || awaitsDecision ? Color.orange
                               : status == .busy ? Color.accentColor
                                                 : Color.secondary.opacity(0.5))
                         .frame(width: 6, height: 6)
@@ -161,7 +161,9 @@ struct SessionRow: View {
             Spacer(minLength: 4)
             // 狀態與時間永遠不被擠掉 —— 它們比完整路徑重要。
             HStack(spacing: 6) {
-                if case .finished(let finish) = status {
+                if awaitsDecision {
+                    badge(PanelCaption.needsYou, AnyShapeStyle(.orange))
+                } else if case .finished(let finish) = status {
                     Text(FinishCaption.label(finishedAt: finish.finishedAt, now: now))
                         .font(.system(size: 10))
                         .foregroundStyle(SignalPalette.color(glow, onDark: scheme == .dark))
@@ -173,19 +175,10 @@ struct SessionRow: View {
                             .font(.system(size: 10, design: .monospaced)).monospacedDigit(),
                                      pin: pin())
                     }
-                } else if let badge = PanelCaption.badge(status,
-                                                         needsHuman: session.needsHuman) {
-                    Text(badge)
-                        .font(.system(size: 8.5, weight: .semibold)).tracking(0.5)
-                        .foregroundStyle(session.needsHuman
-                                         ? AnyShapeStyle(.orange)
-                                         : status == .busy
-                                         ? AnyShapeStyle(Color.accentColor)
-                                         : AnyShapeStyle(.tertiary))
-                    TimeUnderPin(time: Text(SessionElapsed.label(
-                        startedAt: session.session.startedAt, now: now))
-                        .font(.system(size: 10, design: .monospaced)).monospacedDigit(),
-                                 pin: pin())
+                } else if let word = PanelCaption.badge(status, needsHuman: session.needsHuman) {
+                    badge(word, session.needsHuman ? AnyShapeStyle(.orange)
+                                : status == .busy ? AnyShapeStyle(Color.accentColor)
+                                                  : AnyShapeStyle(.tertiary))
                 }
             }
             .fixedSize()
@@ -193,7 +186,7 @@ struct SessionRow: View {
             .overlay(alignment: .trailing) {
                 // 做完了但不知道跑多久：沒有時間可蓋，圖釘塞進卡片右邊 9pt 的內距，
                 // 才不壓到狀態字。
-                if case .finished(let finish) = status,
+                if case .finished(let finish) = status, !awaitsDecision,
                    FinishCaption.ranFor(finish.ranFor) == nil, !omitsPin {
                     pin(width: 9).offset(x: 9)
                 }
@@ -202,6 +195,16 @@ struct SessionRow: View {
         // ⚠️ 高度釘死 —— 見 `headerHeight`。
         .frame(height: Self.headerHeight)
         .overlay(alignment: .topLeading) { freshnessLine }
+    }
+
+    /// 狀態字，後面接開了多久（圖釘蓋在時間上）。
+    @ViewBuilder private func badge(_ word: String, _ tint: AnyShapeStyle) -> some View {
+        Text(word)
+            .font(.system(size: 8.5, weight: .semibold)).tracking(0.5)
+            .foregroundStyle(tint)
+        TimeUnderPin(time: Text(SessionElapsed.label(startedAt: session.session.startedAt, now: now))
+            .font(.system(size: 10, design: .monospaced)).monospacedDigit(),
+                     pin: pin())
     }
 
     private func pin(width: CGFloat = PinButton.slot) -> PinButton {
@@ -217,6 +220,12 @@ struct SessionRow: View {
         SessionRowStatus(session: session, finish: finish)
     }
 
+    /// 回覆要你決定（不含等權限那種）。點、徽章、鮮度線都問這一個。
+    private var awaitsDecision: Bool {
+        PanelCaption.awaitsDecision(PanelRowSummary(session, finish: finish, headline: headline,
+                                                    idleSeconds: nil))
+    }
+
     /// 這個 session 現在該用哪一格丁香紫。
     private var glow: FinishGlow {
         FinishGlow.at(finishedAt: finish?.finishedAt, now: now)
@@ -224,7 +233,7 @@ struct SessionRow: View {
 
     /// 坐在卡片上緣、10 分鐘內排空的鮮度線。**高度成本 0pt**（它是 overlay）。
     @ViewBuilder private var freshnessLine: some View {
-        if case .finished(let finish) = status {
+        if case .finished(let finish) = status, !awaitsDecision {
             GeometryReader { geo in
                 Rectangle()
                     .fill(SignalPalette.color(glow, onDark: scheme == .dark))

@@ -207,7 +207,8 @@ struct PanelLookWiringTests {
                     window.sendEvent(event)
                 }
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            // 這一段佔著主執行緒：太長會讓別組等子行程的測試超過上限。
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
     }
 

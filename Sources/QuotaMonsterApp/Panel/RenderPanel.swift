@@ -321,8 +321,7 @@ enum RenderPanel {
         let all = VStack(spacing: 0) {
             if lists.mainContent > 0 { main }
             if lists.summary > 0 {
-                CombinedSummaryRow(lookCount: model.sections.look.count,
-                                   idle: model.sections.idleSummary, expanded: .nothing) { _ in }
+                CombinedSummaryRow(model: model, expanded: .nothing) { _ in }
                 look
                 idle
             }
