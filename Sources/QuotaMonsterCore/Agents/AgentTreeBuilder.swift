@@ -20,10 +20,35 @@ import Foundation
 /// 它會讓下一個人停止提問。完整對照見 `docs/quotamonster.md` 第三節第 31 條。
 public struct AgentTreeBuilder: Sendable {
 
-    private let metaReader = AgentMetaReader()
+    private let metaCache = AgentMetaCache()
     private let runStateReader = WorkflowRunStateReader()
 
     public init() {}
+
+    var metaReads: Int { metaCache.reads }
+    var cachedMetaCount: Int { metaCache.count }
+
+    /// 跟 `attributesOfItem` 的修改時間同一個意思（符號連結看連結本身），但只是一次
+    /// `lstat`：`attributesOfItem` 還會查擁有者名稱與延伸屬性，每拍每隻 agent 一到兩次
+    /// 時它是建樹裡最貴的一項。
+    static func modifiedAt(_ url: URL) -> Date? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return Date(timeIntervalSinceReferenceDate:
+            TimeInterval(info.st_mtimespec.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate
+            + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
+    }
+
+    private static func transcriptModifiedAt(agentId: String, in directory: URL) -> Date? {
+        modifiedAt(directory.appendingPathComponent("agent-\(agentId).jsonl", isDirectory: false))
+    }
+
+    /// 目錄裡那些 meta，檔沒變的不重讀。
+    private func metas(_ names: [String], in directory: URL, now: Date) -> [AgentMeta] {
+        names.filter(AgentMetaReader.isMetaFileName).compactMap {
+            metaCache.read(directory.appendingPathComponent($0, isDirectory: false), now: now)
+        }
+    }
 
     /// - Parameter facts: 母 transcript 讀出來的事實（`TranscriptWatcher.update`）。
     ///   ⚠️ **刻意不給預設值，也刻意不在這裡自己讀檔。** 這支函式每 3 秒被呼叫一次，
@@ -55,8 +80,7 @@ public struct AgentTreeBuilder: Sendable {
     private func plainAgents(in subagents: URL, since start: Date, now: Date) -> [AgentMeta] {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: subagents.path) else { return [] }
-        return names
-            .compactMap { metaReader.read(subagents.appendingPathComponent($0)) }
+        return metas(names, in: subagents, now: now)
             .filter { !$0.isWorkflowAgent }
             .filter { Self.isFresh(agentId: $0.agentId, in: subagents, since: start, now: now) }
             .sorted { $0.agentId < $1.agentId }
@@ -147,16 +171,15 @@ public struct AgentTreeBuilder: Sendable {
                                 journals: inout WorkflowJournalWatcher,
                                 since start: Date, now: Date) -> [WorkflowGroup] {
         let fm = FileManager.default
-        let root = subagents.appendingPathComponent("workflows")
+        let root = subagents.appendingPathComponent("workflows", isDirectory: true)
         guard let ids = try? fm.contentsOfDirectory(atPath: root.path) else { return [] }
 
         var groups: [WorkflowGroup] = []
         for wfId in ids.sorted() {
-            let dir = root.appendingPathComponent(wfId)
+            let dir = root.appendingPathComponent(wfId, isDirectory: true)
             guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
 
-            let metas = names
-                .compactMap { metaReader.read(dir.appendingPathComponent($0)) }
+            let metas = metas(names, in: dir, now: now)
                 .filter { Self.isFresh(agentId: $0.agentId, in: dir, since: start, now: now) }
                 .sorted { $0.agentId < $1.agentId }
             guard !metas.isEmpty else { continue }
@@ -172,7 +195,7 @@ public struct AgentTreeBuilder: Sendable {
             // ⚠️ 但換成游標**有**改變輸出，見 docs/quotamonster.md 第五節 B 的「行為改變」：
             // 讀過之後讀不到時沿用已知的事（有寬限期，見 `journalUnreadableGrace`）、
             // 沒換行的最後一行要等換行、UTF-8 改成逐行寬鬆解碼。
-            let journalURL = dir.appendingPathComponent("journal.jsonl")
+            let journalURL = dir.appendingPathComponent("journal.jsonl", isDirectory: false)
             var journal = journals.update(journalURL)
             if journals.unreadableStreak(of: journalURL) > Self.journalUnreadableGrace {
                 journal = WorkflowJournal()
@@ -208,16 +231,13 @@ public struct AgentTreeBuilder: Sendable {
     /// transcript 最近還在動嗎。與 `isFresh` 讀同一個檔案的同一個欄位，
     /// 但問的是**不同的問題**：`isFresh` 問「是不是這一輪的」，這個問「現在還在不在跑」。
     static func isLikelyRunning(agentId: String, in directory: URL, now: Date) -> Bool {
-        let jsonl = directory.appendingPathComponent("agent-\(agentId).jsonl")
-        let mtime = (try? FileManager.default.attributesOfItem(atPath: jsonl.path))?[.modificationDate]
-        return AgentActivity.isLikelyRunning(lastWrite: mtime as? Date, now: now)
+        AgentActivity.isLikelyRunning(
+            lastWrite: transcriptModifiedAt(agentId: agentId, in: directory), now: now)
     }
 
     static func isFresh(agentId: String, in directory: URL, since start: Date,
                         now: Date) -> Bool {
-        let jsonl = directory.appendingPathComponent("agent-\(agentId).jsonl")
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: jsonl.path),
-              let mtime = attrs[.modificationDate] as? Date
+        guard let mtime = transcriptModifiedAt(agentId: agentId, in: directory)
         else { return false }
         // ⚠️ 上界不可省。〔code review 2026-09-22〕mtime 在 2099 的檔案會**永遠**
         // 通過這一關，而且沒有任何東西會把它清掉 —— 那一列會卡在名單上不會消失。
