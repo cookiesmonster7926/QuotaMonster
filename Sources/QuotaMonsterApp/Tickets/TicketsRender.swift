@@ -175,17 +175,22 @@ enum TicketsDemo {
 
     private static let many = Session(
         id: "demo-many", project: "epsilon-very-long-project-name-for-layout-check",
-        branch: "feat/an-unreasonably-long-branch-name-to-see-truncation", tickets: (0..<55).map { i in
-            let batch = i / 20
-            let ago = Double(2 - batch) * 1500 + Double(20 - i % 20) * 4 + 6
-            return Ticket(
-                name: i % 9 == 3 ? "\(i + 1) 一個名字長到一定放不下、要從尾端省略的範例工單敘述"
-                    : "\(i + 1) 批次處理第 \(i + 1) 份樣本",
-                ago: ago, minutes: i % 11 == 5 ? nil : Double(3 + i % 7 * 3),
-                status: i % 17 == 8 ? "failed" : "completed",
-                model: i % 5 == 0 ? "claude-opus-demo" : "claude-sonnet-demo",
-                calls: 8 + i * 13 % 90, tokens: i % 13 == 6 ? nil : 52_000 + i * 21_700)
-        })
+        branch: "feat/an-unreasonably-long-branch-name-to-see-truncation", tickets: (0..<55).map(manyTicket))
+
+    /// 一個值一行、寫明型別：較舊的編譯器推不動整串。
+    private static func manyTicket(_ i: Int) -> Ticket {
+        let batch: Int = i / 20
+        let ago: Double = Double(2 - batch) * 1500 + Double(20 - i % 20) * 4 + 6
+        let minutes: Double? = i % 11 == 5 ? nil : Double(3 + i % 7 * 3)
+        let calls: Int = 8 + i * 13 % 90
+        let tokens: Int? = i % 13 == 6 ? nil : 52_000 + i * 21_700
+        let name: String = i % 9 == 3 ? "\(i + 1) 一個名字長到一定放不下、要從尾端省略的範例工單敘述"
+            : "\(i + 1) 批次處理第 \(i + 1) 份樣本"
+        return Ticket(name: name, ago: ago, minutes: minutes,
+                      status: i % 17 == 8 ? "failed" : "completed",
+                      model: i % 5 == 0 ? "claude-opus-demo" : "claude-sonnet-demo",
+                      calls: calls, tokens: tokens)
+    }
 
     /// 看板檔太久沒更新：「還在跑」不能信。
     private static let stale = Session(

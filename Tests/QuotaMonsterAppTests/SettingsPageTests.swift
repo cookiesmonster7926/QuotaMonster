@@ -405,8 +405,8 @@ struct SettingsPageTests {
         let host = Host(page(store, Calls()), size: Self.pageSize)
         defer { host.close() }
         let sidebar = host.controls.filter { $0.id.hasPrefix("settings.category.") }
-        #expect(sidebar.map(\.id).map { String($0.dropFirst("settings.category.".count)) }
-                == ["panel", "quota", "usage", "notify", "machines", "general"])
+        let categories: [String] = sidebar.map { String($0.id.dropFirst("settings.category.".count)) }
+        #expect(categories == ["panel", "quota", "usage", "notify", "machines", "general"])
         #expect(sidebar.first { $0.id == "settings.category.usage" }?.label == "用量")
         // 按下去值跟著換，左右兩顆方向相反但只有兩個值。
         #expect(host.press("pref.tokenUnit.next"))

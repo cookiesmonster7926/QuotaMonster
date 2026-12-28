@@ -18,6 +18,13 @@ struct MonitorCadence {
     private var again = false
     private var startedAt: Date?
 
+    /// 要自己寫：較舊的編譯器看到 private 的欄位，自動產生的 init 也會變成 private。
+    init(watchedEvery: TimeInterval, idleEvery: TimeInterval, openGap: TimeInterval) {
+        self.watchedEvery = watchedEvery
+        self.idleEvery = idleEvery
+        self.openGap = openGap
+    }
+
     /// 這一拍該不該開一輪。間隔從上一輪**開始**算，錯過的拍子不累積 —— 睡眠醒來只有一輪。
     func isDue(now: Date) -> Bool {
         guard !running else { return false }
