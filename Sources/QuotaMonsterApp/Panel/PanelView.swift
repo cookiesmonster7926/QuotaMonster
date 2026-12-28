@@ -406,8 +406,8 @@ struct PanelView: View {
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
 
-            if model.rowCount == 0 {
-                Text("目前沒有執行中的 Claude Code session")
+            if let empty = PanelCaption.noSessions(rows: model.rowCount, pins: model.pins.count) {
+                Text(empty)
                     .font(.system(size: 11)).foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity)
                     .frame(height: PanelListLayout.emptyState)

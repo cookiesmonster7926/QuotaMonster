@@ -106,7 +106,7 @@ public enum PanelListLayout {
         }
 
         /// `room` 放得下的最多列數；一列都放不下也留區標與那一行。
-        fileprivate static func fitting(_ count: Int, into room: CGFloat) -> PinFit {
+        public static func fitting(_ count: Int, into room: CGFloat) -> PinFit {
             let fits = stride(from: count, through: 0, by: -1).lazy
                 .map { PinFit(rows: $0, hidden: count - $0) }
                 .first { $0.height <= room }
@@ -316,6 +316,27 @@ public enum PanelListLayout {
         public var total: CGFloat {
             pins.height + needsYou.total + gap + running.total + summary + list.total
         }
+    }
+
+    /// 釘選列第二行扣掉右邊固定留的那一樣（ctx 百分比，寬 `reserved`；0 ＝ 不知道、不留）
+    /// 之後，其他幾樣可以用的寬度。
+    public static func pinDetailRoom(reserved: CGFloat, gap: CGFloat,
+                                     into available: CGFloat) -> CGFloat {
+        max(0, available - (reserved > 0 ? reserved + gap : 0))
+    }
+
+    /// 釘選列第二行放得下前幾樣（`widths` 照保留的先後，後面的先丟）。第一樣一定留，
+    /// 放不下由它自己截尾。
+    public static func pinDetailKept(_ widths: [CGFloat], gap: CGFloat,
+                                     into available: CGFloat) -> Int {
+        var used: CGFloat = 0
+        var kept = 0
+        for width in widths {
+            used += width + (kept > 0 ? gap : 0)
+            if kept > 0, used > available + slack { break }
+            kept += 1
+        }
+        return kept
     }
 
     public static func rowHeight(_ row: RowShape) -> CGFloat {

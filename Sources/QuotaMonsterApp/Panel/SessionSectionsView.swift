@@ -17,13 +17,18 @@ struct SessionLists: View {
         // ⚠️ 一定要剛好六個子視圖（沒有內容的也要佔位），`SessionListsStack` 照順序認。
         SessionListsStack(lists: lists) {
             // 釘選區。
-            VStack(spacing: 0) {}
+            VStack(spacing: 0) {
+                if !model.pins.isEmpty {
+                    PinnedSection(entries: model.pins, now: now,
+                                  contextThresholds: contextThresholds)
+                }
+            }
             VStack(spacing: 0) { section(.needsYou, lists.needsYou) }
             VStack(spacing: 0) { section(.running, lists.running) }
             // 執行中的兩種畫法都給版面，它照分到的高度擺其中一個。
             VStack(spacing: 0) {
                 if runningCount > 0 {
-                    RunningLine(count: runningCount, expanded: false) { toggle(.running) }
+                    RunningLine(model: model, expanded: false) { toggle(.running) }
                 }
             }
             // 摘要列在捲動區**外面**：上面再多，它都看得到、按得到。
@@ -51,7 +56,7 @@ struct SessionLists: View {
             let section = MainSection(kind: kind, model: model)
             if kind == .running, model.lists.expanded == .running {
                 // 展開的執行中：區標就是收合鍵。
-                RunningLine(count: section.items.count, expanded: true) { toggle(.running) }
+                RunningLine(model: model, expanded: true) { toggle(.running) }
             } else {
                 SectionHeader(section: section)
             }
@@ -105,6 +110,8 @@ struct MainSection {
     let tint: Color
     let note: String?
     let items: [PanelRow]
+    /// 「另有 N 個在釘選區」。
+    var also: String? = nil
 
     @MainActor
     init(kind: Kind, model: SessionListModel) {
@@ -120,6 +127,8 @@ struct MainSection {
             note = nil
             items = model.rows(in: model.sections.running)
         }
+        also = PanelCaption.alsoPinned(kind == .needsYou ? .needsYou : .running,
+                                       in: model.sections)
     }
 }
 
@@ -134,6 +143,10 @@ struct SectionHeader: View {
             Text("\(section.items.count)")
                 .font(.system(size: 10, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(section.tint)
+            if let also = section.also {
+                Text(also).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    .padding(.leading, 3)
+            }
             if let note = section.note { NewlyAppearedNote(text: note) }
             Spacer()
         }
@@ -214,6 +227,7 @@ struct NewlyAppearedNote: View {
 /// 「執行中 N　展開 ▸」那一行：執行中放不下列時畫它，展開後當收合鍵。整行都按得到。
 struct RunningLine: View {
     let count: Int
+    var also: String? = nil
     let expanded: Bool
     let toggle: () -> Void
 
@@ -223,6 +237,7 @@ struct RunningLine: View {
             HStack(spacing: 5) {
                 Text(PanelCaption.running).font(.system(size: 10, weight: .semibold))
                 Text("\(count)").font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                if let also { Text(also).font(.system(size: 10)).padding(.leading, 3) }
                 Text(PanelCaption.expandToggle(expanded)).font(.system(size: 10))
                     .padding(.leading, 6)
                 Spacer(minLength: 4)
@@ -234,6 +249,16 @@ struct RunningLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+extension RunningLine {
+    /// 出貨的清單用這一個：列數與「另有 N 個在釘選區」都照 model。
+    @MainActor
+    init(model: SessionListModel, expanded: Bool, toggle: @escaping () -> Void) {
+        self.init(count: model.lists.running.rowBottoms.count,
+                  also: PanelCaption.alsoPinned(.running, in: model.sections),
+                  expanded: expanded, toggle: toggle)
     }
 }
 
@@ -322,6 +347,8 @@ struct CompactSessionRow: View {
     /// 標題後面那句話（可以看的列）。nil ＝ 不畫。
     var note: String? = nil
     let now: Date
+    /// 只給測試量標題實際拿到的寬度。
+    var titleWidth: (CGFloat) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
 
@@ -341,9 +368,12 @@ struct CompactSessionRow: View {
             .frame(width: 10, height: 10)
             Text(item.title)
                 .font(.system(size: 11)).lineLimit(1).truncationMode(.tail).layoutPriority(2)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth($0) }
             RowProject(name: item.session.project, size: 9.5,
                        droppable: note != nil || item.account != nil || item.machine != nil)
-            OriginBadge(origin: item.origin)
+            if PanelCaption.compactShowsOrigin(note: note, machine: item.machine) {
+                OriginBadge(origin: item.origin)
+            }
             if let machine = item.machine { MachineBadge(name: machine) }
             if let account = item.account { AccountBadge(name: account) }
             if let note {

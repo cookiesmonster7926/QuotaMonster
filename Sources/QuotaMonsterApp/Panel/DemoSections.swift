@@ -9,7 +9,8 @@ import QuotaMonsterCore
 enum DemoSections {
 
     static let states = ["mixed", "expanded", "calm", "crowded", "finished",
-                         "arrived", "arrived-empty", "look", "running"]
+                         "arrived", "arrived-empty", "look", "running",
+                         "pinned", "pinned-five", "pinned-tall", "pinned-idle"]
 
     /// 那個情境打開時展開哪一區。
     static func expansion(_ state: String) -> PanelListLayout.Expansion {
@@ -110,7 +111,13 @@ enum DemoSections {
         case "calm":
             return [item("示範：登入流程", "demo-auth", .busy, origin: .rex,
                          ctx: (34, 136_000))]
-        case "crowded", "running":
+        case "pinned":
+            return items("mixed", now: now)
+        case "pinned-idle":
+            // 閒置那一列在清單上；「不知道」與「已關閉」不在，見 `pins`。
+            return [item("示範：登入流程", "demo-auth", .busy, origin: .rex, ctx: (90, 360_000)),
+                    item(idleTitle, "demo-backup", .idle, ctx: (33, 132_000), idle: 5400)]
+        case "crowded", "running", "pinned-five", "pinned-tall":
             var out: [SessionListItem] = []
             let origins: [SessionOrigin] = [.rex, .herdr, .desktopApp, .terminal]
             // 九個裡三個是可以看，其餘六個在等你。
@@ -137,6 +144,27 @@ enum DemoSections {
                                 origin: origins[i % 4],
                                 idle: i % 10 == 0 ? nil : TimeInterval(i) * 0.4 * day))
             }
+            guard state.hasPrefix("pinned") else { return out }
+            // 釘選用的四列（第五個是已關閉的，不在清單上，見 `pins`）。
+            out += [
+                item(pinnedTitles[0], "demo-main", .busy, ctx: (90, 360_000),
+                     agents: ["示範：子工作 A", "示範：子工作 B", "示範：子工作 C"], done: 12,
+                     tickets: RowTicketProgress(done: 9, total: 10, running: 3)),
+                item(pinnedTitles[1], "demo-report", .waiting(.permissionPrompt),
+                     ctx: (62, 248_000), agents: ["示範：比對舊版輸出", "示範：整理欄位"], done: 1,
+                     tickets: RowTicketProgress(done: 4, total: 12, running: nil)),
+                item(pinnedTitles[2], "demo-auth", .idle, ctx: (71, 284_000), done: 6,
+                     idle: 240, finished: 240),
+                item(pinnedTitles[4], "demo-api", .idle,
+                     headline: decide("超過上限要排隊還是直接拒絕？"), ctx: (27, 108_000),
+                     done: 3, idle: 1320, tickets: RowTicketProgress(done: 2, total: 5,
+                                                                    running: nil)),
+            ]
+            if state == "pinned-tall" {
+                out.insert(item("示範：派了二十個 agent 的那一張", "demo-fanout",
+                                .waiting(.inputNeeded), ctx: (55, 220_000),
+                                agents: (1...20).map { "示範：子工作 \($0)" }), at: 0)
+            }
             return out
         case "finished":
             // 剛完成的故意排在輸入最前面：畫面上它們要落在等權限那一列之後。
@@ -160,5 +188,48 @@ enum DemoSections {
         default:
             return nil
         }
+    }
+}
+
+extension DemoSections {
+    /// 最擠那組釘的五個，照釘的先後。第四個不在清單上（已關閉）。
+    static let pinnedTitles = [
+        "示範：商店後台整個改版與所有子畫面的派工主線", "示範：報表匯出與排程寄送的主線，名稱很長",
+        "示範：登入流程重寫", "示範：舊版主線（搬移）", "示範：API 速率限制",
+    ]
+
+    static let idleTitle = "示範：週末備份整理"
+    /// 這一個當作「讀不到」（真的接上之後是整份清單讀不到）。
+    static let unreadableTitle = "示範：夜間批次的主線"
+
+    /// 那個情境釘了哪幾個。沒有釘選的情境是空的。
+    static func pins(_ state: String, now: Date) -> PinBoard {
+        let titles = switch state {
+        case "pinned": ["示範：登入流程", "示範：匯出報表", "示範：版面草稿"]
+        case "pinned-five", "pinned-tall": pinnedTitles
+        case "pinned-idle": [idleTitle, unreadableTitle, pinnedTitles[3]]
+        default: [String]()
+        }
+        let listed = items(state, now: now) ?? []
+        var board = PinBoard()
+        for (index, title) in titles.enumerated() {
+            let pinned = listed.first { $0.title == title }
+                .map { PinnedSession($0.session, title: title, configDir: nil) }
+                ?? PinnedSession(sessionId: "demo-gone-\(index)",
+                                 process: ProcessIdentity(pid: Int32(79_999 - index),
+                                                          startedAt: now),
+                                 configDir: nil, title: title, project: "demo-old")
+            _ = board.pin(pinned)
+        }
+        return board
+    }
+}
+
+extension PanelListState {
+    /// `--demo-sections` 的釘選。渲染指令與測試走同一支。
+    func showDemoPins(_ state: String, now: Date) {
+        pins = DemoSections.pins(state, now: now)
+        unreadablePins = Set(pins.pins.filter { $0.title == DemoSections.unreadableTitle }
+            .map(\.sessionId))
     }
 }

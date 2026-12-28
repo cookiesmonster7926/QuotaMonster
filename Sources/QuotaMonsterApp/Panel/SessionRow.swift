@@ -285,11 +285,7 @@ struct SessionRow: View {
     /// ⚠️ 規矩 24（黃／琥珀只代表「要你輸入」）**唯一授權的例外就是這裡**，
     /// 理由是它抄使用者自己狀態列腳本的色階 —— 見 `ContextThresholds` 的檔頭。
     private func colour(_ pressure: ContextPressure) -> Color {
-        switch pressure {
-        case .critical: return .red
-        case .warning:  return .yellow
-        case .calm:     return .green
-        }
+        pressure.barColour
     }
 
     /// 扇出先給「形狀」再給名字：一排 pip 讓你在讀到任何文字之前就知道進度。

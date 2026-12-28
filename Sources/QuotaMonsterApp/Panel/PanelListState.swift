@@ -30,6 +30,12 @@ struct SessionListItem {
         return row
     }
 
+    /// 組釘選列要的那幾樣。
+    var pinDetail: PinLiveDetail {
+        PinLiveDetail(row: summary, waitingFor: session.waitingFor, tree: tree,
+                      contextPercent: context?.contextUsedPercent)
+    }
+
     /// 可以看的精簡列在標題後面帶的字。
     var lookNote: String? {
         PanelCaption.lookNote(headline: headline,
@@ -89,6 +95,23 @@ final class PanelListState {
     /// 只給 `--render-panel --demo-sections`：用這一份**合成**的列，不讀 `DataStore`。
     var synthetic: [SessionListItem]?
 
+    /// 釘選與先放著。目前只有合成資料會填（`--demo-sections`、測試）。
+    var pins = PinBoard()
+
+    /// 只給 `--demo-sections`：這幾個釘選當作讀不到 session 清單。
+    var unreadablePins: Set<String> = []
+
+    /// 釘選區的列。讀不到的那幾個照 Core「整份讀不到」的說法。
+    fileprivate func pinnedRows(_ items: [SessionListItem]) -> [PinnedRow] {
+        zip(pins.pinnedRows(live: items.map(\.pinDetail)), pins.pinnedRows(live: nil))
+            .map { unreadablePins.contains($0.id) ? $1 : $0 }
+    }
+
+    /// 分區用的列：把釘選順序與「先放著」填上去。
+    fileprivate func summaries(_ items: [SessionListItem]) -> [PanelRowSummary] {
+        pins.apply(to: items.map(\.summary))
+    }
+
     /// 開關面板時加一，讓 view 重新分區（`freeze` 本身刻意不被觀察）。
     private var generation = 0
 
@@ -106,7 +129,7 @@ final class PanelListState {
     /// 面板打開：凍住這一刻的分區。
     func open(with items: [SessionListItem]) {
         var f = PanelSectionsFreeze()
-        _ = f.sections(for: items.map(\.summary) + remoteRows())
+        _ = f.sections(for: summaries(items) + remoteRows())
         freeze = f
         unpinAccount()
         generation += 1
@@ -143,7 +166,7 @@ final class PanelListState {
     }
 
     func sections(for items: [SessionListItem]) -> PanelSections {
-        sections(summaries: items.map(\.summary))
+        sections(summaries: summaries(items))
     }
 
     func sections(summaries rows: [PanelRowSummary]) -> PanelSections {
@@ -168,6 +191,8 @@ struct SessionListModel {
     let current: PanelSections
     /// 使用者展開的是哪一區。
     let expanded: PanelListLayout.Expansion
+    /// 釘選區的列（認不到 session 的也在），照釘的先後。
+    let pins: [PinEntry]
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
@@ -175,10 +200,12 @@ struct SessionListModel {
         (items, remote) = store.taggingMachines(
             store.taggingAccounts(state.synthetic ?? store.sessionListItems),
             board.sessions, board: board)
-        let summaries = items.map(\.summary) + remote.map(\.row.summary)
+        let summaries = state.summaries(items) + remote.map(\.row.summary)
         sections = state.sections(summaries: summaries)
         current = PanelSections(summaries)
         expanded = state.expanded
+        let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        pins = state.pinnedRows(items).map { PinEntry(row: $0, item: byId[$0.id]) }
     }
 
     /// 現在要你、但凍結的區裡沒有的列，說明差在哪。寫不寫在 Core。
@@ -198,8 +225,8 @@ struct SessionListModel {
 
     /// 清單每一區的高度。
     var lists: PanelListLayout.Lists {
-        // 釘選區的那一格還沒有列。
-        PanelListLayout.lists(pinned: 0,
+        // 釘選數含已關閉的：它們也佔一列（`sections.pinned` 只有這一拍看得到的）。
+        PanelListLayout.lists(pinned: pins.count,
                               needsYou: rows(in: sections.needsYou).map(\.shape),
                               running: rows(in: sections.running).map(\.shape),
                               lookCount: sections.look.count,

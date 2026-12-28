@@ -142,3 +142,93 @@ extension PanelCaption {
         return sections.lookCount > 0 ? "\(line) · \(sections.lookCount) \(look)" : line
     }
 }
+
+/// 釘選區的字。「不知道」（讀不到）跟「已關閉」「閒置」是不同的事，各寫各的。
+extension PanelCaption {
+    public static let pinned = "釘選"
+
+    public static func pinCount(_ count: Int) -> String { "\(count) / \(PinBoard.limit)" }
+
+    /// 收掉的那幾個。nil ＝ 全部露出來了。
+    public static func morePins(_ hidden: Int) -> String? {
+        hidden > 0 ? "還有 \(hidden) 個釘選" : nil
+    }
+
+    /// 區標旁「另有 N 個在釘選區」。`PanelSections` 的計數含釘選的、區裡的列不含，差額就是。
+    public static func alsoPinned(_ section: PanelSections.Section,
+                                  in sections: PanelSections) -> String? {
+        let count = switch section {
+        case .needsYou: sections.waitingCount - sections.needsYou.count
+        case .look:     sections.lookCount - sections.look.count
+        case .running:  sections.runningCount - sections.running.count
+        case .idle:     sections.idleCount - sections.idle.count
+        }
+        return count > 0 ? "另有 \(count) 個在\(pinned)區" : nil
+    }
+
+    public static func pinState(_ state: PinnedRow.State) -> String {
+        switch state {
+        case .running: running
+        case .waiting: needsYou
+        case .done:    "做完了"
+        case .idle:    idle
+        case .closed:  "已關閉"
+        case .unknown: "不知道"
+        }
+    }
+
+    /// 第二行最前面那句話。nil ＝ 沒有話可說。
+    public static func pinSentence(_ state: PinnedRow.State) -> String? {
+        switch state {
+        case .running, .idle:         nil
+        case .done(let note):         note
+        case .waiting(.permission):   "等你批准工具呼叫"
+        case .waiting(.input):        "在問你問題"
+        case .waiting(.decision(let text)):
+            text.isEmpty ? "需要你決定" : "決定：\(text)"
+        case .closed:                 "位置保留中，按圖釘取消"
+        case .unknown:                "讀不到 session 清單"
+        }
+    }
+
+    /// 「多久」。做完了與閒置數的是停下來多久；執行中與等你數的是開了多久（同一般列）。
+    /// nil ＝ 不寫：已關閉、不知道，或沒有那個時間。
+    public static func pinAge(_ state: PinnedRow.State, startedAt: Date?,
+                              idleSeconds: TimeInterval?, now: Date) -> String? {
+        switch state {
+        case .running, .waiting:
+            return startedAt.map { SessionElapsed.label(startedAt: $0, now: now) }
+        case .done:
+            guard let idleSeconds else { return nil }
+            return idleSeconds < 90 ? "剛剛" : "\(idleAge(idleSeconds))前"
+        case .idle:
+            return idleSeconds.map { idleAge($0) }
+        case .closed, .unknown:
+            return nil
+        }
+    }
+
+    public static func pinTickets(_ progress: RowTicketProgress) -> String {
+        "工單 \(progress.done)／\(progress.total)"
+    }
+
+    /// 0 的那一半不寫；兩半都是 0 或不知道就整段不寫。
+    public static func pinAgents(_ agents: PinnedRow.Agents?) -> String? {
+        guard let agents else { return nil }
+        let parts = [agents.running > 0 ? "\(agents.running) 跑" : nil,
+                     agents.done > 0 ? "\(agents.done) 完" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : "agent " + parts.joined(separator: " ")
+    }
+
+    /// 可以看的精簡列：有那句話、又掛電腦標時不畫來源標，寬度讓給標題。
+    public static func compactShowsOrigin(note: String?, machine: String?) -> Bool {
+        note == nil || machine == nil
+    }
+}
+
+extension PanelCaption {
+    /// 清單整塊是空的時候寫的字。有釘選就不寫：釘選區本身就是內容。
+    public static func noSessions(rows: Int, pins: Int) -> String? {
+        rows == 0 && pins == 0 ? "目前沒有執行中的 Claude Code session" : nil
+    }
+}
