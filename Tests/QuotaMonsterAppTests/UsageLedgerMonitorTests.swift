@@ -684,7 +684,8 @@ struct UsageLedgerMonitorTests {
             let builtOnMain = builtOnMain, changes = changes
             @Sendable func wait(_ held: Locked<Bool>) {
                 let began = Date()
-                while held.value, Date().timeIntervalSince(began) < 30 { usleep(2_000) }
+                // 機器忙時主執行緒會被別的測試佔住快一分鐘：太早自己放手，順序就反了。`close()` 會放開。
+                while held.value, Date().timeIntervalSince(began) < 300 { usleep(2_000) }
             }
             @Sendable func ledger(_ records: Int) -> TokenLedger {
                 var ledger = TokenLedger()
