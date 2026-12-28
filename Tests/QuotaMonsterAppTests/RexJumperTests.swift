@@ -46,7 +46,7 @@ struct RexJumperTests {
 
     private func jumper(_ log: Log, enabled: Bool = true, isRex: Bool = true,
                         activated: Bool = true, installed: Bool = true,
-                        deadline: TimeInterval = 60,
+                        deadline: TimeInterval = 3600,  // 不測期限的：機器再忙都不可以先到
                         scan: (@Sendable () -> RexScanOutcome)? = nil,
                         run: (@Sendable ([String]) -> HerdrRun)? = nil) -> RexJumper {
         RexJumper(
@@ -254,7 +254,7 @@ struct RexJumperTests {
                 return RexJumper.Front(activated: true, isRex: true)
             },
             // 出貨的 5 秒在高負載下會先到；這裡驗的是接線，不是期限。
-            limit: 60)
+            limit: 3600)
     }
 
     @Test("出貨的組法：真的掃描、真的子行程、真的參數（對著假的 rex）")

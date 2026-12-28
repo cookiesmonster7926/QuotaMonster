@@ -71,7 +71,10 @@ struct UsageReportMonitorTests {
         defer { try? FileManager.default.removeItem(at: h) }
         let c = Counter()
         let got = Box()
-        let m = UsageReportMonitor(home: h, tick: 0.02, discover: { _ in [Self.a] },
+        // 時鐘停住：機器忙到這條測試拖過重試間隔時，第二次失敗是對的，但不是這裡要看的。
+        let start = Date()
+        let m = UsageReportMonitor(home: h, tick: 0.02, now: { start },
+                                   discover: { _ in [Self.a] },
                                    find: { _ in nil }, ask: { _, account, _, _ in
             c.enter(account.id)
             return .failure(.timedOut)
