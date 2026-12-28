@@ -19,7 +19,7 @@ struct UsageHoursChart: View {
                                        ? max(1.5, proxy.size.height * hours.heights[hour]) : 0)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .contentShape(Rectangle())
-                            .help(UsageText.hour(hour, total: hours.totals[hour]))
+                            .help(UsageText.hour(hour, amountText: hours.amountTexts[hour]))
                     }
                 }
             }
@@ -47,6 +47,7 @@ struct UsageHoursChart: View {
 struct UsageDailyChart: View {
     let daily: UsageDaily
     let calendar: Calendar
+    let unit: TokenUnit
 
     var body: some View {
         VStack(spacing: 5) {
@@ -77,7 +78,7 @@ struct UsageDailyChart: View {
             .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(UsageText.dailySummary(daily, calendar))
+        .accessibilityLabel(UsageText.dailySummary(daily, calendar, unit))
     }
 
     private func legend(_ items: ArraySlice<UsageLegendItem>) -> some View {
@@ -115,7 +116,7 @@ struct UsageDailyChart: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .contentShape(Rectangle())
-                    .help(UsageText.bar(day, calendar))
+                    .help(UsageText.bar(day, calendar, unit))
                 }
             }
         }

@@ -165,9 +165,9 @@ enum TicketsText {
         return old ? "圓圈只標開始時刻：舊的紀錄沒有記到結束時間。" : nil
     }
 
-    static func tokens(_ n: Int?, partial: Bool) -> String {
+    static func tokens(_ n: Int?, partial: Bool, unit: TokenUnit) -> String {
         guard let n else { return "—" }
-        return (partial ? "至少 " : "") + TokenFormat.count(n)
+        return (partial ? "至少 " : "") + TokenFormat.count(n, unit: unit)
     }
 
     static func state(_ state: BoardLineState) -> String {

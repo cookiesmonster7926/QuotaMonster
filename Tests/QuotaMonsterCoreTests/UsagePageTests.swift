@@ -507,6 +507,78 @@ struct UsagePageTests {
         #expect(panel.bars == [Double?](repeating: 1, count: 14))
     }
 
+    // MARK: 單位
+
+    /// 頁面裡所有的字串（走訪整棵值，之後加的欄位也會被走到）。
+    private static func strings(_ value: Any) -> [String] {
+        if let text = value as? String { return [text] }
+        return Mirror(reflecting: value).children.flatMap { strings($0.value) }
+    }
+
+    /// 每一段時間都有上億的量：每一個寫數量的地方兩套單位一定不一樣。
+    private static let big: [TokenRecord] = [
+        F.record("2025-02-25", 230_000_000),
+        F.record("2025-03-08", 120_000_000),
+        F.record("2025-03-19", 340_000_000, cwd: F.beta, subagent: true),
+        F.record("2025-03-20", 450_000_000, input: 110_000_000, cacheRead: 560_000_000),
+        F.record("2025-03-20", 130_000_000, cwd: F.beta),
+    ]
+
+    @Test("換單位：頁面裡每一個寫數量的地方都跟著換，其他字一個都不變",
+          arguments: [UsageScope.all, .project(F.alpha)])
+    func unitReachesEveryString(_ scope: UsageScope) throws {
+        let book = F.book(Self.big)
+        let wan = Self.strings(book.page(scope: scope, now: Self.now, unit: .wanYi))
+        let kmb = Self.strings(book.page(scope: scope, now: Self.now, unit: .kmb))
+        try #require(wan.count == kmb.count)
+        func isWan(_ s: String) -> Bool { s.contains(/[0-9] [萬億]/) }
+        func isShort(_ s: String) -> Bool { s.contains(/[0-9]\.[0-9][KMB]/) }
+        var changed = 0
+        for (a, b) in zip(wan, kmb) {
+            if isWan(a) {
+                #expect(isShort(b) && !isWan(b), "\(a) → \(b)")
+                changed += 1
+            } else {
+                #expect(a == b)
+            }
+        }
+        // 四格的大字與小字、左欄、單日卡、每日最高、兩組分段。
+        #expect(changed >= 15, "\(changed)")
+    }
+
+    @Test("換單位：數字本身與長條高度不變")
+    func unitDoesNotTouchNumbers() {
+        let book = F.book(Self.big)
+        let wan = book.page(now: Self.now, unit: .wanYi)
+        let kmb = book.page(now: Self.now, unit: .kmb)
+        #expect(kmb.total.amount == wan.total.amount)
+        #expect(kmb.heatmap == wan.heatmap)
+        #expect(kmb.projects.map(\.bars) == wan.projects.map(\.bars))
+        #expect(kmb.total.value == "1.9B token")
+        #expect(kmb.today.value == "1.3B")
+    }
+
+    @Test("時段圖的停留說明：整頁與單日卡各 24 格，照單位寫")
+    func hourAmounts() throws {
+        let book = F.book(Self.big)
+        for unit in TokenUnit.allCases {
+            let page = book.page(now: Self.now, unit: unit)
+            for hours in [page.hours, try #require(page.dayCard).hours] {
+                #expect(hours.amountTexts == hours.totals.map { TokenFormat.count($0, unit: unit) })
+                #expect(hours.totals.contains { $0 > 0 })
+            }
+        }
+    }
+
+    @Test("面板：單位照傳進來的")
+    func panelUnit() {
+        let book = F.book([F.record("2025-03-20", 64_290_000)])
+        let kmb = book.panelSummary(now: Self.now, unit: .kmb)
+        #expect(kmb.todayText == "64.3M" && kmb.weekText == "64.3M")
+        let wan = book.panelSummary(now: Self.now, unit: .wanYi)
+        #expect(wan.todayText == "6,429 萬" && wan.weekText == "6,429 萬")
+    }
+
     // MARK: 面板
 
     @Test("面板：今天、這 7 天、近 14 天平方根長條")

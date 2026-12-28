@@ -42,6 +42,7 @@ struct SettingsPage: View {
         [
             SettingsCategory("panel", "選單列面板") { panelRows },
             SettingsCategory("quota", "額度") { quotaRows },
+            SettingsCategory("usage", "用量") { usageRows },
             SettingsCategory("notify", "通知") { notifyRows },
             SettingsCategory("machines", "電腦") { machineRows },
             SettingsCategory("general", "一般") { generalRows },
@@ -149,6 +150,23 @@ struct SettingsPage: View {
         row("額度底下那張圖", "長條看「哪一天燒的」，曲線看「到現在燒了多少」") {
             PrefCycle(field: "chartStyle", name: "圖表樣式", value: store.chartStyle.label) {
                 store.cycleChartStyle($0)
+            }
+        }
+    }
+
+    // ── 用量 ───────────────────────────────────────────────────
+
+    @ViewBuilder private var usageRows: some View {
+        let grouping = store.preferences.projectGroupingChoice
+        row("專案怎麼歸類",
+            grouping == .repository ? "同一個 repo 的工作樹算在一起" : "每個工作目錄各算一個") {
+            PrefCycle(field: "projectGrouping", name: "專案歸類", value: grouping.label) {
+                store.cycleProjectGrouping($0)
+            }
+        }
+        row("數字的單位", "萬／億，或 K／M／B") {
+            PrefCycle(field: "tokenUnit", name: "數字單位", value: store.preferences.tokenUnitChoice.label) {
+                store.cycleTokenUnit($0)
             }
         }
     }

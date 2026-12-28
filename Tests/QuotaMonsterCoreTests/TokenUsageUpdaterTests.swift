@@ -694,4 +694,48 @@ struct TokenUsageUpdaterTests {
         #expect(TokenUsageUpdater.defaultStore(home: home).path
                 == "/tmp/demo/home/Library/Application Support/QuotaMonster/token-ledger")
     }
+
+    // MARK: - 只讀帳本
+
+    @Test("load：不看紀錄檔就拿回上一次的帳本，不寫任何東西")
+    func loadReadsOnlyTheStore() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a", out: 5) + Self.line("b", out: 7))
+        _ = try await s.update()
+        // 紀錄檔拿掉、又寫了新的：load 兩樣都看不到。
+        try FileManager.default.removeItem(at: s.url("p/a.jsonl"))
+        try s.write("p/new.jsonl", Self.line("c", out: 9))
+        func snapshot() throws -> [String: Data] {
+            try Dictionary(uniqueKeysWithValues: s.storeNames().map {
+                ($0, try Data(contentsOf: s.store.appendingPathComponent($0)))
+            })
+        }
+        let before = try snapshot()
+        let ledger = try await TokenUsageUpdater.load(projects: s.projects, store: s.store)
+        #expect(Self.outputs(ledger) == ["msg_a": 5, "msg_b": 7])
+        #expect(try snapshot() == before)
+    }
+
+    @Test("load：沒有帳本丟錯，不拿一本空的冒充")
+    func loadWithoutALedgerFails() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        await #expect(throws: TokenStoreError.io("沒有帳本")) {
+            _ = try await TokenUsageUpdater.load(projects: s.projects, store: s.store)
+        }
+    }
+
+    @Test("load：別人正在更新是 busy；做完自己也有放鎖")
+    func loadSharesTheLock() async throws {
+        let s = try Sandbox(); defer { s.remove() }
+        try s.write("p/a.jsonl", Self.line("a"))
+        _ = try await s.update()
+        let other = try TokenLedgerStore(directory: s.store, projects: s.projects)
+        await #expect(throws: TokenStoreError.busy) {
+            _ = try await TokenUsageUpdater.load(projects: s.projects, store: s.store)
+        }
+        other.close()
+        _ = try await TokenUsageUpdater.load(projects: s.projects, store: s.store)
+        let after = try TokenLedgerStore(directory: s.store, projects: s.projects)
+        after.close()
+    }
 }

@@ -150,6 +150,45 @@ struct UsagePageViewTests {
         #expect(h.ids.contains("usage.project.alpha"))
     }
 
+    /// 可及性樹裡的停留說明（`.help`）。
+    func helps(_ host: Host) -> [String] {
+        var out: [String] = []
+        func walk(_ element: Any, _ depth: Int) {
+            guard depth < 40, let node = element as? NSObject else { return }
+            if node.responds(to: NSSelectorFromString("accessibilityHelp")),
+               let help = node.value(forKey: "accessibilityHelp") as? String {
+                out.append(help)
+            }
+            if node.responds(to: NSSelectorFromString("accessibilityChildren")),
+               let children = node.value(forKey: "accessibilityChildren") as? [Any] {
+                for child in children { walk(child, depth + 1) }
+            }
+        }
+        walk(host.root, 0)
+        return out
+    }
+
+    @Test("單位傳得到熱圖與每日用量：VoiceOver 唸的與停留說明都跟著換")
+    func unitReachesTheViews() {
+        for unit in TokenUnit.allCases {
+            let m = UsagePageModel()
+            m.show(book: F.book(), status: .ready, now: F.now, unit: unit)
+            let h = host(m)
+            defer { h.close() }
+            let spoken = labels(h), hovered = helps(h)
+            let day = unit == .kmb ? "3 月 16 日　70.0M token" : "3 月 16 日　7,000 萬 token"
+            #expect(spoken.contains(day), "\(unit)")
+            #expect(hovered.contains(day), "\(unit)：\(hovered)")
+            let peak = unit == .kmb ? "最高 70.0M token" : "最高 7,000 萬 token"
+            #expect(spoken.contains { $0.hasPrefix("每日用量") && $0.contains(peak) }, "\(unit)")
+            // 整棵樹裡沒有任何一句還是另一套單位。
+            let wrong = (spoken + hovered).filter {
+                unit == .kmb ? $0.contains(/[0-9] [萬億]/) : $0.contains(/[0-9]\.[0-9][KMB]/)
+            }
+            #expect(wrong.isEmpty, "\(unit)：\(wrong)")
+        }
+    }
+
     @Test("重畫不重算")
     func redrawDoesNotRebuild() throws {
         let m = model()

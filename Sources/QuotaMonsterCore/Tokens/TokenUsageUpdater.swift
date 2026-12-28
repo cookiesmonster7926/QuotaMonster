@@ -42,6 +42,17 @@ public enum TokenUsageUpdater {
         home.appendingPathComponent("Library/Application Support/QuotaMonster/token-ledger")
     }
 
+    /// 只把存好的帳本讀回來：**不掃紀錄檔、不寫任何東西**。內容等於上一次 `update` 交出的那一本。
+    /// 沒有可用的帳本丟錯（不可以拿一本空的冒充）。跟 `update` 共用同一把鎖。
+    public static func load(projects: URL, store: URL) async throws -> TokenLedger {
+        let store = try TokenLedgerStore(directory: store, projects: projects)
+        defer { store.close() }
+        var ledger = TokenLedger()
+        let loaded = try store.loadLedger { ledger.add($0) }
+        guard !loaded.missing else { throw TokenStoreError.io("沒有帳本") }
+        return ledger
+    }
+
     /// 非 main actor 隔離的 async：不會在主執行緒上跑。
     ///
     /// 取消後已經讀到的部分照常存檔，下一次接著做。`chunkSize` 是一次讀多少 byte。

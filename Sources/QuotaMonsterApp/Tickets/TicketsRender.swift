@@ -26,7 +26,7 @@ enum TicketsRender {
             guard parts.count == 2 else { print("--size 要寫成 寬x高"); exit(2) }
             size = NSSize(width: parts[0], height: parts[1])
         }
-        let view = TicketsPageView(page: demo.page, state: demo.state,
+        let view = TicketsPageView(page: demo.page, state: demo.state, unit: .standard,
                                    initialSelection: demo.selected)
         guard RenderPreferences.snapshot(view, size: size, dark: true, path: path) != nil else {
             exit(1)

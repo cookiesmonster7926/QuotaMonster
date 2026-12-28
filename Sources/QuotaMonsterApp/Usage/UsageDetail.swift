@@ -57,7 +57,7 @@ struct UsageDetail: View {
         UsageCard(title: "每日用量") {
             UsageCardNote("近 30 天")
         } content: {
-            UsageDailyChart(daily: page.daily, calendar: model.calendar)
+            UsageDailyChart(daily: page.daily, calendar: model.calendar, unit: model.unit)
         }
     }
 

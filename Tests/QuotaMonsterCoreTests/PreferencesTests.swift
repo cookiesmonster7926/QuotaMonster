@@ -306,7 +306,7 @@ struct DamagedPreferencesTests {
     "chartStyle":"cumulative","checksForUpdates":false,"contextRed":85,"contextYellow":60,\
     "machineNames":{"rex:h1":"WIN-DESKTOP"},"morningHour":9,"panelStyle":"simple","quotaCritical":0.1,"quotaTight":0.4,\
     "readsRexStatus":false,"readsUsageReport":false,"shownMachines":{"rex:h1":true},\
-    "showsRemoteSessions":true}
+    "showsRemoteSessions":true,"projectGrouping":"folder","tokenUnit":"kmb"}
     """
 
     /// 欄位清單從型別反推：加了一格而 `full` 沒跟上，前提那一行會紅。
@@ -343,9 +343,32 @@ struct DamagedPreferencesTests {
         expected.readsRexStatus = false
         expected.shownMachines = ["rex:h1": true]
         expected.machineNames = ["rex:h1": "WIN-DESKTOP"]
+        expected.projectGrouping = .folder
+        expected.tokenUnit = .kmb
         // 前提：上面每一格都填了。
         #expect(kept(expected) == Set(Self.fields))
         #expect(try load(object()) == expected)
+    }
+
+    @Test("用量的兩格：沒寫、或寫了認不得的值，都是預設值，檔案裡其他的照留")
+    func usageFieldsFallBackToTheDefaults() throws {
+        var none = try object()
+        none["tokenUnit"] = nil
+        none["projectGrouping"] = nil
+        var odd = try object()
+        odd["tokenUnit"] = "bytes"
+        odd["projectGrouping"] = "by-moon"
+        for object in [none, odd] {
+            let loaded = try #require(try load(object))
+            #expect(loaded.tokenUnit == nil && loaded.projectGrouping == nil)
+            #expect(loaded.tokenUnitChoice == .wanYi)
+            #expect(loaded.projectGroupingChoice == .repository)
+            #expect(loaded.readsUsageReport == false && loaded.morningHour == 9)
+        }
+        let set = try #require(try load(object()))
+        #expect(set.tokenUnitChoice == .kmb)
+        #expect(set.projectGroupingChoice == .folder)
+        #expect(Preferences().tokenUnit == nil && Preferences().projectGrouping == nil)
     }
 
     @Test("一格型別不對：只丟那一格，其他全部保住", arguments: fields)

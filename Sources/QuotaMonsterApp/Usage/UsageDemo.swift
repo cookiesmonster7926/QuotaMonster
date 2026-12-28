@@ -21,7 +21,7 @@ enum UsageDemo {
     static func model(_ scenario: String) -> UsagePageModel? {
         let model = UsagePageModel()
         func show(_ book: UsageBook?, _ status: UsagePageStatus) {
-            model.show(book: book, status: status, now: now)
+            model.show(book: book, status: status, now: now, unit: .standard)
         }
         switch scenario {
         case "all": show(book(), .ready)

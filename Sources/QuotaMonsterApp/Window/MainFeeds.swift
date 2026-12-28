@@ -1,6 +1,22 @@
 import Foundation
 import Observation
+import os
 import QuotaMonsterCore
+
+/// 專案怎麼分。主執行緒寫、整理帳本的背景工作讀。
+final class ProjectGroupingSetting: Sendable {
+    private let held = OSAllocatedUnfairLock(initialState: ProjectGroupingMode.standard)
+
+    var mode: ProjectGroupingMode { held.withLock { $0 } }
+
+    /// 回傳有沒有真的換了。
+    func set(_ new: ProjectGroupingMode) -> Bool {
+        held.withLock { mode in
+            defer { mode = new }
+            return mode != new
+        }
+    }
+}
 
 /// 兩個監看器，跟 app 活得一樣久；主視窗（之後還有面板）從這裡拿資料。
 @MainActor
@@ -14,15 +30,23 @@ final class MainFeeds {
     /// 家目錄的資料夾名；工單頁把同名的專案寫成「家目錄」。
     let homeFolderName: String
     let now: () -> Date
+    /// 跟 `usage` 的 `build` 讀的是同一個。
+    private let grouping: ProjectGroupingSetting
     private var usageViewers: Set<Viewer> = []
     private var boardViewers: Set<Viewer> = []
 
     init(usage: UsageLedgerMonitor<UsageBook>, board: BoardMonitor, homeFolderName: String,
-         now: @escaping () -> Date = { Date() }) {
+         grouping: ProjectGroupingSetting, now: @escaping () -> Date = { Date() }) {
         self.usage = usage
         self.board = board
         self.homeFolderName = homeFolderName
+        self.grouping = grouping
         self.now = now
+    }
+
+    /// 專案換一種分法。只用存好的帳本重做 `UsageBook`，不重掃紀錄檔。
+    func setProjectGrouping(_ mode: ProjectGroupingMode) {
+        if grouping.set(mode) { usage.rebuild() }
     }
 
     /// 正式的接法。
@@ -31,11 +55,13 @@ final class MainFeeds {
     ///   - ledgerStore: 帳本的資料夾；nil ＝ 正式的位置。
     ///   - boardHome: 派工紀錄讀寫用的家目錄；nil ＝ `home`。
     static func live(home: URL, ledgerStore: URL? = nil, boardHome: URL? = nil) -> MainFeeds {
-        MainFeeds(
+        let grouping = ProjectGroupingSetting()
+        return MainFeeds(
             usage: UsageLedgerMonitor<UsageBook>(home: home, store: ledgerStore,
-                                                 build: usageBuild(home: home)),
+                                                 build: usageBuild(home: home, grouping: grouping)),
             board: BoardMonitor(home: boardHome ?? home),
-            homeFolderName: home.lastPathComponent)
+            homeFolderName: home.lastPathComponent,
+            grouping: grouping)
     }
 
     /// 切日與小時照本機時區；西曆（系統設成民國曆時月份標題與比較不可以跟著變）。
@@ -46,10 +72,16 @@ final class MainFeeds {
     }
 
     /// 帳本 → 用量頁的原料。結果不含「現在幾點」：今天、近 30 天在畫面端算。
-    nonisolated static func usageBuild(home: URL) -> UsageLedgerMonitor<UsageBook>.Build {
+    nonisolated static func usageBuild(home: URL, grouping: ProjectGroupingSetting)
+        -> UsageLedgerMonitor<UsageBook>.Build {
         let path = home.path
-        return { ledger, grouping in
-            UsageBook(ledger: ledger, calendar: calendar(), home: path, projectID: grouping.id(of:))
+        return { (ledger: TokenLedger, resolved: ProjectGrouping) -> UsageBook in
+            // 依資料夾：工作目錄自己就是專案（暫存目錄也一個一個列，不併）。
+            // 依 repo 的記憶照樣每輪在做，換回來不會忘掉刪掉的工作樹。
+            let folders = grouping.mode == .folder
+            return UsageBook(ledger: ledger, calendar: calendar(), home: path) {
+                folders ? $0 : resolved.id(of: $0)
+            }
         }
     }
 

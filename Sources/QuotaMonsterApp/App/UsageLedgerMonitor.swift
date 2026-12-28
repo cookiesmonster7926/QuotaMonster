@@ -62,6 +62,8 @@ final class UsageLedgerMonitor<Value: Sendable> {
     /// 把帳本變成結果。在背景叫。
     typealias Build = @Sendable (TokenLedger, ProjectGrouping) -> Value
     typealias Fingerprint = @Sendable (_ projects: URL) -> Int?
+    /// 只讀存好的帳本，不掃紀錄檔。
+    typealias Load = @Sendable (_ projects: URL, _ store: URL) async throws -> TokenLedger
 
     private enum Outcome: Sendable {
         /// `mark`：這一輪讀得完整時，開始讀之前的紀錄檔指紋。
@@ -71,6 +73,9 @@ final class UsageLedgerMonitor<Value: Sendable> {
         case failed(UsageLedgerFailure)
         /// 別人拿著鎖、或被取消：狀態不動。
         case skipped
+        /// 只用帳本重做出來的（`rebuild`）：資料的時刻與新舊照原本的。
+        case rebuilt(Value)
+        case rebuildFailed
     }
 
     /// 狀態換了的時候叫一次（`stop()` 不叫）。
@@ -84,6 +89,7 @@ final class UsageLedgerMonitor<Value: Sendable> {
     private let update: Update
     private let fileSystem: ProjectFileSystem
     private let fingerprint: Fingerprint
+    private let load: Load
     private let build: Build
     private var cadence = MonitorCadence(watchedEvery: 60, idleEvery: 900, openGap: 15)
     private var timer: Timer?
@@ -92,6 +98,9 @@ final class UsageLedgerMonitor<Value: Sendable> {
     private var generation = 0
     /// 手上這份結果對應的指紋。nil ＝ 下一輪一定要跑。
     private var settled: Int?
+    /// 手上這一輪收完之後要重做結果、要補一次掃描。
+    private var rebuildWanted = false
+    private var scanWanted = false
 
     /// - Parameters:
     ///   - store: 帳本的資料夾；nil ＝ 正式的位置。
@@ -106,6 +115,7 @@ final class UsageLedgerMonitor<Value: Sendable> {
          },
          fileSystem: ProjectFileSystem = .disk,
          fingerprint: @escaping Fingerprint = { LogFingerprint.of($0, zone: TimeZone.current.identifier) },
+         load: @escaping Load = { try await TokenUsageUpdater.load(projects: $0, store: $1) },
          build: @escaping Build) {
         self.home = home
         self.store = store ?? TokenUsageUpdater.defaultStore(home: home)
@@ -114,7 +124,19 @@ final class UsageLedgerMonitor<Value: Sendable> {
         self.update = update
         self.fileSystem = fileSystem
         self.fingerprint = fingerprint
+        self.load = load
         self.build = build
+    }
+
+    /// `build` 照的設定換了：用存好的帳本重做一份結果，不掃紀錄檔，帳本做完就放掉。
+    /// 有一輪在跑就排在它後面；手上沒有結果就不用做（下一輪本來就照新的設定）。
+    func rebuild() {
+        guard timer != nil else { return }
+        if cadence.running {
+            rebuildWanted = true
+        } else if state.value != nil {
+            beginRebuild()
+        }
     }
 
     /// 有一輪還沒收完（含 `stop()` 之後還在收尾的那一輪）。
@@ -140,6 +162,8 @@ final class UsageLedgerMonitor<Value: Sendable> {
         cadence.forget()
         state = .preparing
         settled = nil
+        rebuildWanted = false
+        scanWanted = false
     }
 
     /// 有沒有人在看（面板或視窗開著）。
@@ -162,6 +186,7 @@ final class UsageLedgerMonitor<Value: Sendable> {
     private func begin() {
         let startedAt = now()
         cadence.started(at: startedAt)
+        scanWanted = false
         let gen = generation
         let (home, store, update, fileSystem, build) = (home, store, update, fileSystem, build)
         let (fingerprint, settled) = (fingerprint, settled)
@@ -170,6 +195,35 @@ final class UsageLedgerMonitor<Value: Sendable> {
                                            fileSystem: fileSystem, fingerprint: fingerprint,
                                            settled: settled, build: build)
             await self?.finish(outcome, generation: gen, startedAt: startedAt)
+        }
+    }
+
+    private func beginRebuild() {
+        rebuildWanted = false
+        cadence.borrowed()
+        // 重做的結果不用這個時刻。
+        let startedAt = now()
+        let gen = generation
+        let (home, store, load, fileSystem, build) = (home, store, load, fileSystem, build)
+        task = Task.detached(priority: .utility) { [weak self] in
+            let outcome = await Self.rework(home: home, store: store, load: load,
+                                            fileSystem: fileSystem, build: build)
+            await self?.finish(outcome, generation: gen, startedAt: startedAt)
+        }
+    }
+
+    private nonisolated static func rework(home: URL, store: URL, load: Load,
+                                           fileSystem: ProjectFileSystem, build: Build) async -> Outcome {
+        let projects = home.appendingPathComponent(".claude/projects", isDirectory: true)
+        do {
+            let ledger = try await load(projects, store)
+            if Task.isCancelled { return .skipped }
+            let grouping = ProjectMemory.grouping(of: ledger.workingDirectories, home: home.path,
+                                                  store: store, projects: projects,
+                                                  fileSystem: fileSystem).grouping
+            return .rebuilt(build(ledger, grouping))
+        } catch {
+            return .rebuildFailed
         }
     }
 
@@ -204,9 +258,16 @@ final class UsageLedgerMonitor<Value: Sendable> {
     }
 
     private func finish(_ outcome: Outcome, generation gen: Int, startedAt: Date) {
-        let again = cadence.finished()
+        if cadence.finished() { scanWanted = true }
         if gen == generation { apply(outcome, startedAt: startedAt) }
-        if again, timer != nil { begin() }
+        guard timer != nil else { return }
+        // 重做排在補掃前面：先讓畫面換成新的設定。
+        if rebuildWanted, state.value != nil {
+            beginRebuild()
+        } else {
+            rebuildWanted = false
+            if scanWanted { begin() }
+        }
     }
 
     private func apply(_ outcome: Outcome, startedAt: Date) {
@@ -225,6 +286,16 @@ final class UsageLedgerMonitor<Value: Sendable> {
             state = state.value.map { .stale($0, updatedAt: state.updatedAt, failure) }
                 ?? .unavailable(failure)
         case .skipped:
+            return
+        case .rebuilt(let value):
+            switch state {
+            case .ready(_, let at): state = .ready(value, updatedAt: at)
+            case .stale(_, let at, let failure): state = .stale(value, updatedAt: at, failure)
+            case .preparing, .unavailable: return
+            }
+        case .rebuildFailed:
+            // 手上的照舊（還是舊設定做的）；下一輪不可以因為指紋沒變就省掉。
+            settled = nil
             return
         }
         onChange?(state)

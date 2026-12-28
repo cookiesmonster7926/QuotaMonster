@@ -33,16 +33,20 @@ enum TicketsTheme {
 struct TicketsPageView: View {
     let page: BoardPage?
     let state: TicketsPageState
+    /// token 用哪一套單位寫。
+    let unit: TokenUnit
 
     /// 只存 session id：`page` 換新的一份時選取不跳。
     @State private var selected: String?
     /// 選取定下來就回報：整頁拆掉重建時（切分頁），呼叫端用 `initialSelection` 接回來。
     private let onSelect: @MainActor (String) -> Void
 
-    init(page: BoardPage?, state: TicketsPageState, initialSelection: String? = nil,
+    init(page: BoardPage?, state: TicketsPageState, unit: TokenUnit,
+         initialSelection: String? = nil,
          onSelect: @escaping @MainActor (String) -> Void = { _ in }) {
         self.page = page
         self.state = state
+        self.unit = unit
         self.onSelect = onSelect
         _selected = State(initialValue: initialSelection)
     }
@@ -66,7 +70,8 @@ struct TicketsPageView: View {
                            note: "在 Claude Code 派出第一張工單之後，這裡會列出每個 session 的進度與時間軸。")
         case .content(let boardMissing):
             if let page {
-                TicketsContent(page: page, boardMissing: boardMissing, selected: $selected)
+                TicketsContent(page: page, boardMissing: boardMissing, unit: unit,
+                               selected: $selected)
                     .onChange(of: selected, initial: true) { _, new in
                         if let new { onSelect(new) }
                     }
@@ -101,6 +106,7 @@ private struct TicketsMessage: View {
 private struct TicketsContent: View {
     let page: BoardPage
     let boardMissing: Bool
+    let unit: TokenUnit
     @Binding var selected: String?
     /// 指標在左欄時的順序；nil ＝ 照新的排。跟著這一頁，切走就解除。
     @State private var frozen: [String]?
@@ -121,7 +127,7 @@ private struct TicketsContent: View {
             }
             Divider().opacity(0.6)
             if let current {
-                TicketsDetailPane(page: page, sessionId: current)
+                TicketsDetailPane(page: page, sessionId: current, unit: unit)
             }
         }
         // 第一次畫出來就把選取固定住：之後排序變了，右邊不會跟著換人。
