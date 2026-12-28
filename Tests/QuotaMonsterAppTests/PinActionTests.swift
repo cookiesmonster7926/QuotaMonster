@@ -465,9 +465,12 @@ struct PinActionTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
 
-    /// 送事件、等畫面變成要的樣子，最多 5 秒。整套一起跑時偶爾失敗（5 秒內怎麼送都不變），
-    /// 原因沒查到；不是視窗被判定看不見〔實測〕。失敗時多送一次給最簡單的對照畫面：
-    /// 對照也沒反應＝整個行程收不到，對照有反應＝是我們的列。
+    /// 送事件、等畫面變成要的樣子，最多 5 秒。
+    ///
+    /// ⚠️ 整套一起跑時，測試行程偶爾整個收不到合成的滑鼠事件，連沒有我們程式碼的對照畫面
+    /// 都收不到〔實測〕。螢幕鎖著時單獨跑也會，沒鎖時也發生過，為什麼還沒查到。
+    /// 那時測不出接線對不對：記成已知問題，不算失敗也不算通過。
+    /// 對照收得到而我們的列沒變，才是接線壞了。
     func settles(_ view: NSView, _ window: NSWindow, entering: Bool,
                  _ done: (Data) -> Bool) throws {
         func areas(_ view: NSView) -> Int {
@@ -483,6 +486,12 @@ struct PinActionTests {
             let before = try snapshot(view)
             try hover(view, window, entering: true)
             return try snapshot(view) != before
+        }
+        if control.calls == 0 {
+            withKnownIssue("這次測不了滑鼠移入：對照畫面也收不到事件") {
+                Issue.record("測不了，不是通過")
+            }
+            return
         }
         Issue.record("""
             畫面沒變：entering=\(entering) 追蹤區=\(areas(view)) \
