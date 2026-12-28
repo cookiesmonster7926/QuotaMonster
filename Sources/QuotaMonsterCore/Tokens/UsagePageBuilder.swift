@@ -188,15 +188,21 @@ extension UsageBook {
         var families: [UsageShare] = []
         var who: [UsageShare] = []
         if scope == .all {
-            let ranked = (summary?.projects ?? [:])
-                .map { (key: $0.key, name: projects[$0.key]?.name ?? "",
-                        place: projects[$0.key]?.place, total: $0.value.total) }
-                .filter { $0.total > 0 }
-                // 名字會重複：再看上層路徑，順序才不會跟著字典的順序跑。
-                .sorted {
-                    $0.total != $1.total ? $0.total > $1.total
-                        : ($0.name, $0.place ?? "", $0.key ?? "") < ($1.name, $1.place ?? "", $1.key ?? "")
-                }
+            // 分成幾步、寫明型別：串成一個算式時，CI 的編譯器（比較舊）推不出型別。
+            typealias Row = (key: String?, name: String, place: String?, total: Int)
+            var ranked: [Row] = []
+            for (key, counts) in summary?.projects ?? [:] where counts.total > 0 {
+                let project = projects[key]
+                ranked.append((key, project?.name ?? "", project?.place, counts.total))
+            }
+            // 名字會重複：再看上層路徑，順序才不會跟著字典的順序跑。
+            ranked.sort { (a: Row, b: Row) -> Bool in
+                if a.total != b.total { return a.total > b.total }
+                if a.name != b.name { return a.name < b.name }
+                let (placeA, placeB) = (a.place ?? "", b.place ?? "")
+                if placeA != placeB { return placeA < placeB }
+                return (a.key ?? "") < (b.key ?? "")
+            }
             top = ranked.prefix(5).map {
                 UsageTopProject(scope: .project($0.key), name: $0.name, place: $0.place,
                                 total: $0.total,
