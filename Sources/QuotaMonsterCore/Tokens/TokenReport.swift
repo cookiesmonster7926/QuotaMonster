@@ -31,8 +31,8 @@ public struct TokenReport: Equatable, Sendable {
 
 extension TokenLedger {
 
-    /// 一天正在累加中。用整數索引，跑完才換成字串。
-    private struct Accumulator {
+    /// 一天正在累加中。用整數索引，跑完才換成字串。`report` 與 `UsageBook` 共用。
+    struct Accumulator {
         var counts = TokenCounts()
         var subagent = TokenCounts()
         var families = [TokenCounts?](repeating: nil, count: TokenModelFamily.allCases.count)
@@ -48,6 +48,55 @@ extension TokenLedger {
             cwds[entry.cwd, default: TokenCounts()] += entry.counts
             hours[hour] += entry.counts.total
         }
+
+        mutating func merge(_ other: Accumulator) {
+            counts += other.counts
+            subagent += other.subagent
+            for (i, more) in other.families.enumerated() {
+                guard let more else { continue }
+                var ofFamily = families[i] ?? TokenCounts()
+                ofFamily += more
+                families[i] = ofFamily
+            }
+            for (cwd, more) in other.cwds { cwds[cwd, default: TokenCounts()] += more }
+            for hour in hours.indices { hours[hour] += other.hours[hour] }
+        }
+
+        /// 專案那一欄的鍵由呼叫端決定（`cwds` 是還沒對照過的索引）。
+        func summary(dayStart: Date, projects: [String?: TokenCounts]) -> TokenDaySummary {
+            var byFamily: [TokenModelFamily: TokenCounts] = [:]
+            for family in TokenModelFamily.allCases {
+                byFamily[family] = families[family.rawValue]
+            }
+            return TokenDaySummary(dayStart: dayStart, counts: counts, subagent: subagent,
+                                   families: byFamily, projects: projects, hours: hours)
+        }
+    }
+
+    /// 時間戳 → 那個時區的哪一天、幾點。
+    struct DayPlacer {
+        // 每筆都問 Calendar 太慢。現行時區的偏移與日光節約切換點都是 15 分鐘的倍數，
+        // 所以同一個 15 分鐘格裡的紀錄一定同一天、同一個小時 —— 一格只問一次。
+        private static let slotMillis: Int64 = 15 * 60 * 1000
+        private let calendar: Calendar
+        private var slots: [Int64: (day: Date, hour: Int)] = [:]
+
+        init(_ calendar: Calendar) { self.calendar = calendar }
+
+        mutating func place(_ millis: Int64) -> (day: Date, hour: Int) {
+            // 向下取整（1970 以前的負數也一樣）。
+            let slot = millis / Self.slotMillis - (millis % Self.slotMillis < 0 ? 1 : 0)
+            if let known = slots[slot] { return known }
+            let start = Date(timeIntervalSince1970: Double(slot * Self.slotMillis) / 1000)
+            let place = (calendar.startOfDay(for: start), calendar.component(.hour, from: start))
+            slots[slot] = place
+            return place
+        }
+    }
+
+    /// 整本帳最早那一筆是哪一天；空帳本是 nil。
+    func firstDay(_ calendar: Calendar) -> Date? {
+        earliestMillis.map { calendar.startOfDay(for: Date(timeIntervalSince1970: Double($0) / 1000)) }
     }
 
     /// `from` 那天到 `through` 那天（**兩天都整天算**）的每日彙總。
@@ -60,9 +109,7 @@ extension TokenLedger {
     /// `firstDay` 照舊看整本帳。
     public func report(from: Date, through: Date, calendar: Calendar, only: String? = nil,
                        projectID: (String) -> String = { $0 }) -> TokenReport {
-        let firstDay = earliestMillis.map {
-            calendar.startOfDay(for: Date(timeIntervalSince1970: Double($0) / 1000))
-        }
+        let firstDay = firstDay(calendar)
         guard let first = calendar.dateInterval(of: .day, for: from),
               let last = calendar.dateInterval(of: .day, for: through),
               first.start < last.end
@@ -70,10 +117,7 @@ extension TokenLedger {
         let lower = Int64(first.start.timeIntervalSince1970 * 1000)
         let upper = Int64(last.end.timeIntervalSince1970 * 1000)
 
-        // 每筆都問 Calendar 太慢。現行時區的偏移與日光節約切換點都是 15 分鐘的倍數，
-        // 所以同一個 15 分鐘格裡的紀錄一定同一天、同一個小時 —— 一格只問一次。
-        let slotMillis: Int64 = 15 * 60 * 1000
-        var slots: [Int64: (day: Date, hour: Int)] = [:]
+        var placer = DayPlacer(calendar)
         let families = models.strings.map { TokenModelFamily(model: $0) }
         var accumulators: [Date: Accumulator] = [:]
         var ids: [Int32: String] = [:]
@@ -87,16 +131,7 @@ extension TokenLedger {
 
         for entry in entries where entry.millis >= lower && entry.millis < upper {
             if let only, id(of: entry.cwd) != only { continue }
-            // 向下取整（1970 以前的負數也一樣）。
-            let slot = entry.millis / slotMillis - (entry.millis % slotMillis < 0 ? 1 : 0)
-            let place: (day: Date, hour: Int)
-            if let known = slots[slot] {
-                place = known
-            } else {
-                let start = Date(timeIntervalSince1970: Double(slot * slotMillis) / 1000)
-                place = (calendar.startOfDay(for: start), calendar.component(.hour, from: start))
-                slots[slot] = place
-            }
+            let place = placer.place(entry.millis)
             let family = entry.model < 0 ? TokenModelFamily.other : families[Int(entry.model)]
             accumulators[place.day, default: Accumulator()].add(entry, family: family, hour: place.hour)
         }
@@ -108,13 +143,7 @@ extension TokenLedger {
             for (cwd, counts) in sum.cwds.sorted(by: { $0.key < $1.key }) {
                 projects[id(of: cwd), default: TokenCounts()] += counts
             }
-            var byFamily: [TokenModelFamily: TokenCounts] = [:]
-            for family in TokenModelFamily.allCases {
-                byFamily[family] = sum.families[family.rawValue]
-            }
-            days[dayStart] = TokenDaySummary(dayStart: dayStart, counts: sum.counts,
-                                             subagent: sum.subagent, families: byFamily,
-                                             projects: projects, hours: sum.hours)
+            days[dayStart] = sum.summary(dayStart: dayStart, projects: projects)
         }
         return TokenReport(firstDay: firstDay, days: days)
     }
