@@ -36,9 +36,7 @@ struct SessionLists: View {
             // 摘要列在捲動區**外面**：上面再多，它都看得到、按得到。
             VStack(spacing: 0) {
                 if lists.summary > 0 {
-                    CombinedSummaryRow(lookCount: model.sections.look.count,
-                                       idle: model.sections.idleSummary,
-                                       expanded: lists.expanded, toggle: toggle)
+                    CombinedSummaryRow(model: model, expanded: lists.expanded, toggle: toggle)
                 }
             }
             VStack(spacing: 0) {
@@ -273,22 +271,23 @@ struct CombinedSummaryRow: View {
     let idle: PanelSections.IdleSummary
     /// 目前展開哪一區：那一半寫「收合」。
     let expanded: PanelListLayout.Expansion
+    /// 「另有 N 個在釘選區」。
+    var lookAlso: String? = nil
+    var idleAlso: String? = nil
     let toggle: (PanelListLayout.Expansion) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            if lookCount > 0 {
-                half(.look, PanelCaption.look, lookCount, aside: nil)
-                    .fixedSize()
+        Group {
+            if lookAlso == nil, idleAlso == nil {
+                halves(stale: true, also: false)
+            } else {
+                // 放不下時先丟「超過 3 天」，再丟「另有 N 個」。
+                ViewThatFits(in: .horizontal) {
+                    halves(stale: true, also: true)
+                    halves(stale: false, also: true)
+                    halves(stale: false, also: false)
+                }
             }
-            if lookCount > 0, idle.total > 0 {
-                Text("·").font(.system(size: 10)).foregroundStyle(.tertiary)
-            }
-            if idle.total > 0 {
-                half(.idle, PanelCaption.idle, idle.total, aside: PanelCaption.stale(idle))
-                    .layoutPriority(1)
-            }
-            Spacer(minLength: 0)
         }
         .foregroundStyle(.secondary)
         .lineLimit(1)
@@ -297,8 +296,26 @@ struct CombinedSummaryRow: View {
         .overlay(alignment: .top) { Rectangle().fill(.quaternary).frame(height: 0.5) }
     }
 
+    private func halves(stale: Bool, also: Bool) -> some View {
+        HStack(spacing: 6) {
+            if lookCount > 0 {
+                half(.look, PanelCaption.look, lookCount, aside: nil, also: also ? lookAlso : nil)
+                    .fixedSize()
+            }
+            if lookCount > 0, idle.total > 0 {
+                Text("·").font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+            if idle.total > 0 {
+                half(.idle, PanelCaption.idle, idle.total,
+                     aside: stale ? PanelCaption.stale(idle) : nil, also: also ? idleAlso : nil)
+                    .layoutPriority(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
     private func half(_ area: PanelListLayout.Expansion, _ title: String, _ count: Int,
-                      aside: String?) -> some View {
+                      aside: String?, also: String?) -> some View {
         Button { toggle(area) } label: {
             // 間距掛在各段自己身上：丟掉的那一段才不會留下一格空白。
             HStack(spacing: 0) {
@@ -313,6 +330,9 @@ struct CombinedSummaryRow: View {
                     }
                     .layoutPriority(-1)
                 }
+                if let also {
+                    Text(also).font(.system(size: 10)).fixedSize().padding(.leading, 3)
+                }
                 Text(PanelCaption.expandToggle(expanded == area)).font(.system(size: 10))
                     .fixedSize().padding(.leading, 6)
             }
@@ -320,6 +340,19 @@ struct CombinedSummaryRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+extension CombinedSummaryRow {
+    /// 出貨的清單用這一個：列數與「另有 N 個在釘選區」都照 model。
+    @MainActor
+    init(model: SessionListModel, expanded: PanelListLayout.Expansion,
+         toggle: @escaping (PanelListLayout.Expansion) -> Void) {
+        self.init(lookCount: model.sections.look.count, idle: model.sections.idleSummary,
+                  expanded: expanded,
+                  lookAlso: PanelCaption.alsoPinned(.look, in: model.sections),
+                  idleAlso: PanelCaption.alsoPinned(.idle, in: model.sections),
+                  toggle: toggle)
     }
 }
 
@@ -337,8 +370,14 @@ struct CompactRowsContent: View {
             ForEach(model.rows(in: rows), id: \.id) { row in
                 switch row {
                 case .local(let item):
+                    let pinning = RowPinning(item: item, act: act)
+                    // 「先放著」只給可以看的；閒置區的（含已經放著的）沒有。
                     CompactSessionRow(item: item, note: area == .look ? item.lookNote : nil,
-                                      now: now, pinning: RowPinning(item: item, act: act))
+                                      now: now,
+                                      pinning: RowPinning(
+                                        session: pinning.session,
+                                        setAside: area == .look ? pinning.setAside : nil,
+                                        act: act))
                 case .remote(let item): CompactRemoteRow(item: item)
                 }
             }
@@ -359,7 +398,18 @@ struct CompactSessionRow: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.forcedHoverRow) private var forcedHover
+    @Environment(\.omitsRowPins) private var omitsPin
     @State private var hovering = false
+
+    /// 滑過才看得見的按鈕現在露不露。
+    private var revealed: Bool { hovering || forcedHover == item.id }
+    private var setAside: PanelRowSummary? { omitsPin ? nil : pinning.setAside }
+    /// 「先放著」蓋上來了：它底下的字要讓開。
+    private var yields: Bool { revealed && setAside != nil }
+
+    private static let inset: CGFloat = 9
+    /// 「先放著」跟圖釘、跟左邊的字的間距。
+    private static let gap: CGFloat = 4
 
     var body: some View {
         HStack(spacing: 7) {
@@ -388,8 +438,13 @@ struct CompactSessionRow: View {
             if let note {
                 // 下限讓很長的標題不會把這句話整個擠掉；剩下的寬度它排在專案名前面。
                 ClampedWidth(min: 96, max: .infinity) {
-                    Text(note).font(.system(size: 10)).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.tail)
+                    // 讓位時原字變透明（仍念得到），下面另畫一份較短的。
+                    noteText(note)
+                        .foregroundStyle(yields ? AnyShapeStyle(.clear)
+                                                : AnyShapeStyle(.secondary))
+                        .anchorPreference(key: CompactYield.self, value: .bounds) {
+                            CompactYield.Value(note: $0)
+                        }
                 }
                 .layoutPriority(0.5)
             }
@@ -397,16 +452,79 @@ struct CompactSessionRow: View {
             TimeUnderPin(
                 time: Text(PanelCaption.idleAge(item.idleSeconds))
                     .font(.system(size: 9.5, design: .monospaced)).monospacedDigit(),
-                pin: PinButton(title: item.title, pinned: false,
-                               visible: hovering || forcedHover == item.id) {
+                pin: PinButton(title: item.title, pinned: false, visible: revealed) {
                     pinning.act(.pin(pinning.session))
                 })
             .fixedSize()
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, Self.inset)
         .frame(height: PanelListLayout.compactRow)
+        .mask { underSetAside }
+        // ⚠️ 蓋上去而不是排進 `HStack`：佔寬度的話滑過時標題會跟著縮。
+        .overlay(alignment: .trailing) {
+            if let setAside {
+                setAsideButton(setAside)
+                    .anchorPreference(key: CompactYield.self, value: .bounds) {
+                        CompactYield.Value(button: $0)
+                    }
+                    .padding(.trailing, Self.inset + PinButton.slot + Self.gap)
+            }
+        }
+        .overlayPreferenceValue(CompactYield.self) { yieldedNote($0) }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+    }
+
+    private func noteText(_ note: String) -> some View {
+        Text(note).font(.system(size: 10)).lineLimit(1).truncationMode(.tail)
+    }
+
+    private func setAsideButton(_ summary: PanelRowSummary) -> SetAsideButton {
+        SetAsideButton(title: item.title, visible: revealed) { pinning.act(.setAside(summary)) }
+    }
+
+    /// 整列照畫，只有按鈕底下那一塊挖掉（沒有那句話可讓時，那裡是來源標或標題尾巴）。
+    @ViewBuilder private var underSetAside: some View {
+        if yields, let setAside {
+            HStack(spacing: 0) {
+                Color.black
+                setAsideButton(setAside).hidden().padding(.horizontal, Self.gap)
+                Color.black.frame(width: Self.inset + PinButton.slot)
+            }
+        } else {
+            Color.black
+        }
+    }
+
+    /// 那句話讓位後的樣子：寫到按鈕左邊就截尾。
+    @ViewBuilder private func yieldedNote(_ found: CompactYield.Value) -> some View {
+        if yields, let note, let text = found.note, let button = found.button {
+            GeometryReader { geo in
+                let box = geo[text]
+                noteText(note).foregroundStyle(.secondary)
+                    .frame(width: max(0, min(box.width, geo[button].minX - Self.gap - box.minX)),
+                           alignment: .leading)
+                    .offset(x: box.minX, y: box.minY)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// 精簡列上那句話與「先放著」各在哪裡。
+private struct CompactYield: PreferenceKey {
+    struct Value {
+        var note: Anchor<CGRect>?
+        var button: Anchor<CGRect>?
+    }
+
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.note = value.note ?? next.note
+        value.button = value.button ?? next.button
     }
 }
 

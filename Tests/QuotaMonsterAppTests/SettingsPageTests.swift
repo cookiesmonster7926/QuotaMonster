@@ -44,6 +44,7 @@ struct SettingsPageTests {
             if !window.styleMask.contains(.titled) {
                 window.alphaValue = 0
                 window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+                window.animationBehavior = .none
                 window.orderFrontRegardless()
             }
             // 沒有輔助工具連著時，SwiftUI 不建可及性樹。只影響這個測試行程。

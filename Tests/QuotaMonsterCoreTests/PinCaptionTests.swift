@@ -63,8 +63,29 @@ struct PinCaptionTests {
     @Test("釘選數與收掉的")
     func counts() {
         #expect(PanelCaption.pinCount(3) == "3 / 5")
-        #expect(PanelCaption.morePins(2) == "還有 2 個釘選")
-        #expect(PanelCaption.morePins(0) == nil)
+        #expect(PanelCaption.morePins(2, waiting: 0) == "還有 2 個釘選")
+        #expect(PanelCaption.morePins(2, waiting: 1) == "還有 2 個釘選（其中 1 個等你）")
+        #expect(PanelCaption.morePins(0, waiting: 0) == nil)
+    }
+
+    @Test("橘點與「等你」只給回覆要你決定、又分在等你區的列")
+    func awaitsDecision() {
+        func row(_ kind: TurnHeadline.Kind?, needsHuman: Bool = false, setAside: Bool = false,
+                 status: SessionRowStatus = .idle) -> PanelRowSummary {
+            PanelRowSummary(id: "a", status: status, needsHuman: needsHuman,
+                            headline: kind.map { TurnHeadline(kind: $0, text: "示範") },
+                            idleSeconds: 60, isSetAside: setAside)
+        }
+        let done = SessionFinish(sessionId: "a", finishedAt: Date(timeIntervalSince1970: 0),
+                                 ranFor: nil)
+        #expect(PanelCaption.awaitsDecision(row(.decide)))
+        #expect(PanelCaption.awaitsDecision(row(.decide, status: .finished(done))))
+        // 等權限、問問題的另有自己的字。
+        #expect(!PanelCaption.awaitsDecision(row(.decide, needsHuman: true)))
+        #expect(!PanelCaption.awaitsDecision(row(nil, needsHuman: true)))
+        #expect(!PanelCaption.awaitsDecision(row(.decide, setAside: true)))
+        #expect(!PanelCaption.awaitsDecision(row(.look)))
+        #expect(!PanelCaption.awaitsDecision(row(nil)))
     }
 
     @Test("「另有 N 個在釘選區」照區分開數；0 就不寫")

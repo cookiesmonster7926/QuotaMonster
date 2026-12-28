@@ -193,6 +193,9 @@ struct PanelLookWiringTests {
         window.isReleasedWhenClosed = false
         window.contentView = hosting
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        // ⚠️ 每個測試視窗都要關動畫：AppKit 替每個動畫佔一條執行緒，累積到六十幾條時
+        // 背景工作排不進去，等它們的測試就整組逾時〔實測，65 → 0 條〕。
+        window.animationBehavior = .none
         window.orderFrontRegardless()
         defer { window.close() }
         hosting.layoutSubtreeIfNeeded()
@@ -207,7 +210,8 @@ struct PanelLookWiringTests {
                     window.sendEvent(event)
                 }
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            // 這一段佔著主執行緒：太長會讓別組等子行程的測試超過上限。
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
     }
 

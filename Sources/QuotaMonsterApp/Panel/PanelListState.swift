@@ -34,8 +34,7 @@ struct SessionListItem {
 
     /// 組釘選列要的那幾樣。
     var pinDetail: PinLiveDetail {
-        PinLiveDetail(row: summary, waitingFor: session.waitingFor, tree: tree,
-                      contextPercent: context?.contextUsedPercent)
+        PinLiveDetail(row: summary, waitingFor: session.waitingFor, tree: tree)
     }
 
     /// 可以看的精簡列在標題後面帶的字。

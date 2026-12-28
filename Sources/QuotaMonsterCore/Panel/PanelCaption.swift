@@ -63,6 +63,11 @@ public enum PanelCaption {
         status.badge.map { needsHuman ? waitingBadge : $0 }
     }
 
+    /// 回覆要你決定而分在「等你」區（等權限、問問題的另有自己的字）。列上的點與徽章都問這一支。
+    public static func awaitsDecision(_ row: PanelRowSummary) -> Bool {
+        !row.needsHuman && PanelSections.section(of: row) == .needsYou
+    }
+
     /// 可以看的精簡列：「需要你看」後面的字。nil ＝ 那一列沒寫（只是剛做完）。
     public static func lookNote(headline: TurnHeadline?, status: SessionRowStatus) -> String? {
         let shown = TurnHeadline.shown(headline, status: status)
@@ -166,8 +171,10 @@ extension PanelCaption {
     public static func pinCount(_ count: Int) -> String { "\(count) / \(PinBoard.limit)" }
 
     /// 收掉的那幾個。nil ＝ 全部露出來了。
-    public static func morePins(_ hidden: Int) -> String? {
-        hidden > 0 ? "還有 \(hidden) 個釘選" : nil
+    public static func morePins(_ hidden: Int, waiting: Int) -> String? {
+        guard hidden > 0 else { return nil }
+        let urgent = waiting > 0 ? "（其中 \(waiting) 個\(needsYou)）" : ""
+        return "還有 \(hidden) 個釘選\(urgent)"
     }
 
     /// 區標旁「另有 N 個在釘選區」。`PanelSections` 的計數含釘選的、區裡的列不含，差額就是。

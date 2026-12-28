@@ -56,6 +56,10 @@ struct PinEntry: Identifiable {
 
     var id: String { row.id }
 
+    var isWaiting: Bool {
+        if case .waiting = row.state { true } else { false }
+    }
+
     /// 「先放著」按下去要放的那一列；nil ＝ 不給按。已經放著的（狀態是閒置）不再給。
     var setAsideRow: PanelRowSummary? {
         switch row.state {
@@ -173,7 +177,8 @@ struct PinnedSectionContent: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7))
                 .padding(.horizontal, 12)
             }
-            if let more = PanelCaption.morePins(fit.hidden) {
+            if let more = PanelCaption.morePins(
+                fit.hidden, waiting: entries.suffix(fit.hidden).count(where: \.isWaiting)) {
                 Text(more).font(.system(size: 9.5)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .frame(height: PanelListLayout.moreLine)
@@ -196,9 +201,7 @@ struct PinnedRowView: View {
 
     private var row: PinnedRow { entry.row }
 
-    private var isWaiting: Bool {
-        if case .waiting = row.state { true } else { false }
-    }
+    private var isWaiting: Bool { entry.isWaiting }
 
     /// 認不到那個 session：字退一級。
     private var isGone: Bool { row.state == .closed || row.state == .unknown }
@@ -416,9 +419,10 @@ struct TimeUnderPin: View {
     }
 }
 
-/// 「先放著」。高度不超過等什麼那一行。
+/// 「先放著」。高度不超過等什麼那一行。看不見時仍在，VoiceOver 念得到。
 struct SetAsideButton: View {
     let title: String
+    var visible = true
     let action: () -> Void
 
     var body: some View {
@@ -430,6 +434,7 @@ struct SetAsideButton: View {
                 .frame(height: 14)
                 .background(Capsule().fill(.quaternary))
                 .overlay(Capsule().strokeBorder(.tertiary, lineWidth: 0.8))
+                .opacity(visible ? 1 : 0)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

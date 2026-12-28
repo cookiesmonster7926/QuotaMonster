@@ -83,14 +83,24 @@ struct PinActionTests {
         #expect(pressed(y: headerY) { row(busy, $0) } == [.pin(pinned(busy))])
     }
 
-    @Test("精簡列只有圖釘")
+    @Test("精簡列：可以看的有先放著與圖釘；閒置的（含先放著過的）只有圖釘")
     func compactButtons() throws {
-        let look = try item("示範：版面草稿")
-        let got = pressed(y: PanelListLayout.compactRow / 2) { log in
-            CompactSessionRow(item: look, note: look.lookNote, now: now,
-                              pinning: RowPinning(item: look, act: log.add))
+        let y = PanelListLayout.compactRow / 2
+        func presses(_ state: PanelListState, _ area: PanelListLayout.Expansion) -> [PinAction] {
+            let m = model(state)
+            return pressed(y: y) { CompactRowsContent(model: m, area: area, now: now, act: $0.add) }
         }
-        #expect(got == [.pin(pinned(look))])
+        let look = try item("示範：版面草稿")
+        let state = PanelListState()
+        state.synthetic = [look]
+        #expect(presses(state, .look) == [.setAside(look.summary), .pin(pinned(look))])
+        state.perform(.setAside(look.summary))
+        #expect(model(state).sections.idle.map(\.id) == [look.id])
+        #expect(presses(state, .idle) == [.pin(pinned(look))])
+
+        let idle = try item("示範：API 速率限制")
+        state.synthetic = [idle]
+        #expect(presses(state, .idle) == [.pin(pinned(idle))])
     }
 
     func pinnedRow(_ entry: PinEntry, _ log: Log) -> PinnedRowView {
@@ -338,9 +348,9 @@ struct PinActionTests {
         try expectSwap(row(item, Log()), id: item.id, time: time, y: 9)
     }
 
-    @Test("精簡列也一樣")
+    @Test("沒有先放著的精簡列也一樣")
     func hoverOnCompactRows() throws {
-        let item = try item("示範：版面草稿")
+        let item = try item("示範：API 速率限制")
         try expectSwap(compactRow(item), id: item.id,
                        time: timeWidth(PanelCaption.idleAge(item.idleSeconds), size: 9.5), y: 2)
     }
@@ -421,6 +431,7 @@ struct PinActionTests {
         window.isReleasedWhenClosed = false
         window.contentView = hosting
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.animationBehavior = .none
         window.orderFrontRegardless()
         defer { window.close() }
         hosting.layoutSubtreeIfNeeded()
@@ -508,11 +519,35 @@ struct PinActionTests {
         return out
     }
 
+    static let enhancedUI = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+
+    var accessibilityTreeOn: Bool {
+        (NSApplication.shared.accessibilityAttributeValue(Self.enhancedUI) as? NSNumber)?
+            .boolValue ?? false
+    }
+
+    /// SwiftUI 只在有輔助工具時才建無障礙樹；這裡只對測試行程自己開，用完還原。
+    func withAccessibilityTree<T>(_ body: () throws -> T) rethrows -> T {
+        let before = accessibilityTreeOn
+        NSApplication.shared.accessibilitySetValue(true, forAttribute: Self.enhancedUI)
+        defer { NSApplication.shared.accessibilitySetValue(before, forAttribute: Self.enhancedUI) }
+        return try body()
+    }
+
+    @Test("打開的無障礙樹用完還原")
+    func accessibilityTreeIsRestored() {
+        // 先關掉：別的測試留下的值會讓沒還原也看起來一樣。
+        NSApplication.shared.accessibilitySetValue(false, forAttribute: Self.enhancedUI)
+        withAccessibilityTree { #expect(accessibilityTreeOn) }
+        #expect(!accessibilityTreeOn)
+    }
+
     @Test("VoiceOver 念得到：沒滑過的圖釘也在")
     func voiceOverLabels() throws {
-        // SwiftUI 只在有輔助工具時才建無障礙樹；這裡只對測試行程自己開。
-        NSApplication.shared.accessibilitySetValue(
-            true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        try withAccessibilityTree { try checkLabels() }
+    }
+
+    private func checkLabels() throws {
         let decide = try item("示範：付款頁重構")
         let found = hosted(row(decide, Log())) { view, _ in labels(view) }
         #expect(found.contains("釘選示範：付款頁重構"), "\(found)")
@@ -526,6 +561,17 @@ struct PinActionTests {
         let pin = try #require(model(state("pinned", pins: true)).pins.first)
         let pinnedFound = hosted(pinnedRow(pin, Log())) { view, _ in labels(view) }
         #expect(pinnedFound.contains("取消釘選示範：登入流程"), "\(pinnedFound)")
+
+        // 精簡列的先放著沒滑過也在；滑過時讓位的那句話仍念得到，而且只念一次。
+        let look = try item("示範：版面草稿")
+        let note = try #require(look.lookNote)
+        for hovered in [nil, look.id] {
+            let found = hosted(compactRow(look).environment(\.forcedHoverRow, hovered)) { view, _ in
+                labels(view)
+            }
+            #expect(found.contains("先放著示範：版面草稿"), "\(found)")
+            #expect(found.filter { $0 == note }.count == 1, "\(found)")
+        }
     }
 
     // ── 版面與字 ───────────────────────────────────────────────
@@ -536,7 +582,7 @@ struct PinActionTests {
         #expect(entry.setAsideRow != nil)
         let long = PinEntry(row: PinnedRow(
             id: entry.id, title: String(repeating: "很長的標題", count: 8), project: "demo",
-            state: entry.row.state, agents: nil, contextPercent: 27, tickets: nil),
+            state: entry.row.state, agents: nil, tickets: nil),
                             item: entry.item)
         var width: CGFloat = 0
         var view = pinnedRow(long, Log())

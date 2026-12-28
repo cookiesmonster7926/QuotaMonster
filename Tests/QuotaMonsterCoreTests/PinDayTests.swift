@@ -15,7 +15,7 @@ struct PinDayTests {
             .appendingPathComponent("qm-day-\(UUID().uuidString)/pins.json")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
-        var board = PinStore.load(url)
+        var board = PinStore.load(url).board
         var sessions = [F.session("a", pid: 1, title: "主線"),
                         F.session("b", pid: 2, title: "報表"),
                         F.session("c", pid: 3, title: "登入")]
@@ -84,7 +84,7 @@ struct PinDayTests {
         #expect(t.pinned.dropFirst().first?.title == "報表")   // 不用下標：紅的時候不可以 trap
 
         // 7. 重開 app：釘選與順序都在，完成標記沒了。
-        board = PinStore.load(url)
+        board = PinStore.load(url).board
         rows["c"] = F.row("c")
         t = tick()
         #expect(t.pinned.map(\.id) == ["a2", "b", "c"])
@@ -95,7 +95,7 @@ struct PinDayTests {
         rows["b"] = reply
         t = tick()
         #expect(t.saved)
-        #expect(board.pins.dropFirst().first?.process.pid == 9)
+        #expect(board.pins.dropFirst().first?.process?.pid == 9)
         #expect(states(t.pinned).dropFirst().first == .idle)
         #expect(t.sections.waitingCount == 0)
 
