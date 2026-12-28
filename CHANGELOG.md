@@ -5,6 +5,8 @@
 
 ## [未發布]
 
+## [0.5.0] — 2026-12-29
+
 ### ⚠️ app 開著就會讀全部的對話紀錄算用量
 
 為了算 token 用量，app 現在讀 `~/.claude/projects` 底下**所有**的 `.jsonl`（含 subagent 的），
@@ -348,7 +350,8 @@ GET https://api.github.com/repos/cookiesmonster7926/QuotaMonster/releases/latest
   而且 7 天窗口是滾動的、5 小時窗口每五小時歸零 —— 兩條線都不能直接差分成
   「今天用了多少」。「那根長條代表什麼」這個問題還沒有答案。
 
-[未發布]: https://github.com/cookiesmonster7926/QuotaMonster/compare/v0.4.0...HEAD
+[未發布]: https://github.com/cookiesmonster7926/QuotaMonster/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/cookiesmonster7926/QuotaMonster/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/cookiesmonster7926/QuotaMonster/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/cookiesmonster7926/QuotaMonster/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/cookiesmonster7926/QuotaMonster/compare/v0.1.0...v0.2.0

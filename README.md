@@ -15,7 +15,7 @@
 ### [⬇️ 下載最新版](https://github.com/cookiesmonster7926/QuotaMonster/releases/latest)
 
 ⚠️ 這顆按鈕**刻意**指向 Release 頁面，不是直接下載 .dmg。
-下載之前有三件事一定要先知道（沒公證、只支援 Apple Silicon、必須裝 statusline tee），
+下載之前有三件事一定要先知道（沒公證、只支援 Apple Silicon、打開就會讀本機的對話紀錄算用量），
 那三件事寫在那一頁的最上面。跳過它們的人會拿到一個雙擊打不開的檔案。
 
 </div>
@@ -47,7 +47,7 @@ QuotaMonster 把這些收成一個選單列圖示：還剩多少、誰在跑、�
 
 ## 清單：釘選與先放著
 
-> ⚠️ 已發布的 0.4.0 **沒有**這一節的東西（見 [CHANGELOG](CHANGELOG.md) 的「未發布」）。
+> 0.5.0 起才有。
 
 清單把「卡住等你」與「做完了，有空再看」分開：
 
@@ -156,7 +156,7 @@ open ~/Applications/QuotaMonster.app
 
 5 小時與 7 天這兩個總量，報表與另外兩個來源之間整份取一邊（沒過期的優先，再比誰新），不混欄位。
 
-> ⚠️ 已發布的 0.4.0 **沒有**額度報表（見 [CHANGELOG](CHANGELOG.md) 的「未發布」），下載版仍然要裝 tee。
+> 額度報表 0.5.0 起才有；更早的版本一定要裝 tee。
 
 ---
 
@@ -207,7 +207,7 @@ open ~/Applications/QuotaMonster.app
 
 ## 主視窗：用量、工單、設定
 
-> ⚠️ 已發布的 0.4.0 **沒有**這一節的東西（見 [CHANGELOG](CHANGELOG.md) 的「未發布」）。
+> 0.5.0 起才有。
 
 一扇視窗三個分頁（⌘1／⌘2／⌘3 切換，⌘W 關）。點面板的用量段、偏好小視窗的「更多設定…」、
 或 app 開著時在 Finder 再打開一次，都會打開它。
