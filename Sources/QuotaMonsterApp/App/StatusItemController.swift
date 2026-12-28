@@ -342,7 +342,7 @@ final class StatusItemController {
                               panel: NSHostingController<PanelView>,
                               visibleHeight: CGFloat?) -> NSSize {
         store.refresh()
-        listState.open(with: store.sessionListItems)
+        listState.open(with: store.sessionListItems, in: store)
         return fit(panel, visibleHeight: visibleHeight)
     }
 

@@ -20,7 +20,8 @@ struct RowPinning {
 extension RowPinning {
     init(item: SessionListItem, act: @escaping (PinAction) -> Void) {
         let row = item.summary
-        self.init(session: PinnedSession(item.session, title: item.title, configDir: nil),
+        self.init(session: PinnedSession(item.session, title: item.title,
+                                         configDir: item.configDir),
                   setAside: PanelSections.canSetAside(row) ? row : nil,
                   act: act)
     }

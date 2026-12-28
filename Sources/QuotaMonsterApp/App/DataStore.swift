@@ -102,6 +102,64 @@ final class DataStore {
         self.updates = ReleaseChecker(home: home)
         self.registry = SessionRegistryReader(home: home)
         loadPreferences()
+        pinBoard = PinStore.load(pinsFile)
+    }
+
+    // ── 釘選 ───────────────────────────────────────────────────
+
+    /// 釘選與先放著，唯一的一份。
+    private(set) var pinBoard = PinBoard()
+    /// 最近一拍註冊表讀不讀得到。讀不到（含還沒讀過）是「不知道」，不是「沒有 session」。
+    private(set) var registryReadable = false
+    /// 最近一拍註冊表檔是空的或解不開、所以不知道還在不在的那幾個釘選。
+    private(set) var unreadablePins: Set<String> = []
+    /// 每一拍的對應要不要寫檔。⚠️ 只有 `start()` 打開：`--render-panel`、探針、量測也走
+    /// `refresh()`，不可以改使用者的檔。
+    @ObservationIgnored var savesReconciledPins = false
+    /// sessionId → 設定目錄。不知道的不在裡面。
+    @ObservationIgnored private(set) var sessionConfigDirs: [String: String] = [:]
+    @ObservationIgnored private var unreadableRegistry: Set<Int32> = []
+
+    private var pinsFile: URL { PinStore.defaultURL(home: home) }
+
+    /// 按圖釘、取消、先放著。立刻改、立刻存；存不進去畫面照樣是按了的樣子。
+    func perform(_ action: PinAction) -> PinRefusal? {
+        var next = pinBoard
+        let refusal = next.perform(action)
+        if next != pinBoard {
+            pinBoard = next
+            PinStore.save(next, to: pinsFile)
+        }
+        return refusal
+    }
+
+    /// 一拍一次：釘選跟著行程走、失效的「先放著」丟掉。有變才寫檔。
+    private func reconcilePins() {
+        guard !pinBoard.pins.isEmpty || !pinBoard.setAside.isEmpty else { return }
+        let shown = Set(sessions.map(\.session.sessionId))
+        let live: [PinnedSession]? = registryReadable ? localSessions.map { s in
+            let id = s.session.sessionId
+            let process = ProcessIdentity(pid: s.session.pid, startedAt: s.session.startedAt)
+            // 名字要讀 transcript：只有對得到釘選的那幾個才問。空的話沿用存下來的。
+            let named = shown.contains(id)
+                && pinBoard.pins.contains { $0.sessionId == id || $0.process == process }
+            return PinnedSession(s, title: named ? displayName(for: s.session) : "",
+                                 configDir: sessionConfigDirs[id])
+        } : nil
+        let rows = sessions.map { s in
+            PanelRowSummary(s, finish: finishes[s.session.sessionId],
+                            headline: headlines[s.session.sessionId], idleSeconds: nil)
+        }
+        var next = pinBoard
+        if next.reconcile(sessions: live, rows: rows) {
+            pinBoard = next
+            if savesReconciledPins { PinStore.save(next, to: pinsFile) }
+        }
+        let alive = Set(localSessions.map(\.session.sessionId))
+        let unsure = Set(pinBoard.pins
+            .filter { unreadableRegistry.contains($0.process.pid) && !alive.contains($0.sessionId) }
+            .map(\.sessionId))
+        if unsure != unreadablePins { unreadablePins = unsure }
     }
     private let usageReader = ClaudeJSONUsageReader()
     private let statusLineReader = StatusLineCacheReader()
@@ -394,6 +452,7 @@ final class DataStore {
         localSessions = sessions
         self.sessions = sessions
         self.trees = trees
+        registryReadable = true
     }
 
     /// 合成一個「已經三天問不到」。同上，只給診斷用。
@@ -575,9 +634,11 @@ final class DataStore {
         origin: (ClaudeSession) -> SessionOrigin, resolver: inout SessionAccountResolver,
         statusLine: [StatusLinePayload], witnessed: [String: Date], claudeJSON: UsageSnapshot?,
         reports: UsageReportTracker, nicknames: [String: String],
-        hadMultipleAccounts: Bool = false, now: Date
+        hadMultipleAccounts: Bool = false, now: Date,
+        resolved: ([String: ProcessConfigDir]) -> Void = { _ in }
     ) -> (board: AccountBoard, sessionAccounts: [String: String]) {
         let dirs = resolver.resolve(sessions, origin: origin)
+        resolved(dirs)
         let board = AccountBoard(accounts: accounts, sessionDirs: dirs, statusLine: statusLine,
                                  witnessed: witnessed, claudeJSON: claudeJSON, reports: reports,
                                  nicknames: nicknames, hadMultipleAccounts: hadMultipleAccounts,
@@ -629,12 +690,20 @@ final class DataStore {
 
     private func buildAccounts(_ r: AccountReadings) {
         let placed = placements
+        var dirs: [String: ProcessConfigDir] = [:]
         let state = Self.accountState(
             accounts: accounts, sessions: localSessions,
             origin: { placed[$0.sessionId]?.origin ?? .unknown }, resolver: &accountResolver,
             statusLine: r.statusLine, witnessed: r.witnessed, claudeJSON: r.claudeJSON,
             reports: r.reports, nicknames: preferences.accountNicknames ?? [:],
-            hadMultipleAccounts: hadMultipleAccounts, now: r.now)
+            hadMultipleAccounts: hadMultipleAccounts, now: r.now, resolved: { dirs = $0 })
+        sessionConfigDirs = dirs.compactMapValues { dir in
+            switch dir {
+            case .default:             home.appendingPathComponent(".claude").path
+            case .directory(let path): path
+            case .unknown:             nil
+            }
+        }
         if state.board != accountBoard { accountBoard = state.board }
         if state.sessionAccounts != sessionAccounts { sessionAccounts = state.sessionAccounts }
         followHistoryAccount(state.board)
@@ -811,6 +880,7 @@ final class DataStore {
         // 要在第一次 `refresh()` 之前：那一拍監視器還沒建，也不可以寫歷史或記底。
         if preferences.usageReportOn { reportsSince = clock() }
         recordsHistory = true
+        savesReconciledPins = true
         deliversNotifications = true
         detectsCompletions = true
         refresh()
@@ -918,8 +988,10 @@ final class DataStore {
         if let synthetic = syntheticSessions {
             localSessions = synthetic.sessions
         } else {
-            let raw = registry.read(directory: home.appendingPathComponent(".claude/sessions"))
-            localSessions = SessionStateResolver().resolve(raw)
+            let read = registry.snapshot(directory: home.appendingPathComponent(".claude/sessions"))
+            registryReadable = read != nil
+            unreadableRegistry = read?.unreadable ?? []
+            localSessions = SessionStateResolver().resolve(read?.sessions ?? [])
             // 帳號歸屬要知道哪些是桌面 App，來源先算。
             updatePlacements()
         }
@@ -1048,6 +1120,9 @@ final class DataStore {
         }
         // `prune` 不清「整個沒看到」的 session，取消勾選這台時要自己清。
         if !preferences.showsThisMac, !finishes.isEmpty { finishes = [:] }
+
+        // 要在回覆標記與完成偵測之後：「先放著」失不失效看那兩樣。
+        reconcilePins()
 
         // 通知在這裡驅動：這是這一拍裡 usage / sessions / trees 全部一致的第一個點。
         if deliversNotifications {

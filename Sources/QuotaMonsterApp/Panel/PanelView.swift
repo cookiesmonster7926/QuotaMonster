@@ -420,7 +420,7 @@ struct PanelView: View {
 
     /// 圖釘與「先放著」。行數與區高會變，所以跟展開收合一樣要叫注入端重算。
     func act(_ action: PinAction) {
-        listState.perform(action)
+        listState.perform(action, in: store)
         onPanelStyleChange?()
     }
 

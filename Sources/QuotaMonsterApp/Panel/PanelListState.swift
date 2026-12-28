@@ -20,6 +20,8 @@ struct SessionListItem {
     let idleSeconds: TimeInterval?
     /// 工單進度。nil ＝ 那一行不畫；真資料目前沒有來源，一律 nil。
     var tickets: RowTicketProgress? = nil
+    /// 設定目錄（`DataStore.sessionConfigDirs`），釘的時候一起記。nil ＝ 不知道。
+    var configDir: String? = nil
 
     var id: String { session.session.sessionId }
 
@@ -71,8 +73,21 @@ extension DataStore {
                 headline: headlines[id],
                 origin: origin(of: id),
                 idleSeconds: PanelCaption.idleSeconds(session: s, finish: finishes[id],
-                                                      now: lastRefresh))
+                                                      now: lastRefresh),
+                configDir: sessionConfigDirs[id])
         }
+    }
+}
+
+extension PinBoard {
+    /// 列上按的那一下。回傳 nil ＝ 沒有被拒絕。
+    mutating func perform(_ action: PinAction) -> PinRefusal? {
+        switch action {
+        case .pin(let session):  return pin(session)
+        case .unpin(let id):     unpin(id)
+        case .setAside(let row): setAside(row)
+        }
+        return nil
     }
 }
 
@@ -95,34 +110,46 @@ final class PanelListState {
     /// 只給 `--render-panel --demo-sections`：用這一份**合成**的列，不讀 `DataStore`。
     var synthetic: [SessionListItem]?
 
-    /// 釘選與先放著。目前只有合成資料會填（`--demo-sections`、測試）。
+    /// **只給合成資料**（`synthetic`、`--demo-sections`、測試）。
+    /// 真資料的那一份在 `DataStore.pinBoard`，這裡不存。
     var pins = PinBoard()
 
-    /// 只給 `--demo-sections`：這幾個釘選當作讀不到 session 清單。
+    /// 只給 `--demo-sections`：這幾個釘選當作讀不到。真資料的是 `DataStore.unreadablePins`。
     var unreadablePins: Set<String> = []
 
     /// 上一次按圖釘被拒絕的原因。下一個動作、開關面板就清掉。
     var refusal: PinRefusal?
 
     /// 列上按了圖釘或「先放著」。
-    func perform(_ action: PinAction) {
-        refusal = nil
-        switch action {
-        case .pin(let session):  refusal = pins.pin(session)
-        case .unpin(let id):     pins.unpin(id)
-        case .setAside(let row): pins.setAside(row)
+    func perform(_ action: PinAction, in store: DataStore? = nil) {
+        if synthetic == nil, let store {
+            refusal = store.perform(action)
+        } else {
+            refusal = pins.perform(action)
         }
     }
 
+    private func board(_ store: DataStore?) -> PinBoard {
+        if synthetic == nil, let store { return store.pinBoard }
+        return pins
+    }
+
     /// 釘選區的列。讀不到的那幾個照 Core「整份讀不到」的說法。
-    fileprivate func pinnedRows(_ items: [SessionListItem]) -> [PinnedRow] {
-        zip(pins.pinnedRows(live: items.map(\.pinDetail)), pins.pinnedRows(live: nil))
-            .map { unreadablePins.contains($0.id) ? $1 : $0 }
+    fileprivate func pinnedRows(_ items: [SessionListItem], in store: DataStore) -> [PinnedRow] {
+        let real = synthetic == nil
+        // 這台沒勾：本機的 session 整份不在清單上，畫成「已關閉」是假的。整區不畫，存的照留。
+        if real, !store.preferences.showsThisMac { return [] }
+        let board = board(store)
+        let unreadable = real ? store.unreadablePins : unreadablePins
+        let live = !real || store.registryReadable ? items.map(\.pinDetail) : nil
+        return zip(board.pinnedRows(live: live), board.pinnedRows(live: nil))
+            .map { unreadable.contains($0.id) ? $1 : $0 }
     }
 
     /// 分區用的列：把釘選順序與「先放著」填上去。
-    fileprivate func summaries(_ items: [SessionListItem]) -> [PanelRowSummary] {
-        pins.apply(to: items.map(\.summary))
+    fileprivate func summaries(_ items: [SessionListItem],
+                               in store: DataStore? = nil) -> [PanelRowSummary] {
+        board(store).apply(to: items.map(\.summary))
     }
 
     /// 開關面板時加一，讓 view 重新分區（`freeze` 本身刻意不被觀察）。
@@ -140,9 +167,9 @@ final class PanelListState {
     @ObservationIgnored var remoteRows: @MainActor () -> [PanelRowSummary] = { [] }
 
     /// 面板打開：凍住這一刻的分區。
-    func open(with items: [SessionListItem]) {
+    func open(with items: [SessionListItem], in store: DataStore? = nil) {
         var f = PanelSectionsFreeze()
-        _ = f.sections(for: summaries(items) + remoteRows())
+        _ = f.sections(for: summaries(items, in: store) + remoteRows())
         freeze = f
         refusal = nil
         unpinAccount()
@@ -216,12 +243,12 @@ struct SessionListModel {
         (items, remote) = store.taggingMachines(
             store.taggingAccounts(state.synthetic ?? store.sessionListItems),
             board.sessions, board: board)
-        let summaries = state.summaries(items) + remote.map(\.row.summary)
+        let summaries = state.summaries(items, in: store) + remote.map(\.row.summary)
         sections = state.sections(summaries: summaries)
         current = PanelSections(summaries)
         expanded = state.expanded
         let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        pins = state.pinnedRows(items).map { PinEntry(row: $0, item: byId[$0.id]) }
+        pins = state.pinnedRows(items, in: store).map { PinEntry(row: $0, item: byId[$0.id]) }
         refusal = state.refusal
     }
 

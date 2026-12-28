@@ -116,7 +116,7 @@ struct PinActionTests {
         #expect(closed.row.state == .closed)
         let got = pressed(y: 10) { pinnedRow(closed, $0) }
         #expect(got == [.unpin(closed.id)])
-        got.forEach(state.perform)
+        got.forEach { state.perform($0) }
         #expect(!model(state).pins.map(\.id).contains(closed.id))
         #expect(model(state).pins.count == 2)
     }
