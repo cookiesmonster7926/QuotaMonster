@@ -22,12 +22,11 @@ struct PanelTicketsTests {
                      tickets: statuses.enumerated().map { ticket("\(id)-\($0.offset)", $0.element) })
     }
 
-    private func progress(_ live: [BoardSession]?, history: [BoardSession] = [],
+    private func progress(_ live: [BoardSession]?,
                           ids: Set<String> = ["a", "b"]) -> [String: RowTicketProgress] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
-        return PanelTickets.progress(history: history, live: live, sessionIds: ids, now: now,
-                                     calendar: calendar)
+        return PanelTickets.progress(live: live, sessionIds: ids, now: now, calendar: calendar)
     }
 
     @Test("完成、總數、在跑照看板")
@@ -46,8 +45,8 @@ struct PanelTicketsTests {
     @Test("沒有工單、看板上沒有、超過一天沒更新：不在裡面")
     func absent() {
         #expect(progress([session("a", [])]) == [:])
-        #expect(progress([], history: [session("a", [.completed])]) == [:])
-        #expect(progress(nil, history: [session("a", [.completed])]) == [:])
+        #expect(progress([]) == [:])
+        #expect(progress(nil) == [:])
         #expect(progress([session("a", ago: 200_000, [.completed])]) == [:])
     }
 
@@ -58,12 +57,18 @@ struct PanelTicketsTests {
         #expect(Set(progress(live, ids: ["b", "c", "z"]).keys) == ["b", "c"])
     }
 
-    @Test("看板清掉的舊工單留在紀錄裡：併起來算")
-    func mergesHistory() {
-        let old = session("a", ago: 900, [.completed, .completed])
+    /// 面板只看 `sync` 回傳的那一份，所以併紀錄要發生在那裡。
+    @Test("看板清掉的舊工單留在紀錄裡：sync 回傳的那一份併起來算")
+    func syncedSessionsCarryHistory() throws {
+        let home = try BoardFixture.temporaryHome()
+        let history = BoardHistory(home: home)
+        _ = history.save(session("a", ago: 900, [.completed, .completed]))
         var live = session("a", [.running])
         live.tickets[0] = ticket("a-9", .running)
-        #expect(progress([live], history: [old])["a"]
+        let board = home.appendingPathComponent(BoardShareReader.relativeDirectory)
+        try BoardFixture.write(try #require(live.encoded()), "a.json", in: board)
+
+        #expect(progress(history.sync(now: now).sessions)["a"]
                 == RowTicketProgress(done: 2, total: 3, running: 1))
     }
 

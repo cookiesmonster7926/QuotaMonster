@@ -207,6 +207,7 @@ struct MainWindowTests {
         #expect(!w.isVisible, "放上螢幕只能走 present；建視窗的程式碼自己不可以 order")
 
         rig.window.show(tab: .tickets)
+        try await rig.idle()
         Host.settle()
         #expect(rig.window.window === w)
         #expect(rig.screen.presented == [w, w])
@@ -226,6 +227,8 @@ struct MainWindowTests {
         #expect(!Self.ids(host, "usage.project.").isEmpty)
 
         #expect(host.press("main.tab.tickets"))
+        try await rig.idle()
+        Host.settle()
         #expect(Self.selected(host, "main.tab.") == ["main.tab.tickets"])
         #expect(!Self.ids(host, "tickets.session.").isEmpty)
         #expect(Self.ids(host, "usage.").isEmpty, "看不到的分頁要拆掉")
@@ -592,9 +595,13 @@ struct MainWindowTests {
         try await round()
         #expect(pages.boardBuilds == opened + 1)
 
+        // 蓋住的時候整份紀錄丟掉了，畫好的那一頁還在：回來先看到它，讀到再換。
         rig.screen.seen = true
         rig.post(NSWindow.didChangeOcclusionStateNotification)
-        #expect(pages.boardBuilds == opened + 2, "回到畫面上要用手上最新的一份重畫")
+        #expect(pages.boardState != .loading)
+        #expect(pages.boardPage != nil)
+        try await rig.idle()
+        #expect(pages.boardBuilds == opened + 2, "回到畫面上要重畫")
     }
 
     // ── 設定頁的「用量」 ───────────────────────────────────────
@@ -764,12 +771,16 @@ struct MainWindowTests {
         #expect(selection.scope != .all)
 
         host.press("main.tab.tickets")
+        try await rig.idle()
+        Host.settle()
         #expect(host.press("tickets.session.ccc"))
         host.press("main.tab.settings")
         host.press("main.tab.usage")
         #expect(pages.usage.selection == selection)
         #expect(Self.selected(host, "usage.project.") == ["usage.project.beta"])
         host.press("main.tab.tickets")
+        try await rig.idle()
+        Host.settle()
         #expect(Self.selected(host, "tickets.session.") == ["tickets.session.ccc"])
     }
 

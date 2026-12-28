@@ -36,7 +36,7 @@ final class PanelTicketsModel {
         var new: [String: RowTicketProgress] = [:]
         if let snapshot = feeds.board.snapshot {
             new = PanelTickets.progress(
-                history: snapshot.history, live: snapshot.live,
+                live: snapshot.live,
                 sessionIds: Set(store.sessions.map(\.session.sessionId)),
                 now: feeds.now(), calendar: MainFeeds.calendar())
         }

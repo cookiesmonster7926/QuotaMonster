@@ -5,6 +5,7 @@ struct TicketsSidebar: View {
     let rows: [BoardSessionRow]
     let current: String?
     let boardMissing: Bool
+    let saveFailed: Bool
     let pick: (String) -> Void
 
     var body: some View {
@@ -31,17 +32,24 @@ struct TicketsSidebar: View {
             }
 
             if boardMissing {
-                Text("這次讀不到看板，列的是之前記下的紀錄。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("tickets.boardMissing")
+                note("這次讀不到看板，列的是之前記下的紀錄。", id: "tickets.boardMissing")
+            }
+            if saveFailed {
+                note("紀錄存不進去：看板清掉後就看不到了。", id: "tickets.saveFailed")
             }
         }
         .frame(width: SettingsTheme.sidebarWidth)
         .background(Color.black.opacity(0.16))
+    }
+
+    private func note(_ text: String, id: String) -> some View {
+        Text(text)
+            .font(.system(size: 10.5))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier(id)
     }
 }
 

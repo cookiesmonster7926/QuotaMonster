@@ -222,6 +222,7 @@ struct BoardMonitorTests {
         let kept = try write(Self.a, at: nowMs)
         let monitor = BoardMonitor(home: home, tick: 600, now: { clock.now })
         defer { monitor.stop() }
+        monitor.setWatched(true, history: true)
         func round() async {
             clock.advance(60)
             monitor.poll()
@@ -229,21 +230,195 @@ struct BoardMonitorTests {
         }
         monitor.start()
         await monitor.waitUntilIdle()
-        #expect(monitor.snapshot?.history.map(\.sessionId) == [Self.a])
+        #expect(monitor.snapshot?.history?.map(\.sessionId) == [Self.a])
 
         // 打不開但 stat 沒變：有快取就照舊看得到。
         try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: kept.path)
         let ancient = try write(Self.b, at: 1)
         await round()
-        #expect(monitor.snapshot?.history.map(\.sessionId) == [Self.a, Self.b])
+        #expect(monitor.snapshot?.history?.map(\.sessionId) == [Self.a, Self.b])
         #expect(fm.fileExists(atPath: ancient.path))
 
+        // 清理要有一份讀得到的新紀錄才動手。
+        _ = try write(Self.c, at: nowMs)
         monitor.stop()
         monitor.start()
         await monitor.waitUntilIdle()
-        #expect(monitor.snapshot?.history == [])
+        #expect(monitor.snapshot?.history?.map(\.sessionId) == [Self.c])
         #expect(!fm.fileExists(atPath: ancient.path))
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kept.path)
+    }
+
+    /// 暫存家目錄裡的一份紀錄與一份看板檔。
+    private struct Disk {
+        let home: URL
+        let history: URL
+        let clock = MonitorClock()
+
+        init() throws {
+            home = try monitorHome()
+            history = BoardHistory(home: home).directory
+            try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
+            // 假時鐘起點離 epoch 不到 180 天，往後推才有「過期」可言。
+            clock.advance(400 * 86_400)
+        }
+
+        var nowMs: Int { Int(clock.now.timeIntervalSince1970 * 1000) }
+
+        @discardableResult
+        func record(_ id: String, at atMs: Int? = nil) throws -> URL {
+            let url = history.appendingPathComponent("\(id).json")
+            try #"{"v":1,"sessionId":"\#(id)","at":\#(atMs ?? nowMs),"tickets":[]}"#
+                .write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+
+        /// 看板上一張做完的工單。
+        func board(_ id: String) throws {
+            let dir = home.appendingPathComponent(BoardShareReader.relativeDirectory)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try #"""
+            {"v":1,"sessionId":"\#(id)","at":\#(nowMs),"tickets":[{"id":"t","description":"範例工單",
+            "type":"general-purpose","status":"completed","wroteFiles":false,"startTime":1}]}
+            """#.write(to: dir.appendingPathComponent("\(id).json"), atomically: true,
+                      encoding: .utf8)
+        }
+
+        @MainActor
+        func monitor() -> BoardMonitor {
+            let clock = clock
+            return BoardMonitor(home: home, tick: 600, now: { clock.now })
+        }
+
+        @MainActor
+        func round(_ monitor: BoardMonitor) async {
+            clock.advance(60)
+            monitor.poll()
+            await monitor.waitUntilIdle()
+        }
+
+        func remove() {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                                   ofItemAtPath: history.path)
+            try? FileManager.default.removeItem(at: home)
+        }
+    }
+
+    @Test("沒人看工單頁：看板照讀、照存，整份紀錄不載入")
+    func unwatchedKeepsNoHistory() async throws {
+        let disk = try Disk()
+        defer { disk.remove() }
+        try disk.record(Self.a)
+        try disk.board(Self.b)
+        let monitor = disk.monitor()
+        defer { monitor.stop() }
+        monitor.start()
+        await monitor.waitUntilIdle()
+        // 面板在看也一樣。
+        monitor.setWatched(true)
+        await monitor.waitUntilIdle()
+        await disk.round(monitor)
+        #expect(monitor.snapshot != nil)
+        #expect(monitor.snapshot?.history == nil)
+        #expect(monitor.snapshot?.live?.map(\.sessionId) == [Self.b])
+        #expect(monitor.historyLoads == 0)
+        #expect(monitor.cachedFileCount == 0)
+        #expect(FileManager.default.fileExists(
+            atPath: disk.history.appendingPathComponent("\(Self.b).json").path), "保存照做")
+    }
+
+    @Test("打開工單頁立刻載入（面板已經在看也是）；關掉當下丟掉快照與快取")
+    func historyFollowsThePage() async throws {
+        let disk = try Disk()
+        defer { disk.remove() }
+        let kept = try disk.record(Self.a)
+        let monitor = disk.monitor()
+        defer { monitor.stop() }
+        monitor.setWatched(true)
+        monitor.start()
+        await monitor.waitUntilIdle()
+
+        monitor.setWatched(true, history: true)
+        await monitor.waitUntilIdle()
+        #expect(monitor.snapshot?.history?.map(\.sessionId) == [Self.a])
+        #expect(monitor.cachedFileCount == 1)
+
+        monitor.setWatched(true, history: false)
+        #expect(monitor.snapshot != nil)
+        #expect(monitor.snapshot?.history == nil)
+        #expect(monitor.cachedFileCount == 0)
+
+        // 快取真的丟了：打不開的檔不會從記憶體裡冒出來。
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: kept.path)
+        monitor.setWatched(true, history: true)
+        await monitor.waitUntilIdle()
+        #expect(monitor.snapshot?.history == [])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kept.path)
+    }
+
+    @Test("丟掉紀錄不忘記清理過：一天內不再整份讀")
+    func droppingKeepsThePruneTime() async throws {
+        let disk = try Disk()
+        defer { disk.remove() }
+        try disk.record(Self.a)
+        let monitor = disk.monitor()
+        defer { monitor.stop() }
+        monitor.start()
+        await monitor.waitUntilIdle()
+        monitor.setWatched(true, history: true)
+        await monitor.waitUntilIdle()
+        monitor.setWatched(false)
+        let ancient = try disk.record(Self.b, at: 1)
+        await disk.round(monitor)
+        #expect(FileManager.default.fileExists(atPath: ancient.path))
+    }
+
+    @Test("讀到一半才要紀錄：收完再跑一次帶紀錄的")
+    func askedForHistoryMidRound() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.monitor.setWatched(true)
+        rig.fake.held.mutate { $0 = true }
+        rig.monitor.start()
+        try await monitorWait { rig.fake.calls == 1 }
+        rig.monitor.setWatched(true, history: true)
+        rig.fake.release()
+        await rig.monitor.waitUntilIdle()
+        #expect(rig.fake.calls == 2)
+        #expect(rig.changes.value.map { $0.history != nil } == [false, true])
+    }
+
+    @Test("讀到一半就不看了：晚回來的那一份不帶紀錄、快取也丟掉")
+    func stoppedWantingHistoryMidRound() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.monitor.setWatched(true, history: true)
+        rig.fake.held.mutate { $0 = true }
+        rig.monitor.start()
+        try await monitorWait { rig.fake.calls == 1 }
+        rig.monitor.setWatched(false)
+        rig.fake.release()
+        await rig.monitor.waitUntilIdle()
+        #expect(rig.monitor.snapshot != nil)
+        #expect(rig.monitor.snapshot?.history == nil)
+    }
+
+    @Test("紀錄存不進去：快照帶著是哪幾個")
+    func failedSavesReachTheSnapshot() async throws {
+        let disk = try Disk()
+        defer { disk.remove() }
+        try disk.board(Self.a)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500],
+                                              ofItemAtPath: disk.history.path)
+        let monitor = disk.monitor()
+        defer { monitor.stop() }
+        monitor.start()
+        await monitor.waitUntilIdle()
+        #expect(monitor.snapshot?.failedIds == [Self.a])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                              ofItemAtPath: disk.history.path)
+        await disk.round(monitor)
+        #expect(monitor.snapshot?.failedIds == [])
     }
 
     @Test("看板沒裝跟沒有工單分得開；看板清掉的檔，歷史還在")
@@ -254,6 +429,7 @@ struct BoardMonitorTests {
         let clock = MonitorClock()
         let monitor = BoardMonitor(home: home, tick: 600, now: { clock.now })
         defer { monitor.stop() }
+        monitor.setWatched(true, history: true)
         monitor.start()
         await monitor.waitUntilIdle()
         #expect(monitor.snapshot != nil)
@@ -275,7 +451,7 @@ struct BoardMonitorTests {
         monitor.poll()
         await monitor.waitUntilIdle()
         #expect(monitor.snapshot?.live?.map(\.sessionId) == [Self.a])
-        #expect(monitor.snapshot?.history.map(\.sessionId) == [Self.a])
+        #expect(monitor.snapshot?.history?.map(\.sessionId) == [Self.a])
 
         try fm.removeItem(at: file)
         clock.advance(60)

@@ -20,6 +20,12 @@ public struct BoardHistoryCache: Sendable {
     var prunedAt: Date?
 
     public init() {}
+
+    /// 手上留著幾個檔的解析結果。
+    public var fileCount: Int { files.count }
+
+    /// 解析結果全部丟掉；清理的時間留著，不然下一輪又整份讀一次。
+    public mutating func dropFiles() { files = [:] }
 }
 
 /// app 自己保存的派工紀錄：看板的檔超過 24 小時沒更新會被清掉。
@@ -158,47 +164,75 @@ public struct BoardHistory: Sendable {
     }
 
     /// 刪掉超過保留期的紀錄（依 `at`），回傳刪了幾個。讀不懂的不刪：不知道它多舊。
+    ///
+    /// 連最新的那一份都超過保留期＝這次一份都不刪：多半是時鐘往前跳了。
     @discardableResult
     public func prune(now: Date) -> Int {
         var cache = BoardHistoryCache()
         return prune(now: now, cache: &cache)
     }
 
-    private func prune(now: Date, cache: inout BoardHistoryCache) -> Int {
-        refresh(&cache)
+    /// 一次只解析一個檔、只留下過期的檔名：沒人看工單頁時不可以為了清理把整份載進來。
+    /// `live`：看板上現在的 session。時鐘跳掉時它們的時刻也跟著跳，不能拿來證明時鐘是對的。
+    private func prune(now: Date, cache: inout BoardHistoryCache, live: Set<String> = []) -> Int {
         let cutoffMs = (now.timeIntervalSince1970 - Self.retention) * 1000
+        var expired: [String] = []
+        var anyRecent = false
+        for name in fileNames() {
+            autoreleasepool {
+                guard let file = entry(name, known: cache.files[name]),
+                      let session = file.session else { return }
+                if session.atMs < cutoffMs {
+                    expired.append(name)
+                } else if !live.contains(session.sessionId) {
+                    anyRecent = true
+                }
+            }
+        }
+        guard anyRecent else { return 0 }
         var removed = 0
-        for (name, file) in cache.files {
-            guard let session = file.session, session.atMs < cutoffMs,
-                  (try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))) != nil
-            else { continue }
+        for name in expired
+        where (try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))) != nil {
+            cache.files[name] = nil
             removed += 1
         }
         return removed
     }
 
+    private func fileNames() -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    }
+
+    /// 一個檔現在的樣子；`known` 的戳記沒變就不重讀。不是紀錄檔、讀不到是 nil。
+    private func entry(_ name: String,
+                       known: BoardHistoryCache.File?) -> BoardHistoryCache.File? {
+        guard let id = BoardSession.sessionId(fromFileName: name) else { return nil }
+        let url = directory.appendingPathComponent(name)
+        var info = stat()
+        // `lstat`：連結不算一般檔。先取戳記再讀：讀的途中被改寫，下一次看得出來。
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        let stamp = BoardHistoryCache.Stamp(
+            size: Int64(info.st_size), seconds: info.st_mtimespec.tv_sec,
+            nanoseconds: info.st_mtimespec.tv_nsec, inode: UInt64(info.st_ino))
+        if let known, known.stamp == stamp { return known }
+        guard let data = BoardShareReader.regularFile(url) else { return nil }
+        return BoardHistoryCache.File(
+            stamp: stamp,
+            session: BoardSession.decode(data, fileSessionId: id, cap: nil)?.session)
+    }
+
     /// 讓快取跟磁碟一致。讀不到的不記：下一次再試。
     private func refresh(_ cache: inout BoardHistoryCache) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         var files: [String: BoardHistoryCache.File] = [:]
-        for name in names {
-            guard let id = BoardSession.sessionId(fromFileName: name) else { continue }
-            let url = directory.appendingPathComponent(name)
-            var info = stat()
-            // `lstat`：連結不算一般檔。先取戳記再讀：讀的途中被改寫，下一次看得出來。
-            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
-            let stamp = BoardHistoryCache.Stamp(
-                size: Int64(info.st_size), seconds: info.st_mtimespec.tv_sec,
-                nanoseconds: info.st_mtimespec.tv_nsec, inode: UInt64(info.st_ino))
-            if let known = cache.files[name], known.stamp == stamp {
-                files[name] = known
-            } else if let data = BoardShareReader.regularFile(url) {
-                files[name] = BoardHistoryCache.File(
-                    stamp: stamp,
-                    session: BoardSession.decode(data, fileSessionId: id, cap: nil)?.session)
-            }
+        for name in fileNames() {
+            files[name] = autoreleasepool { entry(name, known: cache.files[name]) }
         }
         cache.files = files
+    }
+
+    /// 只讀這一個 session 的紀錄。
+    private func record(_ sessionId: String) -> BoardSession? {
+        entry("\(sessionId).json", known: nil)?.session
     }
 
     /// 整個流程：讀看板 → 併進自己的紀錄 → 清過期的。
@@ -216,13 +250,15 @@ public struct BoardHistory: Sendable {
                 return merged
             case .failed:
                 result.failedIds.append(live.sessionId)
-                return live
+                // 寫不進去不代表讀不到：面板只看這一份，之前記下的工單照樣併進來。
+                return record(live.sessionId).map { Self.merge($0, live) } ?? live
             }
         }
         // 第一次一定清；時鐘往回撥過也清，不然要等到追上上次的時間。
         let since = cache.prunedAt.map(now.timeIntervalSince)
         if since.map({ $0 < 0 || $0 >= Self.pruneEvery }) ?? true {
-            result.pruned = prune(now: now, cache: &cache)
+            result.pruned = prune(now: now, cache: &cache,
+                                  live: Set((result.sessions ?? []).map(\.sessionId)))
             cache.prunedAt = now
         }
         return result

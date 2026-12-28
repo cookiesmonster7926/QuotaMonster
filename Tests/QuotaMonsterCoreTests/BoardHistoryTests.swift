@@ -220,6 +220,8 @@ struct BoardHistoryTests {
         let (h, _) = try make()
         let ancient = F.file("old1", at: 1, tickets: [])
         try F.write(ancient, "old1.json", in: h.directory)
+        // 要有一份新的，清理才會動手
+        try F.write(F.file("new1", tickets: []), "new1.json", in: h.directory)
         try F.write(ancient, "old1.json.broken", in: h.directory)
         try F.write(ancient, "old1.bak", in: h.directory)
         try F.write(F.file("a.b", at: 1, tickets: []), "a.b.json", in: h.directory)
@@ -231,7 +233,7 @@ struct BoardHistoryTests {
         try fm.createSymbolicLink(at: h.directory.appendingPathComponent("link1.json"),
                                   withDestinationURL: outside)
         #expect(h.prune(now: F.now) == 1)
-        #expect(F.names(h.directory) == ["old1.json.broken", "old1.bak", "a.b.json",
+        #expect(F.names(h.directory) == ["new1.json", "old1.json.broken", "old1.bak", "a.b.json",
                                          "junk.json", "adir.json", "link1.json"])
     }
 
@@ -254,6 +256,8 @@ struct BoardHistoryTests {
         let before = try snapshot()
 
         let h = BoardHistory(home: home)
+        // 要有一份不在看板上的近期紀錄，清理才會動手
+        _ = h.save(F.session("00000000-0000-4000-8000-0000000000c3", tickets: [F.ticket("v")]))
         let first = h.sync(now: F.now)
         _ = h.sync(now: F.now.addingTimeInterval(400 * 86_400))
 
@@ -352,6 +356,8 @@ struct BoardHistoryTests {
             try F.write(F.file(F.other, at: old, tickets: []), ancient.lastPathComponent,
                         in: h.directory)
         }
+        // 要有一份新的，清理才會動手
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
         try plant()
         #expect(h.sync(now: F.now, cache: &cache).pruned == 1)
 
@@ -371,13 +377,90 @@ struct BoardHistoryTests {
         _ = h.save(F.session(tickets: [F.ticket("t")]))
         #expect(h.load(cache: &cache).count == 1)
         let later = F.now.addingTimeInterval(181 * 86_400)
+        // 那一天另外有一份新的，清理才會動手
+        _ = h.save(F.session(F.other, at: later.timeIntervalSince1970 * 1000,
+                             tickets: [F.ticket("u")]))
         #expect(h.sync(now: later, cache: &cache).pruned == 1)
-        #expect(h.load(cache: &cache) == [])
+        #expect(h.load(cache: &cache).map(\.sessionId) == [F.other])
 
         _ = h.save(F.session(tickets: [F.ticket("t")]))
         #expect(h.sync(now: later).pruned == 1)
         _ = h.save(F.session(tickets: [F.ticket("t")]))
         #expect(h.sync(now: later).pruned == 1)
+    }
+
+    @Test("時鐘往前跳超過 180 天：一份都不刪")
+    func aClockJumpErasesNothing() throws {
+        let (h, _) = try make()
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        _ = h.save(F.session(F.other, at: F.nowMs - 86_400_000, tickets: [F.ticket("u")]))
+        let jumped = F.now.addingTimeInterval(181 * 86_400)
+        #expect(h.prune(now: jumped) == 0)
+        #expect(h.sync(now: jumped).pruned == 0)
+        #expect(F.names(h.directory).count == 2)
+        // 最新的那一份剛好 180 天：照常清掉更舊的
+        #expect(h.prune(now: F.now.addingTimeInterval(180 * 86_400)) == 1)
+        #expect(F.names(h.directory) == ["\(F.id).json"])
+    }
+
+    @Test("時鐘跳掉時看板上有 session 開著：它的時刻也跳了，不算數")
+    func aLiveSessionDoesNotVouchForTheClock() throws {
+        let home = try F.temporaryHome()
+        let h = BoardHistory(home: home)
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        let jumped = F.now.addingTimeInterval(400 * 86_400)
+        try F.write(F.file(F.other, at: jumped.timeIntervalSince1970 * 1000,
+                           tickets: [F.ticket("u")]),
+                    "\(F.other).json",
+                    in: home.appendingPathComponent(BoardShareReader.relativeDirectory))
+        let synced = h.sync(now: jumped)
+        #expect(synced.sessions?.map(\.sessionId) == [F.other])
+        #expect(synced.pruned == 0)
+        #expect(F.names(h.directory).contains("\(F.id).json"))
+    }
+
+    @Test("時鐘跳掉那次算清理過了：一天內不再整份讀")
+    func aSkippedPruneStillCounts() throws {
+        let (h, _) = try make()
+        var cache = BoardHistoryCache()
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        let jumped = F.now.addingTimeInterval(400 * 86_400)
+        #expect(h.sync(now: jumped, cache: &cache).pruned == 0)
+        // 之後有了新的紀錄，也要等滿一天
+        _ = h.save(F.session(F.other, at: jumped.timeIntervalSince1970 * 1000,
+                             tickets: [F.ticket("u")]))
+        #expect(h.sync(now: jumped.addingTimeInterval(60), cache: &cache).pruned == 0)
+        #expect(h.sync(now: jumped.addingTimeInterval(86_400), cache: &cache).pruned == 1)
+    }
+
+    @Test("帶快取同步不留解析結果；丟掉解析結果後清理時間還在")
+    func syncKeepsNothingParsed() throws {
+        let (h, _) = try make()
+        var cache = BoardHistoryCache()
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        _ = h.sync(now: F.now, cache: &cache)
+        #expect(cache.fileCount == 0)
+
+        #expect(h.load(cache: &cache).count == 1)
+        #expect(cache.fileCount == 1)
+        cache.dropFiles()
+        #expect(cache.fileCount == 0)
+        #expect(cache.prunedAt == F.now)
+    }
+
+    @Test("寫不進去的那一份：回傳的仍併著之前記下的工單")
+    func aFailedSaveStillCarriesHistory() throws {
+        let home = try F.temporaryHome()
+        let h = BoardHistory(home: home)
+        let board = home.appendingPathComponent(BoardShareReader.relativeDirectory)
+        _ = h.save(F.session(at: F.nowMs - 1000, tickets: [F.ticket("old", ["startTime": 1.0])]))
+        try F.write(F.file(tickets: [F.ticket("new")]), "\(F.id).json", in: board)
+        try chmod(h.directory, 0o500)
+        defer { try? chmod(h.directory, 0o700) }
+
+        let result = h.sync(now: F.now)
+        #expect(result.failedIds == [F.id])
+        #expect(result.sessions?.first?.tickets.map(\.id) == ["old", "new"])
     }
 
     @Test("看板目錄不存在：sessions 是 nil（不知道），不建立它")

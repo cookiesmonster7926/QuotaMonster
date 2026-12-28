@@ -38,6 +38,8 @@ final class MainFeeds {
     private var usageListeners: [Viewer: @MainActor () -> Void] = [:]
     /// `board.onChange` 同上。
     private var boardListeners: [Viewer: @MainActor () -> Void] = [:]
+    /// 視窗不看工單了（切走分頁、被蓋住、關窗）。
+    var onBoardPageUnwanted: (@MainActor () -> Void)?
 
     init(usage: UsageLedgerMonitor<UsageBook>, board: BoardMonitor, homeFolderName: String,
          grouping: ProjectGroupingSetting, now: @escaping () -> Date = { Date() }) {
@@ -131,7 +133,10 @@ final class MainFeeds {
 
     func setBoardWatched(_ watched: Bool, by viewer: Viewer) {
         if watched { boardViewers.insert(viewer) } else { boardViewers.remove(viewer) }
-        board.setWatched(!boardViewers.isEmpty)
+        // 只有視窗的工單頁要整份紀錄；面板列看現況那幾份就夠。
+        let page = boardViewers.contains(.window)
+        board.setWatched(!boardViewers.isEmpty, history: page)
+        if !page { onBoardPageUnwanted?() }
     }
 }
 
@@ -164,20 +169,29 @@ final class MainPages {
     private(set) var boardState = TicketsPageState.loading
     /// 切走分頁時工單頁整個拆掉，選到哪一個記在這裡。只在重建那一頁時讀。
     @ObservationIgnored var ticketsSelection: String?
+    /// 這一輪有紀錄寫不進去。
+    private(set) var boardSaveFailed = false
     /// 重建過幾次（給測試看）。
     @ObservationIgnored private(set) var boardBuilds = 0
 
     init(tab: MainTab) { self.tab = tab }
 
-    /// nil ＝ 還沒有第一次快照。
+    /// 切走了就放掉畫過的那一頁（它抱著整份紀錄）。
+    /// 只是被蓋住或最小化就留著：回來時捲動位置還在，也不閃「讀取中」。
+    func releaseBoard() {
+        guard tab != .tickets, boardPage != nil || boardState != .loading else { return }
+        boardPage = nil
+        boardState = .loading
+    }
+
+    /// 快照 nil、或它沒帶整份紀錄 ＝ 還在讀：拿看板上那幾份去畫會先閃「還沒有工單」。
+    /// 手上有畫過的就先留著，沒有就是一開始的「讀取中」。
     func showBoard(_ snapshot: BoardSnapshot?, now: Date, homeFolderName: String) {
-        guard let snapshot else {
-            boardPage = nil
-            boardState = .loading
-            return
-        }
+        let failed = snapshot?.failedIds.isEmpty == false
+        if boardSaveFailed != failed { boardSaveFailed = failed }
+        guard let snapshot, let history = snapshot.history else { return }
         boardBuilds += 1
-        let page = BoardPage(history: snapshot.history, live: snapshot.live, now: now,
+        let page = BoardPage(history: history, live: snapshot.live, now: now,
                              calendar: MainFeeds.calendar(), homeFolderName: homeFolderName)
         boardPage = page
         boardState = snapshot.live == nil ? .noBoard : page.rows.isEmpty ? .noTickets : .ready
