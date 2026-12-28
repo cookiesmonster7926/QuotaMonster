@@ -30,4 +30,11 @@ struct UsageFormatTests {
     func formatsPercent(_ part: Int, _ whole: Int, _ text: String) {
         #expect(TokenFormat.percent(part, of: whole) == text)
     }
+
+    @Test("不是全部就最多寫 99%", arguments: [
+        (995, 1_000, "99%"), (999_999, 1_000_000, "99%"), (1_000, 1_000, "100%"), (994, 1_000, "99%"),
+    ])
+    func neverRoundsUpToAll(_ part: Int, _ whole: Int, _ text: String) {
+        #expect(TokenFormat.percent(part, of: whole) == text)
+    }
 }

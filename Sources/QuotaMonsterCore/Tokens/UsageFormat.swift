@@ -20,13 +20,14 @@ public enum TokenFormat {
         return "\(grouped(rounded(100_000_000))) 億"
     }
 
-    /// `96%`。有用到但不足 1% 寫 `<1%`；`whole` 是 0 寫「—」。
+    /// `96%`。有用到但不足 1% 寫 `<1%`，不是全部就最多寫 `99%`；`whole` 是 0 寫「—」。
     public static func percent(_ part: Int, of whole: Int) -> String {
         guard whole > 0 else { return "—" }
         guard part > 0 else { return "0%" }
         let share = Double(part) / Double(whole)
         if share < 0.01 { return "<1%" }
-        return "\(Int((share * 100).rounded()))%"
+        let rounded = Int((share * 100).rounded())
+        return "\(part < whole ? min(rounded, 99) : rounded)%"
     }
 
     private static func grouped(_ n: Int) -> String {

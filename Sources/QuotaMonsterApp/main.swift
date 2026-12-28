@@ -256,6 +256,13 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-settings") {
     exit(0)
 }
 
+// `--render-usage <png> [情境] [--size 寬x高]`：用量頁，合成資料。情境見 `UsageDemo.scenarios`。
+if CommandLine.arguments.contains("--render-usage") {
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { RenderUsage.run(arguments: CommandLine.arguments) }
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--probe-login") {
     _ = NSApplication.shared
     // 傳 --register / --unregister 才會真的動手。
