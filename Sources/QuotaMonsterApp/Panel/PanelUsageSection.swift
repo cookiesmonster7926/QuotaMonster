@@ -26,8 +26,8 @@ struct PanelUsageContent: Equatable {
         case .preparing, .unavailable: nil
         case .ready, .stale, .logsMissing, .incomplete: summary
         }
-        // 整段都不知道才是 nil：有任何一天有紀錄，這 7 天就有值。
-        let hasRecords = readable?.week != nil
+        // 不看 `week`：資料太舊時那 7 天全沒看過，帳本裡還是有紀錄。
+        let hasRecords = readable?.hasRecords ?? false
         todayText = readable?.todayText ?? "—"
         weekText = readable?.weekText ?? "—"
         bars = readable?.bars ?? []

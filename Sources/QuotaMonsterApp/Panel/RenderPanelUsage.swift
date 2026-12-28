@@ -10,7 +10,8 @@ import QuotaMonsterCore
 enum RenderPanelUsage {
     static let width: CGFloat = 380
     static let scenarios = ["preparing", "ready", "stale", "unavailable",
-                            "missing", "missing-old", "norecords", "young", "large"]
+                            "missing", "missing-old", "norecords", "young", "large",
+                            "behind", "long-behind", "midnight"]
 
     static func run(arguments: [String]) {
         guard let i = arguments.firstIndex(of: "--render-panel-usage") else { return }
@@ -51,13 +52,29 @@ enum RenderPanelUsage {
 
     static func section(_ scenario: String, unit: TokenUnit) -> PanelUsageSection? {
         func summary(crowded: Bool = false) -> UsagePanelSummary {
-            UsageDemo.book(crowded: crowded).panelSummary(now: UsageDemo.now, unit: unit)
+            UsageDemo.book(crowded: crowded)
+                .panelSummary(now: UsageDemo.now, updatedAt: UsageDemo.now, unit: unit)
         }
         func make(_ summary: UsagePanelSummary?, _ status: UsagePageStatus) -> PanelUsageSection {
             PanelUsageSection(summary: summary, status: status, open: {})
         }
         let failure = "讀寫失敗"
+        /// 整理停在幾天前：帳本與資料時刻都停在那裡。
+        func behind(_ days: Int) -> PanelUsageSection {
+            make(UsageDemo.book(endingDaysAgo: days).panelSummary(
+                now: UsageDemo.now,
+                updatedAt: UsageDemo.now.addingTimeInterval(Double(-days) * 86_400),
+                unit: unit), .stale(reason: failure))
+        }
         switch scenario {
+        case "behind": return behind(2)
+        case "long-behind": return behind(40)
+        case "midnight":
+            // 剛過午夜、下一輪還沒回來：資料是一分鐘前的，但那是昨天。
+            let today = UsageDemo.calendar.startOfDay(for: UsageDemo.now)
+            return make(UsageDemo.book(endingDaysAgo: 1).panelSummary(
+                now: today.addingTimeInterval(30), updatedAt: today.addingTimeInterval(-30),
+                unit: unit), .ready)
         case "preparing": return make(nil, .preparing)
         case "ready": return make(summary(), .ready)
         case "stale": return make(summary(), .stale(reason: failure))
@@ -67,8 +84,11 @@ enum RenderPanelUsage {
         case "norecords":
             let empty = UsageBook(ledger: TokenLedger(), calendar: UsageDemo.calendar,
                                   home: "/Users/demo", projectID: { $0 })
-            return make(empty.panelSummary(now: UsageDemo.now, unit: unit), .ready)
-        case "young": return make(young.panelSummary(now: UsageDemo.now, unit: unit), .ready)
+            return make(empty.panelSummary(now: UsageDemo.now, updatedAt: UsageDemo.now, unit: unit),
+                        .ready)
+        case "young":
+            return make(young.panelSummary(now: UsageDemo.now, updatedAt: UsageDemo.now, unit: unit),
+                        .ready)
         case "large": return make(summary(crowded: true), .stale(reason: "帳本位置不對"))
         default: return nil
         }

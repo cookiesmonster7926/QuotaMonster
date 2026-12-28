@@ -186,7 +186,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func showUsage() {
         let state = feeds.usage.state
         pages?.usage.show(book: state.value, status: UsagePageStatus(state), now: feeds.now(),
-                          unit: store.preferences.tokenUnitChoice)
+                          updatedAt: state.updatedAt, unit: store.preferences.tokenUnitChoice)
     }
 
     private func showBoard() {

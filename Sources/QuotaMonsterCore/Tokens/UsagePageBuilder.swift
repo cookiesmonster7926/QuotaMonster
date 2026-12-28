@@ -6,8 +6,8 @@ extension UsageBook {
     /// 就選這個範圍最近有用量的那一天；`heatPage` 超出範圍會夾回來。今天之後的紀錄不算。
     /// 頁面裡的數量字串全部照 `unit` 寫。
     public func page(scope: UsageScope = .all, selectedDay: Date? = nil, heatPage: Int = 0,
-                     now: Date, unit: TokenUnit) -> UsagePage {
-        let dates = Days(self, now: now)
+                     now: Date, updatedAt: Date?, unit: TokenUnit) -> UsagePage {
+        let dates = Days(self, now: now, updatedAt: updatedAt)
         func text(_ n: Int?) -> String { TokenFormat.count(n, unit: unit) }
 
         let allRow = row(.all, "全部專案", days, dates, unit: unit)
@@ -37,11 +37,11 @@ extension UsageBook {
         let month = dates.sum(series, -29...0)
         let monthNote: String
         if chosen == .all {
-            // 開始記未滿 30 天就用實際天數。
-            let average = month.flatMap { month in dates.recorded.map { month / min(30, $0) } }
+            // 只除看過的那幾天：開始記未滿 30 天、或資料是舊的，都不把其他天當 0。
+            let average = month.map { $0 / max(1, dates.window(-29...0).filter(dates.isKnown).count) }
             monthNote = "平均每天 " + text(average)
         } else {
-            monthNote = "全部的 " + TokenFormat.percent(month ?? 0, of: allRow.month)
+            monthNote = "全部的 " + (month.map { TokenFormat.percent($0, of: allRow.month ?? 0) } ?? "—")
         }
         let week = dates.sum(series, -6...0)
         let today = dates.value(series, dates.today)
@@ -56,7 +56,8 @@ extension UsageBook {
             subagent += summary.subagent.total
             for hour in hours.indices { hours[hour] += summary.hours[hour] }
         }
-        let unknown = dates.first == nil
+        // 近 30 天一天都不知道（`month` 是 nil）：那幾張卡寫「—」。
+        let unknown = month == nil
 
         return UsagePage(
             scope: chosen,
@@ -75,7 +76,7 @@ extension UsageBook {
             heatmap: heatmap(series, dates, page: heatPage),
             dayCard: dayCard(series, dates, scope: chosen, selected: selectedDay, unit: unit),
             daily: daily(series, dates, unit: unit),
-            hours: Self.hours(hours, unit: unit),
+            hours: Self.hours(hours, unknown: unknown, unit: unit),
             kinds: Self.shares([(.cacheRead, "重讀快取", counts.cacheRead),
                                 (.cacheWriteAndInput, "寫入快取＋新輸入", counts.cacheCreation + counts.input),
                                 (.output, "模型輸出", counts.output)], unknown: unknown, unit: unit),
@@ -83,11 +84,12 @@ extension UsageBook {
     }
 
     /// 面板的今天、這 7 天、近 14 天長條。
-    public func panelSummary(now: Date, unit: TokenUnit) -> UsagePanelSummary {
-        let dates = Days(self, now: now)
+    public func panelSummary(now: Date, updatedAt: Date?, unit: TokenUnit) -> UsagePanelSummary {
+        let dates = Days(self, now: now, updatedAt: updatedAt)
         let today = dates.value(days, dates.today)
         let week = dates.sum(days, -6...0)
         return UsagePanelSummary(
+            hasRecords: dates.first != nil,
             today: today, todayText: TokenFormat.count(today, unit: unit),
             week: week, weekText: TokenFormat.count(week, unit: unit),
             bars: TokenBars.heights(dates.window(-13...0).map { dates.value(days, $0) }))
@@ -104,7 +106,7 @@ extension UsageBook {
                      unit: TokenUnit) -> UsageProjectRow {
         let month = dates.sum(series, -29...0)
         return UsageProjectRow(
-            scope: scope, name: name, place: place, month: month ?? 0,
+            scope: scope, name: name, place: place, month: month,
             monthText: TokenFormat.count(month, unit: unit),
             total: Self.total(series, through: dates.today),
             bars: TokenBars.heights(dates.window(-29...0).map { dates.value(series, $0) }))
@@ -112,7 +114,7 @@ extension UsageBook {
 
     /// 近 30 天多的在前；一樣（包含都是 0 的那些）看歷來總量，再看名字、識別。
     private static func precedes(_ a: UsageProjectRow, _ b: UsageProjectRow) -> Bool {
-        if a.month != b.month { return a.month > b.month }
+        if a.month != b.month { return a.month ?? 0 > b.month ?? 0 }
         if a.total != b.total { return a.total > b.total }
         if a.name != b.name { return a.name < b.name }
         guard case .project(let x?) = a.scope else { return false }
@@ -144,7 +146,7 @@ extension UsageBook {
                 } else if let total {
                     state = total == 0 ? .unused : .used(1 + cuts.filter { $0 <= total }.count)
                 } else {
-                    state = .beforeRecords
+                    state = dates.isUnseen(date) ? .unseen : .beforeRecords
                 }
                 return UsageHeatCell(date: date, day: dates.calendar.component(.day, from: date),
                                      total: total, state: state)
@@ -171,9 +173,9 @@ extension UsageBook {
 
     private func dayCard(_ series: [Date: TokenDaySummary], _ dates: Days, scope: UsageScope,
                          selected: Date?, unit: TokenUnit) -> UsageDayCard? {
-        guard let first = dates.first else { return nil }
+        guard dates.first != nil else { return nil }
         let asked = selected.map { dates.calendar.startOfDay(for: $0) }
-            .flatMap { $0 >= first && $0 <= dates.today ? $0 : nil }
+            .flatMap { dates.isKnown($0) ? $0 : nil }
         let latest = series.filter { $0.key <= dates.today && $0.value.counts.total > 0 }.keys.max()
         guard let date = asked ?? latest else { return nil }
 
@@ -233,22 +235,26 @@ extension UsageBook {
                 return UsageDailySegment(family: family, amount: amount,
                                          fraction: Double(amount) / Double(peak))
             }
-            return UsageDailyBar(date: date, total: total, segments: segments)
+            return UsageDailyBar(date: date, total: total, segments: segments,
+                                 isUnseen: dates.isUnseen(date))
         }
         return UsageDaily(
             days: bars,
             legend: UsageFamilies.order.filter(present.contains)
                 .map { UsageLegendItem(family: $0, label: UsageFamilies.label($0)) },
             peakIndex: peak > 0 ? totals.lastIndex(of: peak) : nil,
-            peakText: peak > 0 ? "最高 " + TokenFormat.count(peak, unit: unit) : nil,
+            peakText: peak > 0 ? "最高 " + TokenFormat.count(peak, unit: unit)
+                // 有紀錄、但這 30 天一天都沒看過。一筆都沒有的帳本不在這裡。
+                : dates.first != nil && totals.allSatisfy { $0 == nil } ? "近 30 天沒有資料" : nil,
             axisLabels: [dates.monthDay(window[0]), dates.monthDay(window[15]), "今天"])
     }
 
-    private static func hours(_ totals: [Int], unit: TokenUnit) -> UsageHours {
+    /// `unknown` 同 `shares`。
+    private static func hours(_ totals: [Int], unknown: Bool = false, unit: TokenUnit) -> UsageHours {
         let peak = totals.max() ?? 0
         return UsageHours(totals: totals,
                           heights: totals.map { peak > 0 ? Double($0) / Double(peak) : 0 },
-                          amountTexts: totals.map { TokenFormat.count($0, unit: unit) })
+                          amountTexts: totals.map { unknown ? "—" : TokenFormat.count($0, unit: unit) })
     }
 
     private static func who(subagent: Int, of total: Int, unknown: Bool,
@@ -257,7 +263,7 @@ extension UsageBook {
                unknown: unknown, unit: unit)
     }
 
-    /// `unknown` ＝ 一筆紀錄都沒有：數量寫「—」而不是 0。
+    /// `unknown` ＝ 那段時間一天都不知道：數量寫「—」而不是 0。
     private static func shares(_ parts: [(UsageShareKind, String, Int)], unknown: Bool,
                                unit: TokenUnit) -> [UsageShare] {
         let total = parts.reduce(0) { $0 + $1.2 }
@@ -276,17 +282,28 @@ private struct Days {
     let today: Date
     /// 開始記的那一天；一筆都沒有、或全部在今天之後，是 nil。
     let first: Date?
+    /// 手上的結果看到哪一天；之後的日子是「不知道」。`first` 是 nil 時也是 nil。
+    private var seen: Date?
 
     /// 近 30 天（由舊到新，最後一個是今天）。左欄每一列都要用，只算一次。
     private var recent: [Date] = []
 
-    init(_ book: UsageBook, now: Date) {
+    init(_ book: UsageBook, now: Date, updatedAt: Date?) {
         calendar = book.calendar
         let today = calendar.startOfDay(for: now)
         self.today = today
         first = book.firstDay.flatMap { $0 <= today ? $0 : nil }
+        if first != nil {
+            // 帳本裡有某一天的紀錄，那一天就是看過了（那一輪跨過午夜、或不知道結果多舊）。
+            let recorded = book.days.keys.filter { $0 <= today }.max()
+            let updated = updatedAt.map { calendar.startOfDay(for: $0) }
+            seen = [recorded, updated].compactMap { $0 }.max().map { min($0, today) }
+        }
         recent = (-29...0).map { shift(today, $0) }
     }
+
+    /// 今天（含）以前、但手上的結果沒看過。
+    func isUnseen(_ day: Date) -> Bool { seen.map { day > $0 && day <= today } ?? false }
 
     // 移動後一定再取一次 `startOfDay`：日光節約在午夜切換的時區，那天沒有 0 點。
 
@@ -310,10 +327,15 @@ private struct Days {
     /// `offsets` 是相對今天的天數，只能落在 -29...0。
     func window(_ offsets: ClosedRange<Int>) -> [Date] { offsets.map { recent[$0 + 29] } }
 
-    /// nil ＝ 不知道（還沒開始記、或在未來）；那天沒紀錄是 0。
+    /// 有在記、而且看過的日子。
+    func isKnown(_ day: Date) -> Bool {
+        guard let first, let seen else { return false }
+        return day >= first && day <= seen
+    }
+
+    /// nil ＝ 不知道（還沒開始記、沒看過、或在未來）；看過而沒紀錄是 0。
     func value(_ series: [Date: TokenDaySummary], _ day: Date) -> Int? {
-        guard let first, day >= first, day <= today else { return nil }
-        return series[day]?.counts.total ?? 0
+        isKnown(day) ? series[day]?.counts.total ?? 0 : nil
     }
 
     /// 整段都不知道才是 nil。
@@ -321,9 +343,6 @@ private struct Days {
         let values = window(offsets).compactMap { value(series, $0) }
         return values.isEmpty ? nil : values.reduce(0, +)
     }
-
-    /// 開始記到今天共幾天（含兩頭）。
-    var recorded: Int? { first.map { distance($0, today) + 1 } }
 
     func monthDay(_ day: Date) -> String {
         let c = calendar.dateComponents([.month, .day], from: day)

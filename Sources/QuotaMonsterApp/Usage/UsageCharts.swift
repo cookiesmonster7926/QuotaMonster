@@ -23,6 +23,14 @@ struct UsageHoursChart: View {
                     }
                 }
             }
+            // 整張空白跟「都沒用」長得一樣，不知道要寫出來。
+            .overlay(alignment: .topTrailing) {
+                if hours.amountTexts.allSatisfy({ $0 == "—" }) {
+                    Text(verbatim: "近 30 天沒有資料")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(UsageTheme.quiet)
+                }
+            }
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.7)
             HStack {
                 Text("0 時")
@@ -115,6 +123,16 @@ struct UsageDailyChart: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    // 沒看過的日子不留白：留白跟「用了 0」長得一樣。
+                    // 用畫的不用文字「—」：窄卡片一天只有 7pt，字比格子寬，整排會連成一條線。
+                    .overlay(alignment: .bottom) {
+                        if day.isUnseen {
+                            Rectangle()
+                                .fill(UsageTheme.quiet)
+                                .frame(width: min(7, width * 0.7), height: 1)
+                                .padding(.bottom, 5)
+                        }
+                    }
                     .contentShape(Rectangle())
                     .help(UsageText.bar(day, calendar, unit))
                 }

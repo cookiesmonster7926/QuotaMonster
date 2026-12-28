@@ -7,7 +7,8 @@ enum UsageDemo {
 
     static let scenarios = ["all", "project", "older", "loading", "failed", "stale", "empty",
                             "norecords", "crowded", "crowded-project", "samenames",
-                            "samenames-project", "partial"]
+                            "samenames-project", "partial", "behind", "behind-project",
+                            "long-behind"]
 
     static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -21,10 +22,21 @@ enum UsageDemo {
     /// 這個情境的頁面狀態。走的是跟 app 一樣的 `show`／`pick`；認不得的情境回 nil。
     static func model(_ scenario: String) -> UsagePageModel? {
         let model = UsagePageModel()
-        func show(_ book: UsageBook?, _ status: UsagePageStatus) {
-            model.show(book: book, status: status, now: now, unit: .standard)
+        func show(_ book: UsageBook?, _ status: UsagePageStatus, updatedAt: Date = now) {
+            model.show(book: book, status: status, now: now, updatedAt: updatedAt, unit: .standard)
+        }
+        /// 整理停在幾天前：帳本與資料時刻都停在那裡。
+        func showBehind(_ days: Int) {
+            show(book(endingDaysAgo: days), .stale(reason: "讀取紀錄檔時發生錯誤"),
+                 updatedAt: now.addingTimeInterval(Double(-days) * 86_400))
         }
         switch scenario {
+        case "behind": showBehind(2)
+        case "behind-project":
+            // 用得少的專案：「沒有用」與「沒看過」的格子擺在一起。
+            showBehind(2)
+            pickProject(at: 3, in: model)
+        case "long-behind": showBehind(40)
         case "all": show(book(), .ready)
         case "project":
             show(book(), .ready)
@@ -75,7 +87,9 @@ enum UsageDemo {
 
     /// `crowded`：98 個長名字的專案、五個家族天天都有、數字很大。
     /// `sameNames`：一堆同名資料夾（依資料夾歸類時的樣子）與一個撞名的長名。
-    static func book(crowded: Bool = false, sameNames: Bool = false) -> UsageBook {
+    /// `endingDaysAgo`：整本帳停在幾天前。
+    static func book(crowded: Bool = false, sameNames: Bool = false,
+                     endingDaysAgo: Int = 0) -> UsageBook {
         var random = Random(seed: crowded ? 7 : 3)
         var ledger = TokenLedger()
         var count = 0
@@ -116,7 +130,8 @@ enum UsageDemo {
             guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
             for (cwd, chance, size, idle) in projects {
                 // `first`：最早那一天一定有東西，翻頁才到得了底。
-                guard offset <= -idle, random.unit() < chance || offset == -idle else { continue }
+                let last = max(idle, endingDaysAgo)
+                guard offset <= -last, random.unit() < chance || offset == -last else { continue }
                 let scale = pow(random.unit(), 2.5) * size
                 for _ in 0..<(crowded ? 6 : 4) {
                     count += 1
