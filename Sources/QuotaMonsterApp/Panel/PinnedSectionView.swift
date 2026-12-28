@@ -1,12 +1,69 @@
 import SwiftUI
 import QuotaMonsterCore
 
+/// 列上的按鈕按下去要做的事。view 只往外報，不直接改資料。
+enum PinAction: Equatable {
+    case pin(PinnedSession)
+    case unpin(String)
+    case setAside(PanelRowSummary)
+}
+
+/// 清單上的一列要能釘、能先放著，需要的東西。沒有預設值：漏接的話按鈕是死的。
+struct RowPinning {
+    /// 圖釘按下去釘的。
+    let session: PinnedSession
+    /// nil ＝ 這一列不給「先放著」。
+    let setAside: PanelRowSummary?
+    let act: (PinAction) -> Void
+}
+
+extension RowPinning {
+    init(item: SessionListItem, act: @escaping (PinAction) -> Void) {
+        let row = item.summary
+        self.init(session: PinnedSession(item.session, title: item.title, configDir: nil),
+                  setAside: PanelSections.canSetAside(row) ? row : nil,
+                  act: act)
+    }
+}
+
+private struct ForcedHoverRowKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+private struct OmitsRowPinsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// 只給測試：整顆不放滑過才出現的圖釘，拿來跟出貨的列逐像素比。
+    var omitsRowPins: Bool {
+        get { self[OmitsRowPinsKey.self] }
+        set { self[OmitsRowPinsKey.self] = newValue }
+    }
+
+    /// 只給離屏渲染與測試：當作游標停在這一個 session 的列上（離屏沒有游標）。
+    var forcedHoverRow: String? {
+        get { self[ForcedHoverRowKey.self] }
+        set { self[ForcedHoverRowKey.self] = newValue }
+    }
+}
+
 /// 釘選區的一列要的東西：Core 組好的列，加上這一拍本機那個 session（認不到就是 nil）。
 struct PinEntry: Identifiable {
     let row: PinnedRow
     let item: SessionListItem?
 
     var id: String { row.id }
+
+    /// 「先放著」按下去要放的那一列；nil ＝ 不給按。已經放著的（狀態是閒置）不再給。
+    var setAsideRow: PanelRowSummary? {
+        switch row.state {
+        case .waiting, .done:
+            item.map(\.summary).flatMap { PanelSections.canSetAside($0) ? $0 : nil }
+        case .running, .idle, .closed, .unknown:
+            nil
+        }
+    }
 
     func age(now: Date) -> String? {
         PanelCaption.pinAge(row.state, startedAt: item?.session.session.startedAt,
@@ -17,15 +74,18 @@ struct PinEntry: Identifiable {
 /// 釘選區。不捲動；版面給多高就照 `PinFit` 露幾列，收掉的寫「還有 N 個釘選」。
 struct PinnedSection: View {
     let entries: [PinEntry]
+    /// 上一次按圖釘被拒絕的原因，寫在區標旁。
+    let refusal: PinRefusal?
     let now: Date
     let contextThresholds: ContextThresholds
+    let act: (PinAction) -> Void
 
     var body: some View {
         // ⚠️ `GeometryReader` 而不是靠 `@State` 回填：離屏渲染只畫一遍。
         GeometryReader { geo in
             let fit = PanelListLayout.PinFit.fitting(entries.count, into: geo.size.height)
-            PinnedSectionContent(entries: entries, fit: fit, now: now,
-                                 contextThresholds: contextThresholds)
+            PinnedSectionContent(entries: entries, fit: fit, refusal: refusal, now: now,
+                                 contextThresholds: contextThresholds, act: act)
                 .frame(height: fit.height, alignment: .top)
         }
     }
@@ -35,8 +95,10 @@ struct PinnedSection: View {
 struct PinnedSectionContent: View {
     let entries: [PinEntry]
     let fit: PanelListLayout.PinFit
+    let refusal: PinRefusal?
     let now: Date
     let contextThresholds: ContextThresholds
+    let act: (PinAction) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,6 +107,10 @@ struct PinnedSectionContent: View {
                 Text(PanelCaption.pinned).font(.system(size: 10, weight: .semibold))
                 Text(PanelCaption.pinCount(entries.count))
                     .font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                if let refusal {
+                    Text(refusal.message).font(.system(size: 10)).foregroundStyle(.orange)
+                        .lineLimit(1).padding(.leading, 3)
+                }
                 Spacer(minLength: 4)
             }
             .foregroundStyle(.secondary)
@@ -60,7 +126,7 @@ struct PinnedSectionContent: View {
                                 .frame(height: PanelListLayout.pinSeparator)
                         }
                         PinnedRowView(entry: entry, now: now,
-                                      contextThresholds: contextThresholds)
+                                      contextThresholds: contextThresholds, act: act)
                     }
                 }
                 .background(.quaternary.opacity(0.35))
@@ -82,6 +148,9 @@ struct PinnedRowView: View {
     let entry: PinEntry
     let now: Date
     let contextThresholds: ContextThresholds
+    let act: (PinAction) -> Void
+    /// 只給測試量標題實際拿到的寬度。
+    var titleWidth: (CGFloat) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
 
@@ -122,7 +191,11 @@ struct PinnedRowView: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(isGone ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 .lineLimit(1).truncationMode(.tail)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth($0) }
             Spacer(minLength: 4)
+            if let summary = entry.setAsideRow {
+                SetAsideButton(title: row.title) { act(.setAside(summary)) }
+            }
             Text(PanelCaption.pinState(row.state))
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(tint)
@@ -133,11 +206,8 @@ struct PinnedRowView: View {
                     .foregroundStyle(.tertiary)
                     .fixedSize()
             }
-            // 圖釘的位置。這裡只畫，按的動作還沒接。
-            Image(systemName: "pin.fill")
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-                .frame(width: 12)
+            // 常駐。已關閉的按下去就取消，那一列消失。
+            PinButton(title: row.title, pinned: true, width: 12) { act(.unpin(entry.id)) }
         }
     }
 
@@ -258,5 +328,73 @@ extension ContextPressure {
         case .warning:  .yellow
         case .calm:     .green
         }
+    }
+}
+
+/// 圖釘。沒滑過時看不見，但一直在 —— VoiceOver 念得到、按得到。
+struct PinButton: View {
+    /// 一般列與精簡列圖釘的寬度。12 ＝ 一個等寬字（6pt 多）加上跟狀態字的間距 6pt：
+    /// 時間再窄，疊在上面的圖釘也碰不到狀態字。
+    static let slot: CGFloat = 12
+
+    /// 那一列的標題，給 `help` 與 VoiceOver。
+    let title: String
+    let pinned: Bool
+    var width: CGFloat = PinButton.slot
+    var visible = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: pinned ? "pin.fill" : "pin")
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+                .frame(width: width, height: 16)
+                // 常駐的那一顆不加底；滑過才出現的加底，看得出是按鈕。
+                .background(RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                    .opacity(pinned ? 0 : 1))
+                .opacity(visible ? 1 : 0)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(PanelCaption.pinAction(title, pinned: pinned))
+        .accessibilityLabel(PanelCaption.pinAction(title, pinned: pinned))
+    }
+}
+
+/// 一般列與精簡列的時間那一格。圖釘疊在上面靠右、**不佔寬度**；滑過時時間變透明讓位。
+/// ⚠️ 用透明色而不是 `opacity(0)`：時間藏起來時 VoiceOver 仍要念得到。
+struct TimeUnderPin: View {
+    let time: Text
+    let pin: PinButton
+
+    @Environment(\.omitsRowPins) private var omitsPin
+
+    var body: some View {
+        time.foregroundStyle(pin.visible ? AnyShapeStyle(.clear) : AnyShapeStyle(.tertiary))
+            .overlay(alignment: .trailing) { if !omitsPin { pin } }
+    }
+}
+
+/// 「先放著」。高度不超過等什麼那一行。
+struct SetAsideButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(PanelCaption.setAside)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .frame(height: 14)
+                .background(Capsule().fill(.quaternary))
+                .overlay(Capsule().strokeBorder(.tertiary, lineWidth: 0.8))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(PanelCaption.setAsideAction(title))
+        .accessibilityLabel(PanelCaption.setAsideAction(title))
     }
 }

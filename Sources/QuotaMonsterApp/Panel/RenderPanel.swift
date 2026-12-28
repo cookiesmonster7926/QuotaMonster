@@ -176,6 +176,17 @@ enum RenderPanel {
                  + "\(quotaNote)；版面強制完整版\n").utf8))
         }
 
+        // `--demo-refuse`：在合成清單上按一顆沒釘的圖釘；釘滿時區標旁就寫拒絕的字。
+        if arguments.contains("--demo-refuse"),
+           let item = listState.synthetic?.first(where: { !listState.pins.isPinned($0.id) }) {
+            listState.perform(.pin(PinnedSession(item.session, title: item.title, configDir: nil)))
+        }
+        // `--demo-hover <標題>`：當作游標停在合成清單的那一列上（離屏沒有游標）。
+        var hovered: String?
+        if let i = arguments.firstIndex(of: "--demo-hover"), arguments.count > i + 1 {
+            hovered = listState.synthetic?.first { $0.title == arguments[i + 1] }?.id
+        }
+
         // `--demo-finish` 塞一筆合成的完成標記，讓那一列的版面看得到。
         // ⚠️ 合成的，不是真的 —— 下面會把這件事印出來。
         if arguments.contains("--demo-finish"),
@@ -188,7 +199,11 @@ enum RenderPanel {
                     tree: store.trees[first.session.sessionId],
                     context: store.statusLine[first.session.sessionId],
                     finish: finish, now: store.lastRefresh,
-                    contextThresholds: store.contextThresholds).frame(width: 356))
+                    contextThresholds: store.contextThresholds,
+                    pinning: RowPinning(
+                        session: PinnedSession(first, title: store.displayName(for: first.session),
+                                               configDir: nil),
+                        setAside: nil, act: { _ in })).frame(width: 356))
                     .view.fittingSize.height
             }
             let finish = SessionFinish(
@@ -248,6 +263,7 @@ enum RenderPanel {
                 .frame(width: 380, height: height)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.forcedHoverRow, hovered)
         )
         if dark { renderer.proposedSize = .init(width: 380, height: height) }
         renderer.scale = 2
@@ -271,10 +287,13 @@ enum RenderPanel {
 
         // 清單整份（含要捲動才看得到的），順便把「估算高度」與「實際畫出來多高」對一次。
         let model = SessionListModel(store: store, state: listState)
+        // 只畫圖，按鈕沒有人按。
         let main = MainSectionsContent(model: model, now: store.lastRefresh,
-                                       contextThresholds: store.contextThresholds)
-        let look = CompactRowsContent(model: model, area: .look, now: store.lastRefresh)
-        let idle = CompactRowsContent(model: model, area: .idle, now: store.lastRefresh)
+                                       contextThresholds: store.contextThresholds, act: { _ in })
+        let look = CompactRowsContent(model: model, area: .look, now: store.lastRefresh,
+                                      act: { _ in })
+        let idle = CompactRowsContent(model: model, area: .idle, now: store.lastRefresh,
+                                      act: { _ in })
         func measured(_ view: some View) -> CGFloat {
             NSHostingController(rootView: view.frame(width: 380)).view.fittingSize.height
         }

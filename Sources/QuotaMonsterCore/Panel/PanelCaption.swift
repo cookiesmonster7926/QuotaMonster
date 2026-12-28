@@ -226,6 +226,17 @@ extension PanelCaption {
     }
 }
 
+/// 列上的兩種按鈕。`help` 與 VoiceOver 念同一句。
+extension PanelCaption {
+    public static let setAside = "先放著"
+
+    public static func pinAction(_ title: String, pinned: Bool) -> String {
+        "\(pinned ? "取消釘選" : "釘選")\(title)"
+    }
+
+    public static func setAsideAction(_ title: String) -> String { "\(setAside)\(title)" }
+}
+
 extension PanelCaption {
     /// 清單整塊是空的時候寫的字。有釘選就不寫：釘選區本身就是內容。
     public static func noSessions(rows: Int, pins: Int) -> String? {

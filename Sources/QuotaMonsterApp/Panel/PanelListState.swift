@@ -101,6 +101,19 @@ final class PanelListState {
     /// 只給 `--demo-sections`：這幾個釘選當作讀不到 session 清單。
     var unreadablePins: Set<String> = []
 
+    /// 上一次按圖釘被拒絕的原因。下一個動作、開關面板就清掉。
+    var refusal: PinRefusal?
+
+    /// 列上按了圖釘或「先放著」。
+    func perform(_ action: PinAction) {
+        refusal = nil
+        switch action {
+        case .pin(let session):  refusal = pins.pin(session)
+        case .unpin(let id):     pins.unpin(id)
+        case .setAside(let row): pins.setAside(row)
+        }
+    }
+
     /// 釘選區的列。讀不到的那幾個照 Core「整份讀不到」的說法。
     fileprivate func pinnedRows(_ items: [SessionListItem]) -> [PinnedRow] {
         zip(pins.pinnedRows(live: items.map(\.pinDetail)), pins.pinnedRows(live: nil))
@@ -131,6 +144,7 @@ final class PanelListState {
         var f = PanelSectionsFreeze()
         _ = f.sections(for: summaries(items) + remoteRows())
         freeze = f
+        refusal = nil
         unpinAccount()
         generation += 1
     }
@@ -138,6 +152,7 @@ final class PanelListState {
     /// 面板關掉：解凍，展開的區收合回去。
     func close() {
         freeze = nil
+        refusal = nil
         expanded = .nothing
         unpinAccount()
         generation += 1
@@ -193,6 +208,7 @@ struct SessionListModel {
     let expanded: PanelListLayout.Expansion
     /// 釘選區的列（認不到 session 的也在），照釘的先後。
     let pins: [PinEntry]
+    let refusal: PinRefusal?
 
     @MainActor
     init(store: DataStore, state: PanelListState) {
@@ -206,6 +222,7 @@ struct SessionListModel {
         expanded = state.expanded
         let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         pins = state.pinnedRows(items).map { PinEntry(row: $0, item: byId[$0.id]) }
+        refusal = state.refusal
     }
 
     /// 現在要你、但凍結的區裡沒有的列，說明差在哪。寫不寫在 Core。

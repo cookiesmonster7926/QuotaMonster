@@ -10,6 +10,8 @@ struct SessionLists: View {
     var offscreen = false
     /// 按了某一區的展開／收合。沒有預設值：漏接的話那幾顆按鈕是死的。
     let toggle: (PanelListLayout.Expansion) -> Void
+    /// 按了圖釘或「先放著」。同樣沒有預設值。
+    let act: (PinAction) -> Void
 
     var body: some View {
         let lists = model.lists
@@ -19,8 +21,8 @@ struct SessionLists: View {
             // 釘選區。
             VStack(spacing: 0) {
                 if !model.pins.isEmpty {
-                    PinnedSection(entries: model.pins, now: now,
-                                  contextThresholds: contextThresholds)
+                    PinnedSection(entries: model.pins, refusal: model.refusal, now: now,
+                                  contextThresholds: contextThresholds, act: act)
                 }
             }
             VStack(spacing: 0) { section(.needsYou, lists.needsYou) }
@@ -42,7 +44,7 @@ struct SessionLists: View {
             VStack(spacing: 0) {
                 if !lists.list.rowBottoms.isEmpty {
                     ListViewport(block: lists.list, offscreen: offscreen) {
-                        CompactRowsContent(model: model, area: lists.expanded, now: now)
+                        CompactRowsContent(model: model, area: lists.expanded, now: now, act: act)
                     }
                 }
             }
@@ -62,7 +64,7 @@ struct SessionLists: View {
             }
             ListViewport(block: block, offscreen: offscreen) {
                 SectionRows(section: section, padding: block.padding, now: now,
-                            contextThresholds: contextThresholds)
+                            contextThresholds: contextThresholds, act: act)
             }
         }
     }
@@ -161,6 +163,7 @@ struct SectionRows: View {
     let padding: CGFloat
     let now: Date
     let contextThresholds: ContextThresholds
+    let act: (PinAction) -> Void
 
     var body: some View {
         VStack(spacing: PanelListLayout.spacing) {
@@ -178,7 +181,8 @@ struct SectionRows: View {
                                machine: item.machine,
                                tickets: item.tickets,
                                now: now,
-                               contextThresholds: contextThresholds)
+                               contextThresholds: contextThresholds,
+                               pinning: RowPinning(item: item, act: act))
                 case .remote(let item):
                     RemoteSessionRowView(item: item)
                 }
@@ -196,6 +200,7 @@ struct MainSectionsContent: View {
     let model: SessionListModel
     let now: Date
     let contextThresholds: ContextThresholds
+    let act: (PinAction) -> Void
 
     var body: some View {
         let lists = model.lists
@@ -207,7 +212,7 @@ struct MainSectionsContent: View {
                         SectionHeader(section: MainSection(kind: kind, model: model))
                         SectionRows(section: MainSection(kind: kind, model: model),
                                     padding: block.padding, now: now,
-                                    contextThresholds: contextThresholds)
+                                    contextThresholds: contextThresholds, act: act)
                     }
                 }
             }
@@ -324,6 +329,7 @@ struct CompactRowsContent: View {
     /// `.look` 或 `.idle`。
     let area: PanelListLayout.Expansion
     let now: Date
+    let act: (PinAction) -> Void
 
     var body: some View {
         let rows = area == .look ? model.sections.look : model.sections.idle
@@ -332,7 +338,7 @@ struct CompactRowsContent: View {
                 switch row {
                 case .local(let item):
                     CompactSessionRow(item: item, note: area == .look ? item.lookNote : nil,
-                                      now: now)
+                                      now: now, pinning: RowPinning(item: item, act: act))
                 case .remote(let item): CompactRemoteRow(item: item)
                 }
             }
@@ -347,10 +353,13 @@ struct CompactSessionRow: View {
     /// 標題後面那句話（可以看的列）。nil ＝ 不畫。
     var note: String? = nil
     let now: Date
+    let pinning: RowPinning
     /// 只給測試量標題實際拿到的寬度。
     var titleWidth: (CGFloat) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.forcedHoverRow) private var forcedHover
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 7) {
@@ -385,13 +394,19 @@ struct CompactSessionRow: View {
                 .layoutPriority(0.5)
             }
             Spacer(minLength: 4)
-            Text(PanelCaption.idleAge(item.idleSeconds))
-                .font(.system(size: 9.5, design: .monospaced)).monospacedDigit()
-                .foregroundStyle(.tertiary)
-                .fixedSize()
+            TimeUnderPin(
+                time: Text(PanelCaption.idleAge(item.idleSeconds))
+                    .font(.system(size: 9.5, design: .monospaced)).monospacedDigit(),
+                pin: PinButton(title: item.title, pinned: false,
+                               visible: hovering || forcedHover == item.id) {
+                    pinning.act(.pin(pinning.session))
+                })
+            .fixedSize()
         }
         .padding(.horizontal, 9)
         .frame(height: PanelListLayout.compactRow)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 

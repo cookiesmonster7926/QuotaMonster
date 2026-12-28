@@ -30,8 +30,13 @@ struct SessionRow: View {
     /// context 壓力的兩個門檻。預設值與偏好的解析都在 Core 的 `ContextThresholds`，
     /// 由 `DataStore.contextThresholds` 解析一次傳進來。
     let contextThresholds: ContextThresholds
+    /// 圖釘與「先放著」。
+    let pinning: RowPinning
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.forcedHoverRow) private var forcedHover
+    @Environment(\.omitsRowPins) private var omitsPin
+    @State private var hovering = false
 
     /// header 那一行的高度。⚠️ **釘死它**，因為面板高度是**同步估算**的
     /// （`PanelListLayout`；量的要等下一輪 runloop，第一次展開會縮一半）——
@@ -45,11 +50,17 @@ struct SessionRow: View {
             if let line = PanelCaption.needLine(session: session, finish: finish,
                                                 headline: headline,
                                                 stalledAgents: tree?.runningAgentCount ?? 0) {
-                Text(line)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(height: PanelListLayout.needLineHeight)
+                HStack(spacing: 6) {
+                    Text(line)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .lineLimit(1).truncationMode(.tail)
+                    if let summary = pinning.setAside {
+                        Spacer(minLength: 0)
+                        SetAsideButton(title: title) { pinning.act(.setAside(summary)) }
+                    }
+                }
+                .frame(height: PanelListLayout.needLineHeight)
             }
             contextRow
             if let tickets { ticketRow(tickets) }
@@ -114,6 +125,8 @@ struct SessionRow: View {
         }
         .padding(9)
         .background(RoundedRectangle(cornerRadius: 7).fill(.quaternary.opacity(0.35)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 
     private var header: some View {
@@ -156,9 +169,9 @@ struct SessionRow: View {
                     // 量到的數字，而〔代理量測 2026-10-19〕約四分之一的完成算不出來
                     // （幾乎全是被背景通知叫醒、不是人開的那一輪；第三節第 33 條）。
                     if let ran = FinishCaption.ranFor(finish.ranFor) {
-                        Text(ran)
-                            .font(.system(size: 10, design: .monospaced)).monospacedDigit()
-                            .foregroundStyle(.tertiary)
+                        TimeUnderPin(time: Text(ran)
+                            .font(.system(size: 10, design: .monospaced)).monospacedDigit(),
+                                     pin: pin())
                     }
                 } else if let badge = PanelCaption.badge(status,
                                                          needsHuman: session.needsHuman) {
@@ -169,17 +182,33 @@ struct SessionRow: View {
                                          : status == .busy
                                          ? AnyShapeStyle(Color.accentColor)
                                          : AnyShapeStyle(.tertiary))
-                    Text(SessionElapsed.label(startedAt: session.session.startedAt, now: now))
-                        .font(.system(size: 10, design: .monospaced)).monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                    TimeUnderPin(time: Text(SessionElapsed.label(
+                        startedAt: session.session.startedAt, now: now))
+                        .font(.system(size: 10, design: .monospaced)).monospacedDigit(),
+                                 pin: pin())
                 }
             }
             .fixedSize()
             .layoutPriority(3)
+            .overlay(alignment: .trailing) {
+                // 做完了但不知道跑多久：沒有時間可蓋，圖釘塞進卡片右邊 9pt 的內距，
+                // 才不壓到狀態字。
+                if case .finished(let finish) = status,
+                   FinishCaption.ranFor(finish.ranFor) == nil, !omitsPin {
+                    pin(width: 9).offset(x: 9)
+                }
+            }
         }
         // ⚠️ 高度釘死 —— 見 `headerHeight`。
         .frame(height: Self.headerHeight)
         .overlay(alignment: .topLeading) { freshnessLine }
+    }
+
+    private func pin(width: CGFloat = PinButton.slot) -> PinButton {
+        PinButton(title: title, pinned: false, width: width,
+                  visible: hovering || forcedHover == session.session.sessionId) {
+            pinning.act(.pin(pinning.session))
+        }
     }
 
     /// 勾／BUSY／IDLE。判斷在 Core 的 `SessionRowStatus`（完成標記壓過註冊表的 status）；

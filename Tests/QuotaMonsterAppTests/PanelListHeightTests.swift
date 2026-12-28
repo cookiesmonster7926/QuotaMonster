@@ -76,7 +76,8 @@ struct PanelListHeightTests {
         func row(_ item: SessionListItem) -> CGFloat {
             measured(SessionRow(session: item.session, title: item.title, tree: item.tree,
                                 context: item.context, finish: item.finish,
-                                tickets: item.tickets, now: now, contextThresholds: .standard))
+                                tickets: item.tickets, now: now, contextThresholds: .standard,
+                                pinning: RowPinning(item: item, act: { _ in })))
         }
         #expect(row(item) - row(bare) == PanelListLayout.detailLine)
         #expect(row(item) == PanelListLayout.rowHeight(item.shape))
