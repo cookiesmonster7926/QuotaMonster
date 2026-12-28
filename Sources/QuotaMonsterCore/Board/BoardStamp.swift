@@ -78,6 +78,7 @@ struct BoardStamp {
                     state: state,
                     start: position(s.start),
                     end: s.end.map(position),
+                    timeText: time(s, dated: dayText != nil),
                     model: Self.modelName(t.model),
                     minutesText: s.end.map { Self.duration($0 - s.start, unit: "分") } ?? "—",
                     calls: t.calls,
@@ -85,6 +86,14 @@ struct BoardStamp {
                     isOverLimit: over,
                     tokens: t.tokens)
             })
+    }
+
+    private func time(_ s: BoardTimeline.Span, dated: Bool) -> String {
+        let first = (dated ? "\(day(s.start)) " : "") + clock(s.start)
+        // 還在跑的 `end` 是「現在」，不是結束時刻
+        guard let end = s.end, s.ticket.status != .running else { return "\(first) 開始" }
+        guard day(end) == day(s.start) else { return "\(first) – \(day(end)) \(clock(end))" }
+        return clock(end) == clock(s.start) ? first : "\(first) – \(clock(end))"
     }
 
     /// 刻度對齊本地時間的整數倍；間距到一天以上寫日期。

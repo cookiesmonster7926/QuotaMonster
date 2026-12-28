@@ -190,6 +190,21 @@ struct BoardPageTests {
         #expect(b.ticks.count == 4)
     }
 
+    @Test("每張的起訖：還在跑與不知道結束只寫開始；不全在今天才帶日期")
+    func lineTimes() throws {
+        func texts(now: Double, _ tickets: [[String: Any]]) throws -> [String] {
+            try P.detail([P.session(at: now, tickets)], now: now).batches.item(0).lines.map(\.timeText)
+        }
+        #expect(try texts(now: 70, [
+            P.ticket("a", 13, 23), P.ticket("b", 24, 24.5), P.ticket("c", 25, nil),
+            P.ticket("d", 30, nil, ["status": "running"]),
+        ]) == ["00:13 – 00:23", "00:24", "00:25 開始", "00:30 開始"])
+        #expect(try texts(now: 20, [
+            P.ticket("a", -20, -10), P.ticket("b", -5, 10), P.ticket("c", 12, nil),
+        ]) == ["3/9 23:40 – 23:50", "3/9 23:55 – 3/10 00:10", "3/10 00:12 開始"])
+        #expect(try texts(now: 600, [P.ticket("a", -200, -190)]) == ["3/9 20:40 – 20:50"])
+    }
+
     @Test("不是今天的批寫日期，跨年加年份")
     func otherDays() throws {
         let s = P.session(at: 0, [P.ticket("a", -2000, -1990)])

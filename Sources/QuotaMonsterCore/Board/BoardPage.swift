@@ -38,6 +38,8 @@ public struct BoardLine: Identifiable, Equatable, Sendable {
     public var start: Double
     /// nil ＝ 不知道何時結束，只畫起點。
     public var end: Double?
+    /// 「14:27 – 14:40」；還在跑、不知道何時結束寫「14:27 開始」。這一批不全在今天時帶日期。
+    public var timeText: String
     public var model: String
     public var minutesText: String
     public var calls: Int?
