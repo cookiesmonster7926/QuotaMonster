@@ -22,7 +22,10 @@ extension TokenLedger {
     /// 現在有訊息歸在那裡的 `cwd`。不看字串表：合併時改了歸屬，舊字串還留在表裡，
     /// 留不留得下來看餵入順序。
     public var workingDirectories: Set<String> {
-        Set(entries.compactMap { cwds[$0.cwd] })
+        // 先收索引再換成字串：直接收字串會先建一個跟筆數一樣長的陣列。
+        var used = Set<Int32>()
+        for entry in entries { used.insert(entry.cwd) }
+        return Set(used.compactMap { cwds[$0] })
     }
 }
 

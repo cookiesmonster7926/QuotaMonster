@@ -68,6 +68,66 @@ struct TokenFileRead: Sendable {
     var bytes = 0
 }
 
+/// 直接跟系統要的一段位元組，放掉就還回去。讀寫用的大緩衝走 `malloc`（`Data`、陣列）的話，
+/// 放掉的區塊會留在配置器的快取裡，仍然算在這個程式的記憶體上。
+/// `@unchecked Sendable`：掃描與讀帳本的緩衝只在一輪裡用；`PageArray` 寫之前會先確認只有自己拿著。
+final class PageBuffer: @unchecked Sendable {
+    private(set) var base: UnsafeMutableRawPointer
+    private(set) var capacity: Int
+    /// `append` 累積了多少。直接往 `base` 讀的用法不看它。
+    private(set) var count = 0
+
+    init(capacity: Int) {
+        self.capacity = max(capacity, 1)
+        base = Self.map(self.capacity)
+    }
+
+    deinit { munmap(base, capacity) }
+
+    var bytes: UnsafeRawBufferPointer { UnsafeRawBufferPointer(start: base, count: count) }
+
+    func removeAll() { count = 0 }
+
+    func append(_ more: UnsafeRawBufferPointer) {
+        guard let source = more.baseAddress else { return }
+        if count + more.count > capacity {
+            var larger = capacity
+            while larger < count + more.count { larger *= 2 }
+            let next = Self.map(larger)
+            next.copyMemory(from: base, byteCount: count)
+            munmap(base, capacity)
+            base = next
+            capacity = larger
+        }
+        (base + count).copyMemory(from: source, byteCount: more.count)
+        count += more.count
+    }
+
+    /// 不複製的 `Data`。只在這個緩衝還在、內容還沒改的時候有效。
+    static func view(_ start: UnsafeMutableRawPointer, count: Int) -> Data {
+        Data(bytesNoCopy: start, count: count, deallocator: .none)
+    }
+
+    private static func map(_ size: Int) -> UnsafeMutableRawPointer {
+        let got = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0)
+        guard let got, got != MAP_FAILED else { fatalError("mmap \(size)") }
+        return got
+    }
+}
+
+/// 讀紀錄檔用的緩衝，整輪掃描共用一份。
+struct TokenReadBuffer {
+    fileprivate let chunk: PageBuffer
+    /// 跨區塊的那一行。
+    fileprivate let carry: PageBuffer
+
+    /// `chunkSize` 是一次讀多少 byte。
+    init(chunkSize: Int) {
+        chunk = PageBuffer(capacity: chunkSize)
+        carry = PageBuffer(capacity: chunkSize)
+    }
+}
+
 /// 分塊讀新增的完整行。判斷「被整個重寫」的規則照 `TranscriptCursor`：
 /// 換了 inode、變短、或開頭不一樣。`TranscriptCursor` 本身把新增的部分一次讀進來轉成
 /// `String`，第一次全掃單檔可達數百 MB，不適合。
@@ -75,7 +135,8 @@ enum TokenFileReader {
 
     static let headLength = 256
 
-    static func read(_ path: String, state: inout TokenFileState?, chunkSize: Int,
+    /// `line` 拿到的 `Data` 不是複本，只在那一次呼叫裡有效：要留下來的東西自己複製。
+    static func read(_ path: String, state: inout TokenFileState?, buffer: TokenReadBuffer,
                      isCancelled: () -> Bool, line: (Data) -> Void) -> TokenFileRead {
         var result = TokenFileRead()
         var info = stat()
@@ -117,37 +178,35 @@ enum TokenFileReader {
 
         var position = start
         var consumed = start
-        var carry = Data()
+        let chunk = buffer.chunk, carry = buffer.carry
+        carry.removeAll()
         while position < size {
             if isCancelled() {
                 result.cancelled = true
                 break
             }
-            let wanted = Int(min(UInt64(max(chunkSize, 1)), size - position))
+            let wanted = Int(min(UInt64(chunk.capacity), size - position))
             // JSON 解析會留下 autorelease 物件；不逐塊清掉的話整份掃描的記憶體只增不減。
             let got: Int = autoreleasepool {
-                var chunk = Data(count: wanted)
-                let got = chunk.withUnsafeMutableBytes {
-                    pread(fd, $0.baseAddress, wanted, off_t(position))
-                }
+                let got = pread(fd, chunk.base, wanted, off_t(position))
                 guard got > 0 else { return 0 }
                 var from = 0
-                chunk.withUnsafeBytes { buffer in
-                    guard let base = buffer.baseAddress else { return }
-                    while from < got, let hit = memchr(base + from, 0x0A, got - from) {
-                        let end = base.distance(to: UnsafeRawPointer(hit))
-                        if carry.isEmpty {
-                            if end > from { line(chunk[from..<end]) }
-                        } else {
-                            carry.append(chunk[from..<end])
-                            line(carry)
-                            carry = Data()
-                        }
-                        from = end + 1
-                        consumed = position + UInt64(from)
+                // 只看這次讀進來的 `got` 個：後面是上一塊留下的東西。
+                while from < got, let hit = memchr(chunk.base + from, 0x0A, got - from) {
+                    let end = chunk.base.distance(to: hit)
+                    if carry.count == 0 {
+                        if end > from { line(PageBuffer.view(chunk.base + from, count: end - from)) }
+                    } else {
+                        carry.append(UnsafeRawBufferPointer(start: chunk.base + from, count: end - from))
+                        line(PageBuffer.view(carry.base, count: carry.count))
+                        carry.removeAll()
                     }
+                    from = end + 1
+                    consumed = position + UInt64(from)
                 }
-                if from < got { carry.append(chunk[from..<got]) }
+                if from < got {
+                    carry.append(UnsafeRawBufferPointer(start: chunk.base + from, count: got - from))
+                }
                 return got
             }
             guard got > 0 else {

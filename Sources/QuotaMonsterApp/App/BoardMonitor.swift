@@ -20,6 +20,20 @@ struct BoardSnapshot: Equatable, Sendable {
     }
 }
 
+/// 監看器那一側的快取。一次只有一輪在用；鎖只是讓它過得了 `Sendable`。
+private final class BoardCacheBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cache = BoardHistoryCache()
+
+    func read(home: URL, now: Date) -> (live: [BoardSession]?, history: [BoardSession]) {
+        lock.withLock {
+            let history = BoardHistory(home: home)
+            let live = history.sync(now: now, cache: &cache).sessions
+            return (live, history.load(cache: &cache))
+        }
+    }
+}
+
 /// 在背景把看板的共用檔併進 app 的紀錄：有人看 5 秒一次（打開立刻一次），沒人看 60 秒一次。
 @MainActor
 final class BoardMonitor {
@@ -35,7 +49,10 @@ final class BoardMonitor {
     private let home: URL
     private let tick: TimeInterval
     private let now: () -> Date
-    private let read: Read
+    /// nil ＝ 用 `cache` 那一份讀法。
+    private let read: Read?
+    /// `stop()` 換一個新的：收尾中的那一輪還拿著舊的。
+    private var cache = BoardCacheBox()
     private var cadence = MonitorCadence(watchedEvery: 5, idleEvery: 60, openGap: 0)
     private var timer: Timer?
     private var task: Task<Void, Never>?
@@ -45,11 +62,7 @@ final class BoardMonitor {
     init(home: URL,
          tick: TimeInterval = 5,
          now: @escaping () -> Date = { Date() },
-         read: @escaping Read = { home, now in
-             let history = BoardHistory(home: home)
-             let live = history.sync(now: now).sessions
-             return (live, history.load())
-         }) {
+         read: Read? = nil) {
         self.home = home
         self.tick = tick
         self.now = now
@@ -76,6 +89,7 @@ final class BoardMonitor {
         generation += 1
         cadence.forget()
         snapshot = nil
+        cache = BoardCacheBox()
     }
 
     /// 有沒有人在看。
@@ -98,9 +112,9 @@ final class BoardMonitor {
         let startedAt = now()
         cadence.started(at: startedAt)
         let gen = generation
-        let (home, read) = (home, read)
+        let (home, read, cache) = (home, read, cache)
         task = Task.detached(priority: .utility) { [weak self] in
-            let (live, history) = read(home, startedAt)
+            let (live, history) = read?(home, startedAt) ?? cache.read(home: home, now: startedAt)
             await self?.finish(BoardSnapshot(live: live, history: history, updatedAt: startedAt),
                                generation: gen)
         }

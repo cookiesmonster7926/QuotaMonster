@@ -28,6 +28,74 @@ struct TokenLedgerTests {
         l.records().sorted { ($0.messageID, $0.requestID) < ($1.messageID, $1.requestID) }
     }
 
+    @Test("record(at:) 與 records() 同順序、同內容；position(of:) 指到合併後的同一筆")
+    func oneRecordAtATime() {
+        let l = Self.ledger([
+            Self.record("msg_b", "req_b", output: 2),
+            Self.record("msg_a", "req_a", cwd: nil, model: nil, subagent: true),
+            Self.record("msg_b", "req_b", output: 9),
+            Self.record("msg_c", "req_c", account: "acct-demo"),
+        ])
+        #expect((0..<l.count).map(l.record(at:)) == l.records())
+        for (i, record) in l.records().enumerated() {
+            let key = TokenLedger.Key(messageID: record.messageID, requestID: record.requestID)
+            #expect(l.position(of: key) == i)
+        }
+        #expect(l.record(at: 0).counts.output == 9)
+        #expect(l.position(of: .init(messageID: "msg_a", requestID: "req_b")) == nil)
+    }
+
+    @Test("幾萬筆（索引與鍵的儲存長大好幾次）：每一筆都找得回來，重複的照樣併")
+    func manyKeys() {
+        let n = 20_000
+        var l = Self.ledger((0..<n).map { Self.record("msg_\($0)", "req_\($0 % 7)", at: Int64($0)) })
+        #expect(l.count == n)
+        for i in 0..<n { l.add(Self.record("msg_\(i)", "req_\(i % 7)", at: Int64(i), output: i)) }
+        #expect(l.count == n)
+        let wrong = (0..<n).filter { i in
+            let record = l.record(at: i)
+            return record.messageID != "msg_\(i)" || record.requestID != "req_\(i % 7)"
+                || record.counts.output != max(i, 1)
+                || l.position(of: .init(messageID: "msg_\(i)", requestID: "req_\(i % 7)")) != i
+        }
+        #expect(wrong == [])
+        #expect(l.position(of: .init(messageID: "msg_\(n)", requestID: "req_0")) == nil)
+    }
+
+    @Test("複製出來的帳本再加東西，原本那一本不變")
+    func copiesAreIndependent() {
+        let original = Self.ledger([Self.record("msg_a", "req_a"), Self.record("msg_b", "req_b")])
+        let before = original.records()
+        var grown = original
+        grown.add(Self.record("msg_a", "req_a", output: 50))
+        var appended = original
+        appended.add(Self.record("msg_c", "req_c"))
+        #expect(original.records() == before)
+        #expect(original.position(of: .init(messageID: "msg_c", requestID: "req_c")) == nil)
+        #expect(grown.records().map(\.counts.output) == [50, 1])
+        #expect(appended.records().map(\.messageID) == ["msg_a", "msg_b", "msg_c"])
+    }
+
+    /// 內容幾乎一樣的兩萬個鍵：索引裡一定有撞在一起的，長度與兩段內容都要比到。
+    @Test("只差長度、或只差 request 的鍵不會併在一起")
+    func nearlyIdenticalKeys() {
+        func a(_ n: Int) -> String { String(repeating: "a", count: n) }
+        var records: [TokenRecord] = []
+        for message in 1...100 { for request in 1...100 { records.append(Self.record(a(message), a(request))) } }
+        for i in 0..<10_000 { records.append(Self.record("msg", "req_\(10_000 + i)")) }
+        let l = Self.ledger(records)
+        #expect(l.count == 20_000)
+    }
+
+    @Test("非 ASCII 與空字串的鍵存得回來；長度切在不同地方就是不同的鍵")
+    func oddKeys() {
+        let l = Self.ledger([Self.record("訊息甲", ""), Self.record("", "訊息甲"),
+                             Self.record("訊息", "甲"), Self.record("訊息甲", "")])
+        #expect(l.count == 3)
+        #expect(l.records().map(\.messageID) == ["訊息甲", "", "訊息"])
+        #expect(l.records().map(\.requestID) == ["", "訊息甲", "甲"])
+    }
+
     @Test("同鍵再出現：四個數字各自取最大")
     func takesTheMaximumOfEachNumber() {
         let a = Self.record(input: 9, cacheCreation: 1, cacheRead: 7, output: 2)

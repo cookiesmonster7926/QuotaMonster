@@ -248,6 +248,122 @@ struct BoardHistoryTests {
         #expect(first.pruned == 1)
     }
 
+    // ── 快取 ───────────────────────────────────────────────────
+
+    private func chmod(_ url: URL, _ mode: Int) throws {
+        try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+    }
+
+    @Test("帶快取讀：沒變的檔不再打開；改寫、新增、刪掉都跟得上")
+    func cachedLoadFollowsTheDisk() throws {
+        let (h, url) = try make()
+        var cache = BoardHistoryCache()
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        #expect(h.load(cache: &cache) == h.load())
+
+        // 權限只動 ctime：大小、mtime、inode 都沒變，真的去開就讀不到。
+        try chmod(url, 0o000)
+        #expect(h.load(cache: &cache).map(\.sessionId) == [F.id])
+        #expect(h.load() == [])
+        try chmod(url, 0o600)
+
+        _ = h.save(F.session(at: F.nowMs + 1000, tickets: [F.ticket("t", ["calls": 11])]))
+        _ = h.save(F.session(F.other, at: F.nowMs + 2000, tickets: [F.ticket("u")]))
+        #expect(h.load(cache: &cache) == h.load())
+        #expect(h.load(cache: &cache).map(\.sessionId) == [F.other, F.id])
+
+        try fm.removeItem(at: url)
+        #expect(h.load(cache: &cache).map(\.sessionId) == [F.other])
+    }
+
+    enum Change: CaseIterable { case size, modified, inode }
+
+    @Test("大小、mtime、inode 任一個變了就重讀", arguments: Change.allCases)
+    func anyOfTheThreeInvalidates(_ change: Change) throws {
+        let (h, url) = try make()
+        var cache = BoardHistoryCache()
+        let stamp = Date(timeIntervalSince1970: 2_000_000)
+        func put(_ data: Data, at date: Date) throws {
+            // 就地改寫：inode 不變。
+            if fm.fileExists(atPath: url.path) {
+                let handle = try FileHandle(forWritingTo: url)
+                try handle.truncate(atOffset: 0)
+                try handle.write(contentsOf: data)
+                try handle.close()
+            } else {
+                try F.write(data, url.lastPathComponent, in: h.directory)
+            }
+            try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        let first = F.file(tickets: [F.ticket("t", ["calls": 1])])
+        var second = F.file(tickets: [F.ticket("t", ["calls": 2])])
+        try put(first, at: stamp)
+        #expect(h.load(cache: &cache).first?.tickets.first?.calls == 1)
+
+        switch change {
+        case .size:
+            second.append(Data(" ".utf8))
+            try put(second, at: stamp)
+        case .modified:
+            try put(second, at: stamp.addingTimeInterval(1))
+        case .inode:
+            let next = h.directory.appendingPathComponent("next")
+            try second.write(to: next)
+            try fm.setAttributes([.modificationDate: stamp], ofItemAtPath: next.path)
+            #expect(Darwin.rename(next.path, url.path) == 0)
+        }
+        #expect(h.load(cache: &cache).first?.tickets.first?.calls == 2)
+    }
+
+    @Test("讀不到的檔不記成壞的：讀得到之後就出現")
+    func anUnreadableFileIsRetried() throws {
+        let (h, url) = try make()
+        var cache = BoardHistoryCache()
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        try chmod(url, 0o000)
+        #expect(h.load(cache: &cache) == [])
+        try chmod(url, 0o600)
+        #expect(h.load(cache: &cache).map(\.sessionId) == [F.id])
+    }
+
+    @Test("帶快取同步：清理一天最多一次；時鐘往回撥不會因此停擺")
+    func prunesAtMostOncePerDay() throws {
+        let (h, _) = try make()
+        var cache = BoardHistoryCache()
+        let old = F.nowMs - 181 * 86_400 * 1000
+        let ancient = h.directory.appendingPathComponent("\(F.other).json")
+        func plant() throws {
+            try F.write(F.file(F.other, at: old, tickets: []), ancient.lastPathComponent,
+                        in: h.directory)
+        }
+        try plant()
+        #expect(h.sync(now: F.now, cache: &cache).pruned == 1)
+
+        try plant()
+        #expect(h.sync(now: F.now.addingTimeInterval(86_399), cache: &cache).pruned == 0)
+        #expect(fm.fileExists(atPath: ancient.path))
+        #expect(h.sync(now: F.now.addingTimeInterval(86_400), cache: &cache).pruned == 1)
+
+        try plant()
+        #expect(h.sync(now: F.now.addingTimeInterval(3600), cache: &cache).pruned == 1)
+    }
+
+    @Test("清掉的紀錄不會留在快取裡；不帶快取的同步每次都清")
+    func pruneAndCacheAgree() throws {
+        let (h, _) = try make()
+        var cache = BoardHistoryCache()
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        #expect(h.load(cache: &cache).count == 1)
+        let later = F.now.addingTimeInterval(181 * 86_400)
+        #expect(h.sync(now: later, cache: &cache).pruned == 1)
+        #expect(h.load(cache: &cache) == [])
+
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        #expect(h.sync(now: later).pruned == 1)
+        _ = h.save(F.session(tickets: [F.ticket("t")]))
+        #expect(h.sync(now: later).pruned == 1)
+    }
+
     @Test("看板目錄不存在：sessions 是 nil（不知道），不建立它")
     func noBoard() throws {
         let home = try F.temporaryHome()

@@ -1,5 +1,27 @@
 import Foundation
 
+/// 兩次同步之間留著的東西：解析過的紀錄、上次清理的時間。丟掉只是下一次重讀一遍。
+public struct BoardHistoryCache: Sendable {
+    /// 這三樣都沒變＝內容沒變，不重讀。`save` 用原子寫入，每寫一次 inode 就換。
+    struct Stamp: Equatable, Sendable {
+        let size: Int64
+        let seconds: Int
+        let nanoseconds: Int
+        let inode: UInt64
+    }
+
+    struct File: Sendable {
+        let stamp: Stamp
+        /// nil ＝ 讀得到但看不懂。
+        let session: BoardSession?
+    }
+
+    var files: [String: File] = [:]
+    var prunedAt: Date?
+
+    public init() {}
+}
+
 /// app 自己保存的派工紀錄：看板的檔超過 24 小時沒更新會被清掉。
 ///
 /// 一個 session 一個檔，格式跟看板的共用檔一樣（沒有 200 張上限）。
@@ -9,6 +31,8 @@ public struct BoardHistory: Sendable {
     public static let relativeDirectory =
         "Library/Application Support/QuotaMonster/board-history"
     public static let retention: TimeInterval = 180 * 86_400
+    /// 帶快取同步時，過期紀錄多久清一次。
+    public static let pruneEvery: TimeInterval = 86_400
 
     public let directory: URL
     private let boardDirectory: URL
@@ -115,34 +139,69 @@ public struct BoardHistory: Sendable {
 
     /// 全部讀得懂的紀錄，最近更新的在前。`at` 是內容最後一次變動時寫下的。
     public func load() -> [BoardSession] {
-        records().map(\.session).sorted { ($1.atMs, $0.sessionId) < ($0.atMs, $1.sessionId) }
+        var cache = BoardHistoryCache()
+        return load(cache: &cache)
+    }
+
+    /// 同 `load()`，但大小、mtime、inode 都沒變的檔不重讀。
+    public func load(cache: inout BoardHistoryCache) -> [BoardSession] {
+        refresh(&cache)
+        return cache.files.values.compactMap(\.session)
+            .sorted { ($1.atMs, $0.sessionId) < ($0.atMs, $1.sessionId) }
     }
 
     /// 刪掉超過保留期的紀錄（依 `at`），回傳刪了幾個。讀不懂的不刪：不知道它多舊。
     @discardableResult
     public func prune(now: Date) -> Int {
+        var cache = BoardHistoryCache()
+        return prune(now: now, cache: &cache)
+    }
+
+    private func prune(now: Date, cache: inout BoardHistoryCache) -> Int {
+        refresh(&cache)
         let cutoffMs = (now.timeIntervalSince1970 - Self.retention) * 1000
         var removed = 0
-        for record in records() where record.session.atMs < cutoffMs {
-            if (try? FileManager.default.removeItem(at: record.url)) != nil { removed += 1 }
+        for (name, file) in cache.files {
+            guard let session = file.session, session.atMs < cutoffMs,
+                  (try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))) != nil
+            else { continue }
+            removed += 1
         }
         return removed
     }
 
-    private func records() -> [(url: URL, session: BoardSession)] {
+    /// 讓快取跟磁碟一致。讀不到的不記：下一次再試。
+    private func refresh(_ cache: inout BoardHistoryCache) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.compactMap { name in
+        var files: [String: BoardHistoryCache.File] = [:]
+        for name in names {
+            guard let id = BoardSession.sessionId(fromFileName: name) else { continue }
             let url = directory.appendingPathComponent(name)
-            guard let id = BoardSession.sessionId(fromFileName: name),
-                  let data = BoardShareReader.regularFile(url),
-                  let decoded = BoardSession.decode(data, fileSessionId: id, cap: nil)
-            else { return nil }
-            return (url, decoded.session)
+            var info = stat()
+            // `lstat`：連結不算一般檔。先取戳記再讀：讀的途中被改寫，下一次看得出來。
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
+            let stamp = BoardHistoryCache.Stamp(
+                size: Int64(info.st_size), seconds: info.st_mtimespec.tv_sec,
+                nanoseconds: info.st_mtimespec.tv_nsec, inode: UInt64(info.st_ino))
+            if let known = cache.files[name], known.stamp == stamp {
+                files[name] = known
+            } else if let data = BoardShareReader.regularFile(url) {
+                files[name] = BoardHistoryCache.File(
+                    stamp: stamp,
+                    session: BoardSession.decode(data, fileSessionId: id, cap: nil)?.session)
+            }
         }
+        cache.files = files
     }
 
     /// 整個流程：讀看板 → 併進自己的紀錄 → 清過期的。
     public func sync(now: Date) -> SyncResult {
+        var cache = BoardHistoryCache()
+        return sync(now: now, cache: &cache)
+    }
+
+    /// 同 `sync(now:)`，但帶著快取：過期紀錄一天最多清一次。
+    public func sync(now: Date, cache: inout BoardHistoryCache) -> SyncResult {
         var result = SyncResult()
         result.sessions = BoardShareReader().read(directory: boardDirectory)?.map { live in
             switch save(live) {
@@ -153,7 +212,12 @@ public struct BoardHistory: Sendable {
                 return live
             }
         }
-        result.pruned = prune(now: now)
+        // 第一次一定清；時鐘往回撥過也清，不然要等到追上上次的時間。
+        let since = cache.prunedAt.map(now.timeIntervalSince)
+        if since.map({ $0 < 0 || $0 >= Self.pruneEvery }) ?? true {
+            result.pruned = prune(now: now, cache: &cache)
+            cache.prunedAt = now
+        }
         return result
     }
 }

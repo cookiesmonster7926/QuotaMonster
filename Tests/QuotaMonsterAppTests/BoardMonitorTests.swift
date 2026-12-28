@@ -201,6 +201,51 @@ struct BoardMonitorTests {
     }
 
     /// 預設的讀取函式（真的 `BoardHistory.sync`），`home` 是暫存資料夾。
+    /// 預設的讀取函式：快取跟著監看器活，`stop()` 丟掉。
+    @Test("沒變的紀錄檔不重讀、清理一天一次；stop() 之後從頭讀、重新清理")
+    func keepsACacheUntilStopped() async throws {
+        let home = try monitorHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let fm = FileManager.default
+        let history = BoardHistory(home: home).directory
+        try fm.createDirectory(at: history, withIntermediateDirectories: true)
+        func write(_ id: String, at atMs: Int) throws -> URL {
+            let url = history.appendingPathComponent("\(id).json")
+            try #"{"v":1,"sessionId":"\#(id)","at":\#(atMs),"tickets":[]}"#
+                .write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+        let clock = MonitorClock()
+        // 假時鐘起點離 epoch 不到 180 天，往後推才有「過期」可言。
+        clock.advance(400 * 86_400)
+        let nowMs = Int(clock.now.timeIntervalSince1970 * 1000)
+        let kept = try write(Self.a, at: nowMs)
+        let monitor = BoardMonitor(home: home, tick: 600, now: { clock.now })
+        defer { monitor.stop() }
+        func round() async {
+            clock.advance(60)
+            monitor.poll()
+            await monitor.waitUntilIdle()
+        }
+        monitor.start()
+        await monitor.waitUntilIdle()
+        #expect(monitor.snapshot?.history.map(\.sessionId) == [Self.a])
+
+        // 打不開但 stat 沒變：有快取就照舊看得到。
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: kept.path)
+        let ancient = try write(Self.b, at: 1)
+        await round()
+        #expect(monitor.snapshot?.history.map(\.sessionId) == [Self.a, Self.b])
+        #expect(fm.fileExists(atPath: ancient.path))
+
+        monitor.stop()
+        monitor.start()
+        await monitor.waitUntilIdle()
+        #expect(monitor.snapshot?.history == [])
+        #expect(!fm.fileExists(atPath: ancient.path))
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kept.path)
+    }
+
     @Test("看板沒裝跟沒有工單分得開；看板清掉的檔，歷史還在")
     func realSync() async throws {
         let home = try monitorHome()

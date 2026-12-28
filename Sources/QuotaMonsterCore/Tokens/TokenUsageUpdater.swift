@@ -46,7 +46,7 @@ public enum TokenUsageUpdater {
     ///
     /// 取消後已經讀到的部分照常存檔，下一次接著做。`chunkSize` 是一次讀多少 byte。
     public static func update(
-        projects: URL, store: URL, chunkSize: Int = 4 << 20,
+        projects: URL, store: URL, chunkSize: Int = 256 << 10,
         isCancelled: @escaping @Sendable () -> Bool = { Task.isCancelled }
     ) async throws -> TokenUpdate {
         let store = try TokenLedgerStore(directory: store, projects: projects)
@@ -70,13 +70,14 @@ public enum TokenUsageUpdater {
         stats.projectsMissing = scan.rootMissing
         stats.foldersUnreadable = scan.foldersUnreadable
 
+        let buffer = TokenReadBuffer(chunkSize: chunkSize)
         for file in scan.files {
             if isCancelled() {
                 stats.cancelled = true
                 break
             }
             var state = progress.files[file.path]
-            let read = TokenFileReader.read(file.path, state: &state, chunkSize: chunkSize,
+            let read = TokenFileReader.read(file.path, state: &state, buffer: buffer,
                                             isCancelled: isCancelled) { line in
                 switch TokenLineParser.parse(line, isSubagent: file.isSubagent) {
                 case .record(let record):
@@ -111,16 +112,19 @@ public enum TokenUsageUpdater {
         if loaded.badLines > 0 {
             stats.setAside.append(try store.keep(store.ledger, as: "corrupt", moving: false))
         }
+        // 整本重寫時一筆一筆建，不先組整份陣列。
+        let ledger = book.ledger
+        let everything = (0..<ledger.count).lazy.map(ledger.record(at:))
         if loaded.missing || loaded.badLines > 0 {
-            bytes = try store.rewrite(book.ledger.records())
+            bytes = try store.rewrite(everything)
             rewrote = true
         } else if !book.changed.isEmpty {
-            let all = book.ledger.records()
-            bytes = try store.append(book.changed.sorted().map { all[$0] }, after: bytes)
+            // 只建要寫的那幾筆：整份 `records()` 是十萬筆的陣列。
+            bytes = try store.append(book.changed.sorted().map(book.ledger.record(at:)), after: bytes)
             lines += book.changed.count
         }
         if !rewrote, lines > 2 * book.ledger.count {
-            bytes = try store.rewrite(book.ledger.records())
+            bytes = try store.rewrite(everything)
             stats.compacted = true
         }
         progress.ledgerBytes = bytes
@@ -129,12 +133,9 @@ public enum TokenUsageUpdater {
         return TokenUpdate(ledger: book.ledger, stats: stats)
     }
 
-    /// 帳本加上「哪幾筆變了」。`TokenLedger` 新的鍵一律接在 `entries` 最後面，
-    /// `records()` 與它同順序，所以用位置當索引。
+    /// 帳本加上「哪幾筆變了」。`TokenLedger` 新的鍵一律接在最後面，所以用位置當索引。
     private struct Book {
         var ledger = TokenLedger()
-        /// nil ＝ 還沒建。什麼都沒變的那幾次用不到它，十萬個鍵就不必多雜湊一輪。
-        private var positions: [TokenLedger.Key: Int]?
         var changed: Set<Int> = []
 
         /// 載入存檔用：併進帳本，不算變動。
@@ -143,14 +144,8 @@ public enum TokenUsageUpdater {
         }
 
         mutating func add(_ record: TokenRecord) {
-            if positions == nil {
-                positions = Dictionary(uniqueKeysWithValues: ledger.records().enumerated().map {
-                    (TokenLedger.Key(messageID: $1.messageID, requestID: $1.requestID), $0)
-                })
-            }
             let key = TokenLedger.Key(messageID: record.messageID, requestID: record.requestID)
-            guard let i = positions?[key] else {
-                positions?[key] = ledger.count
+            guard let i = ledger.position(of: key) else {
                 changed.insert(ledger.count)
                 ledger.add(record)
                 return
