@@ -43,7 +43,8 @@ struct TokenLedgerStore {
         try Self.refuseForbidden(directory, projects: projects)
         try Self.prepare(directory)
         self.directory = directory
-        lock = open(directory.appendingPathComponent(Self.lockName).path, O_CREAT | O_RDWR, 0o600)
+        lock = open(directory.appendingPathComponent(Self.lockName).path,
+                    O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard lock >= 0 else { throw TokenStoreError.io("lock: \(Self.reason())") }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
             Darwin.close(lock)
@@ -51,7 +52,11 @@ struct TokenLedgerStore {
         }
     }
 
-    func close() { Darwin.close(lock) }
+    /// 先明確解鎖：只靠 `close` 的話，剛好在這時開出來的子行程手上那一份還鎖著。
+    func close() {
+        flock(lock, LOCK_UN)
+        Darwin.close(lock)
+    }
 
     private static func refuseForbidden(_ directory: URL, projects: URL) throws {
         let real = realPath(directory)
