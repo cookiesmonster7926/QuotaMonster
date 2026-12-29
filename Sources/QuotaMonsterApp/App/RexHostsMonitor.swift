@@ -91,7 +91,8 @@ final class RexHostsMonitor {
 
     /// 這一拍該讀的都啟動，**不等它們**。
     func poll() {
-        guard preferences.rexStatusOn else { return }
+        // `timer` nil：`stop()` 之後才輪到的那一拍。
+        guard timer != nil, preferences.rexStatusOn else { return }
         guard let exe = find(home) else {
             // 每拍都看一次（只是幾次 stat），裝了就接得上；同一件事只通知一次。
             if tracker.listFailure != .notInstalled {

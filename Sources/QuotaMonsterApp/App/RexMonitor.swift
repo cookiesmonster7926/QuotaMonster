@@ -49,13 +49,13 @@ final class RexMonitor: RexPolling {
     func start() {
         guard timer == nil else { return }
         Self.sweepScratch(home: home, olderThan: 60)
-        poll()
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
         // .common：選單追蹤（面板開著）時也要走。
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        poll()
     }
 
     func stop() {
@@ -66,7 +66,9 @@ final class RexMonitor: RexPolling {
         generation += 1
     }
 
-    private func poll() {
+    func poll() {
+        // `timer` nil：`stop()` 之後才輪到的那一拍。
+        guard timer != nil else { return }
         let home = home
         switch schedule.next(now: Date(), find: { find(home) }) {
         case .busy:

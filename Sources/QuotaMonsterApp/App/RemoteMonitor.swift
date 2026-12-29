@@ -59,13 +59,13 @@ final class RemoteMonitor {
     func start() {
         guard timer == nil else { return }
         Self.sweepScratch(home: home, olderThan: 60)
-        poll()
         let t = Timer(timeInterval: Self.tick, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
         // .common：選單追蹤（面板開著）時也要走。
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        poll()
     }
 
     /// 停下來而且忘掉 —— 下次打開從「讀取中」開始，不畫關掉之前的舊資料。
@@ -91,6 +91,8 @@ final class RemoteMonitor {
 
     /// 這一拍該讀的都啟動，**不等它們**。
     func poll() {
+        // `timer` nil：`stop()` 之後才輪到的那一拍。
+        guard timer != nil else { return }
         let now = Date()
         guard let exe = find(home) else {
             // 沒裝 herdr：整區不畫（`RemoteView.hidden`）。每拍都看一次（只是三次 stat），
