@@ -30,7 +30,7 @@ struct RexHostsMonitorTests {
 
         func run(_ args: [String]) -> HerdrRun {
             lock.withLock { log.append(args) }
-            if let stuck, args.contains(stuck) { _ = release.wait(timeout: .now() + 90) }
+            if let stuck, args.contains(stuck) { _ = release.wait(timeout: gateLimit()) }
             let json: String
             if args.contains("hosts") {
                 json = #"{"home":{"label":"MAC-HOME"},"hosts":[{"host":{"id":"1","label":"WIN-DESKTOP","endpoints":["https://win.example.invalid"]}},{"host":{"id":"2","label":"LAB-BOX","endpoints":["ssh://lab","https://lab.example.invalid"]}},{"host":{"id":"3","label":"SSH-BOX","endpoints":["ssh://ssh-box"]}}]}"#

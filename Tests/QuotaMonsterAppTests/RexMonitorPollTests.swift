@@ -69,7 +69,7 @@ struct RexMonitorPollTests {
         let got = Box()
         let m = RexMonitor(home: h, find: { _ in Self.fakeExe }, scan: { _, _, _ in
             entered.bump()
-            _ = release.wait(timeout: .now() + 90)
+            _ = release.wait(timeout: gateLimit())
             returned.bump()
             return .missed(.timedOut)
         })

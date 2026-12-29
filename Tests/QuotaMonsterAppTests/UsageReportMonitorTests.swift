@@ -101,7 +101,7 @@ struct UsageReportMonitorTests {
                                    find: { _ in Self.fakeExe }, ask: { _, account, _, handle in
             handles.set(handle)
             c.enter(account.id)
-            _ = release.wait(timeout: .now() + 90)
+            _ = release.wait(timeout: gateLimit())
             c.leave()
             return .success(UsageReport(rows: []))
         })
@@ -181,16 +181,19 @@ struct UsageReportMonitorTests {
         defer { reap(pidFile); try? FileManager.default.removeItem(at: h) }
         let script = "echo $$ > \"$0\"; exec /bin/sleep 600"
         let handle = ProcessHandle()
-        let started = Date()
-        async let run = Task.detached {
-            UsageReportMonitor.runBlocking(URL(fileURLWithPath: "/bin/sh"), ["-c", script, pidFile.path],
-                                           home: h, environment: [:], handle: handle, timeout: 90)
-        }.value
+        // 跟出貨的一樣放在自己的執行緒：佔住 Swift 的執行緒池，核心少的機器上別的測試就動不了。
+        async let run = withCheckedContinuation { done in
+            DispatchQueue.global(qos: .utility).async {
+                done.resume(returning: UsageReportMonitor.runBlocking(
+                    URL(fileURLWithPath: "/bin/sh"), ["-c", script, pidFile.path],
+                    home: h, environment: [:], handle: handle, timeout: gateSeconds))
+            }
+        }
         try await waitUntil { (try? String(contentsOf: pidFile, encoding: .utf8))?.hasSuffix("\n") == true }
         handle.cancel()
         let result = await run
         #expect(!result.timedOut)
-        #expect(Date().timeIntervalSince(started) < 80)     // 比逾時早：是 cancel 收掉的
+        #expect(result.exitCode == SIGTERM)     // 是 cancel 收掉的，不是 sleep 自己睡完
         let child = try #require(pid(in: pidFile))
         #expect(kill(child, 0) == -1 && errno == ESRCH)
 

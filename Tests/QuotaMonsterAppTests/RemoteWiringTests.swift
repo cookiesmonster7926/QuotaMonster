@@ -84,7 +84,7 @@ private final class Gate: @unchecked Sendable {
 
     func enter() {
         lock.withLock { arrived += 1 }
-        _ = release.wait(timeout: .now() + 90)
+        _ = release.wait(timeout: gateLimit())
     }
     func leave(_ run: HerdrRun) {
         lock.withLock { left += 1; if !run.launchFailed { started += 1 } }

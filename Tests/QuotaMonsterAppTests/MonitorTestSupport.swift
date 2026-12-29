@@ -35,6 +35,13 @@ struct Patience {
     }
 }
 
+/// 閘門自己打開的上限：只求行程不會永遠卡住，比 `scripts/test_ci.sh` 的上限長。
+///
+/// ⚠️ 不可以縮回一兩分鐘：慢的機器上，畫面測試佔住主執行緒七十幾秒〔實測，GitHub 的機器〕，
+/// 「取消」還沒輪到，閘門就先開了，測試假紅。
+func gateLimit() -> DispatchTime { .now() + gateSeconds }
+let gateSeconds: TimeInterval = 900
+
 /// 成立就立刻往下走，上限見 `Patience`。
 @MainActor
 func monitorWait(_ limit: TimeInterval = 60, _ done: () -> Bool) async throws {

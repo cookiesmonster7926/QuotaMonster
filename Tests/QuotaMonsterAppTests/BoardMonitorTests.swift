@@ -41,7 +41,7 @@ struct BoardMonitorTests {
                     return log.calls
                 }
                 defer { self.log.mutate { $0.running -= 1 } }
-                if self.held.value { _ = self.gate.wait(timeout: .now() + 90) }
+                if self.held.value { _ = self.gate.wait(timeout: gateLimit()) }
                 return ([BoardMonitorTests.session(BoardMonitorTests.a, at: Double(n))], [])
             }
         }

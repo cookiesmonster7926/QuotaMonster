@@ -152,7 +152,7 @@ struct RexJumperTests {
         let j = jumper(log, scan: {
             scans.add("x")
             // 第一次掃描卡住，直到第二次按完、跑完。
-            if scans.all.count == 1 { _ = gate.wait(timeout: .now() + 60) }
+            if scans.all.count == 1 { _ = gate.wait(timeout: gateLimit()) }
             return Self.scanned([41, 42])
         })
         let first = j.press(pid: 41)
@@ -179,7 +179,7 @@ struct RexJumperTests {
             find: { Self.exe },
             scan: { _, _ in
                 scans.add("x")
-                _ = gate.wait(timeout: .now() + 60)
+                _ = gate.wait(timeout: gateLimit())
                 return Self.scanned([41])
             },
             run: { _, args, _ in
