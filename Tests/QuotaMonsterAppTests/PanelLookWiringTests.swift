@@ -201,15 +201,7 @@ struct PanelLookWiringTests {
         hosting.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         for point in points(size) where !done() {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                if let event = NSEvent.mouseEvent(
-                    with: type, location: NSPoint(x: point.x, y: size.height - point.y),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
-                    window.sendEvent(event)
-                }
-            }
+            testClick(window, at: NSPoint(x: point.x, y: size.height - point.y))
             // 這一段佔著主執行緒：太長會讓別組等子行程的測試超過上限。
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }

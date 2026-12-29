@@ -367,15 +367,7 @@ struct PanelMachinesTests {
         var hit = size.height
         while y < size.height, !done() {
             hit = y
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                if let event = NSEvent.mouseEvent(
-                    with: type, location: NSPoint(x: x, y: size.height - y), modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
-                    window.sendEvent(event)
-                }
-            }
+            testClick(window, at: NSPoint(x: x, y: size.height - y))
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             y += 5
         }

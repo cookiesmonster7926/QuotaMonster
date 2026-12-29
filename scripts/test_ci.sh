@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 LIMIT="${QM_TEST_LIMIT:-480}"
 OUT="$(mktemp -d)"
 
-bash scripts/test.sh "$@" &
+(bash scripts/test.sh "$@" 2>&1 | tee "$OUT/log.txt") &
 RUN=$!
 
 AGE=0
@@ -37,3 +37,14 @@ while kill -0 "$RUN" 2>/dev/null; do
   exit 124
 done
 wait "$RUN"
+CODE=$?
+if (( CODE != 0 )); then exit "$CODE"; fi
+
+# 結束碼 0 不等於跑完：測試行程可能半路以 0 結束，後面的都沒跑〔實測〕。
+# 開始幾輪，就要有幾輪的總結。
+STARTED="$(grep -c 'Test run started' "$OUT/log.txt" || true)"
+PASSED="$(grep -cE 'Test run with [0-9]+ tests? .*passed' "$OUT/log.txt" || true)"
+if (( STARTED == 0 || STARTED != PASSED )); then
+  echo "::error::測試沒有跑完：開始 ${STARTED} 輪，跑完 ${PASSED} 輪"
+  exit 3
+fi

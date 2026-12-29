@@ -199,15 +199,7 @@ struct PanelUsageSectionTests {
 
     /// 在螢幕外的視窗裡真的按一下滑鼠。座標從左下角起算。
     func click(_ window: NSWindow, at point: NSPoint) {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            if let event = NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
-                window.sendEvent(event)
-            }
-        }
+        testClick(window, at: point)
         SettingsPageTests.Host.settle()
     }
 
