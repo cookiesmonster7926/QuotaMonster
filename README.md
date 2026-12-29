@@ -7,7 +7,7 @@
   額度剩多少、誰在跑、誰在等你，抬頭就看到。
 </p>
 
-<h3 align="center"><a href="https://github.com/cookiesmonster7926/QuotaMonster/releases/latest">下載 QuotaMonster</a></h3>
+<h3 align="center"><a href="https://github.com/cookiesmonster7926/QuotaMonster/releases/latest">下載 QuotaMonster</a> · <a href="https://cookiesmonster7926.github.io/QuotaMonster/">官網</a></h3>
 
 <p align="center"><sub>免費 · 開放原始碼 · Apple Silicon · macOS 14 以上</sub></p>
 
