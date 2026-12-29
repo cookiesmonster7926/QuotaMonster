@@ -138,8 +138,10 @@ echo "  sha256 $(shasum -a 256 "$OUT" | cut -d' ' -f1)"
 #                      → rejected，source=no usable signature（DMG 本身沒簽）。
 #   〔實測 2026-09-21〕`xattr -w com.apple.quarantine …` 再 `xattr -d` 之後，
 #                      `xattr -p` 回 "No such xattr" —— 第 3 條指令確實會把屬性拿掉。
-#   〔推論，沒有實測〕拿掉隔離屬性之後就打得開、右鍵→打開那條路在新版 macOS 上被收掉、
-#                      以及瀏覽器會掛上隔離屬性 —— 這三件事我沒有從瀏覽器下載這個 DMG
+#   〔文件說〕右鍵→打開那條路從 macOS 15 起被收掉，要改去系統設定：
+#                      https://developer.apple.com/news/?id=saqachfa
+#   〔推論，沒有實測〕拿掉隔離屬性之後就打得開、
+#                      以及瀏覽器會掛上隔離屬性 —— 這兩件事我沒有從瀏覽器下載這個 DMG
 #                      實際點兩下驗過。要驗就得真的上傳一份再下載回來。
 cat <<'EOF'
 
@@ -151,10 +153,10 @@ cat <<'EOF'
     所以下載的人第一次打開會被 Gatekeeper 擋下來。請把下面這段
     一起寫進 README / release note：
 
-    1. 把 QuotaMonster.app 拖進「應用程式」
-    2. 在 Finder 對它按右鍵 →「打開」→ 對話框再按一次「打開」
-       （新版 macOS 把這條路收得比較緊，對話框可能只剩「取消」。
-        那就改去「系統設定 → 隱私權與安全性」，往下捲會有一顆「仍要打開」）
+    1. 把 QuotaMonster.app 拖進「應用程式」，打開它，看到警告按「完成」
+       （不要按「丟到垃圾桶」）
+    2. 到「系統設定 → 隱私權與安全性」，往下捲，按「仍要打開」
+       （macOS 15 起不能再用右鍵 →「打開」；macOS 14 還可以）
     3. 還是不行就走終端機，把隔離屬性拿掉：
          xattr -d com.apple.quarantine /Applications/QuotaMonster.app
 

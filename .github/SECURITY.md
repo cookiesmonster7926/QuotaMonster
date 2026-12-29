@@ -486,8 +486,8 @@ bash scripts/install_statusline_tee.sh --uninstall --apply   # 還原
    名稱用 `security find-identity -v -p codesigning` 查）。
    ⚠️ 兩種都過不了公證 —— 差別在 ad-hoc 沒有穩定的簽章身分，
    〔推論，這份文件沒有量過〕重建之後通知授權可能要重新給一次。
-2. 用 release 的 DMG、或別人給你的 .app：第一次打開要用**右鍵 → 打開**，或到
-   系統設定 → 隱私權與安全性 → 「仍要打開」。
+2. 用 release 的 DMG、或別人給你的 .app：第一次打開會被擋，要到
+   系統設定 → 隱私權與安全性 → 「仍要打開」（macOS 15 起不能再用右鍵 → 打開）。
    ⚠️ 這個動作對任何 app 都是同一個動作，所以**只對你自己 build 或你真的信任來源的東西做**。
 
 ---
