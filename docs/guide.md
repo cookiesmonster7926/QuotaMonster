@@ -66,13 +66,13 @@
 >
 > 這不是「應該沒問題」的情況，是「一定會被擋」。你有兩個選擇：
 
-把 `QuotaMonster.app` 拖進「應用程式」之後，**擇一**：
+把 `QuotaMonster.app` 拖進「應用程式」、打開它，看到警告時按「完成」（**不要按「丟到垃圾桶」**）。然後**擇一**：
+
+- **A. 在系統設定裡放行**：「系統設定 → 隱私權與安全性」，往下捲到「安全性」，按「仍要打開」。
+  macOS 15 起[不能再用右鍵 →「打開」放行](https://developer.apple.com/news/?id=saqachfa)；macOS 14 還可以。
+- **B. 自己拿掉隔離屬性**：
 
 ```bash
-# A. 在 Finder 裡對著 app 按右鍵 →「打開」→ 再按一次「打開」
-#    （雙擊不會給你這個選項，一定要右鍵）
-
-# B. 自己拿掉隔離屬性
 xattr -d com.apple.quarantine /Applications/QuotaMonster.app
 ```
 
