@@ -279,3 +279,172 @@ struct RexStatusPreferenceTests {
         }
     }
 }
+
+/// 一格解不開不可以把整份帶走；整份解不開的，蓋掉之前先留一份。
+@Suite("偏好 — 壞掉的檔")
+struct DamagedPreferencesTests {
+
+    private func temp() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("qm-damaged-\(UUID().uuidString)")
+            .appendingPathComponent("preferences.json")
+    }
+
+    private func write(_ text: String, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    private func backup(of url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent("preferences.json.bad")
+    }
+
+    /// 每一格都有值、而且每一格都合法的一份舊檔。
+    static let full = """
+    {"accountNicknames":{".claude-acct-b":"Desk"},"alertSound":{"named":{"_0":"Demo-Chime"}},\
+    "chartStyle":"cumulative","checksForUpdates":false,"contextRed":85,"contextYellow":60,\
+    "machineNames":{"rex:h1":"WIN-DESKTOP"},"morningHour":9,"panelStyle":"simple","quotaCritical":0.1,"quotaTight":0.4,\
+    "readsRexStatus":false,"readsUsageReport":false,"shownMachines":{"rex:h1":true},\
+    "showsRemoteSessions":true,"projectGrouping":"folder","tokenUnit":"kmb","showsPanelUsage":false}
+    """
+
+    /// 欄位清單從型別反推：加了一格而 `full` 沒跟上，前提那一行會紅。
+    static let fields = Mirror(reflecting: Preferences()).children.compactMap(\.label)
+
+    private func object() throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: Data(Self.full.utf8)) as? [String: Any])
+    }
+
+    private func load(_ object: [String: Any]) throws -> Preferences? {
+        let url = temp()
+        let data = try JSONSerialization.data(withJSONObject: object)
+        try write(String(decoding: data, as: UTF8.self), to: url)
+        return Preferences.load(url)
+    }
+
+    private func kept(_ p: Preferences) -> Set<String> {
+        Set(Mirror(reflecting: p).children.compactMap { child in
+            Mirror(reflecting: child.value).children.isEmpty ? nil : child.label
+        })
+    }
+
+    @Test("舊檔（全部欄位合法）逐欄讀回原樣")
+    func oldFilesReadTheSame() throws {
+        var expected = Preferences(alertSound: .named("Demo-Chime"), morningHour: 9,
+                                   contextYellow: 60, contextRed: 85,
+                                   quotaCritical: 0.1, quotaTight: 0.4)
+        expected.chartStyle = .cumulative
+        expected.panelStyle = .simple
+        expected.readsUsageReport = false
+        expected.accountNicknames = [".claude-acct-b": "Desk"]
+        expected.checksForUpdates = false
+        expected.showsRemoteSessions = true
+        expected.readsRexStatus = false
+        expected.shownMachines = ["rex:h1": true]
+        expected.machineNames = ["rex:h1": "WIN-DESKTOP"]
+        expected.projectGrouping = .folder
+        expected.tokenUnit = .kmb
+        expected.showsPanelUsage = false
+        // 前提：上面每一格都填了。
+        #expect(kept(expected) == Set(Self.fields))
+        #expect(try load(object()) == expected)
+    }
+
+    @Test("用量的兩格：沒寫、或寫了認不得的值，都是預設值，檔案裡其他的照留")
+    func usageFieldsFallBackToTheDefaults() throws {
+        var none = try object()
+        none["tokenUnit"] = nil
+        none["projectGrouping"] = nil
+        var odd = try object()
+        odd["tokenUnit"] = "bytes"
+        odd["projectGrouping"] = "by-moon"
+        for object in [none, odd] {
+            let loaded = try #require(try load(object))
+            #expect(loaded.tokenUnit == nil && loaded.projectGrouping == nil)
+            #expect(loaded.tokenUnitChoice == .wanYi)
+            #expect(loaded.projectGroupingChoice == .repository)
+            #expect(loaded.readsUsageReport == false && loaded.morningHour == 9)
+        }
+        let set = try #require(try load(object()))
+        #expect(set.tokenUnitChoice == .kmb)
+        #expect(set.projectGroupingChoice == .folder)
+        #expect(Preferences().tokenUnit == nil && Preferences().projectGrouping == nil)
+    }
+
+    @Test("一格型別不對：只丟那一格，其他全部保住", arguments: fields)
+    func oneBadFieldKeepsTheRest(field: String) throws {
+        var bad = try object()
+        try #require(bad[field] != nil, "`full` 少了 \(field)")
+        bad[field] = [1, 2]
+        var without = try object()
+        without[field] = nil
+        // 勾選整格壞掉就不知道他取消過哪幾台：遠端一起當關，不連。
+        if field == "shownMachines" { without["showsRemoteSessions"] = false }
+
+        let loaded = try #require(try load(bad), "整份被丟掉了")
+        // 「解不開」＝「沒寫那一格」。
+        #expect(loaded == (try load(without)))
+        // 額度兩格是一組，少一格另一格本來就不收。
+        let gone = field.hasPrefix("quota") ? ["quotaCritical", "quotaTight"] : [field]
+        #expect(kept(loaded) == Set(Self.fields).subtracting(gone))
+    }
+
+    @Test("面板的用量段沒調過＝開；關掉讀得回來")
+    func panelUsageDefaultsToOn() throws {
+        var none = try object()
+        none["showsPanelUsage"] = nil
+        #expect(try #require(try load(none)).panelUsageOn)
+        #expect(try #require(try load(object())).panelUsageOn == false)
+        #expect(Preferences().showsPanelUsage == nil)
+    }
+
+    @Test("勾選壞一筆：那一筆當沒勾，取消過的照樣是取消")
+    func oneBadMachineKeepsTheOthersHidden() throws {
+        var bad = try object()
+        bad["shownMachines"] = ["herdr:m1": false, "rex:h1": true, "herdr:m2": "x"] as [String: Any]
+        let loaded = try #require(try load(bad))
+        #expect(loaded.shownMachines == ["herdr:m1": false, "rex:h1": true, "herdr:m2": false])
+        #expect(loaded.showsRemoteSessions == true)
+    }
+
+    @Test("認不得的列舉值（未來版本寫的）不會把關掉的連網開關打開")
+    func unknownEnumValueKeepsTheSwitches() throws {
+        var future = try object()
+        future["panelStyle"] = "hologram"
+        let loaded = try #require(try load(future))
+        #expect(loaded.panelStyle == nil)
+        #expect(loaded.readsUsageReport == false)
+        #expect(loaded.checksForUpdates == false)
+    }
+
+    @Test("整份不是 JSON 物件：讀是 nil；寫之前原檔改名留一份",
+          arguments: ["{ 不是 json", "[1,2]", "\"hello\"", "{\"morningHour\":9"])
+    func brokenFilesAreKeptAside(text: String) throws {
+        let url = temp()
+        try write(text, to: url)
+        #expect(Preferences.load(url) == nil)
+        #expect(Preferences.save(Preferences(morningHour: 7), to: url))
+        #expect(try String(contentsOf: backup(of: url), encoding: .utf8) == text)
+        #expect(Preferences.load(url)?.morningHour == 7)
+    }
+
+    @Test("已經有一份 .bad：蓋掉")
+    func theBackupIsOverwritten() throws {
+        let url = temp()
+        try write("新的壞檔", to: url)
+        try write("舊的備份", to: backup(of: url))
+        #expect(Preferences.save(Preferences(), to: url))
+        #expect(try String(contentsOf: backup(of: url), encoding: .utf8) == "新的壞檔")
+    }
+
+    @Test("好的檔、空檔、不存在：不留 .bad，也不動既有的那一份",
+          arguments: [Optional(DamagedPreferencesTests.full), "{}", "{\"panelStyle\":3}", "", nil])
+    func nothingToKeep(text: String?) throws {
+        let url = temp()
+        try write("舊的備份", to: backup(of: url))
+        if let text { try write(text, to: url) }
+        #expect(Preferences.save(Preferences(morningHour: 7), to: url))
+        #expect(try String(contentsOf: backup(of: url), encoding: .utf8) == "舊的備份")
+    }
+}

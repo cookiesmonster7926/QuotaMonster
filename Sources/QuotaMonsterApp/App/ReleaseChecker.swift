@@ -3,12 +3,12 @@ import QuotaMonsterCore
 
 /// 去 GitHub 問一次「有沒有新版」。
 ///
-/// ### ⚠️ 這是整個 app 裡**唯一**一個會連網的檔案
+/// ### ⚠️ 這是整個 app 裡**唯一**一個用網路 API 的檔案
 /// 在這之前 `grep -rn URLSession Sources/` 是零命中，而 README 與 SECURITY.md
 /// 都把那件事寫給使用者看、還附了讓他自己跑的 `grep`。所以：
 /// - 網路呼叫只能在這裡。任何第二個地方出現 `URLSession` 都是一個要被擋下來的 PR。
 /// - 使用者關掉 `checksForUpdates` 之後，這個檔案**一次都不會被呼叫**，
-///   那個承諾就仍然成立。
+///   那個承諾就仍然成立（指 app 自己的網路程式碼；`claude`、`rex`、herdr 子行程另有開關）。
 ///
 /// ### ⚠️ 它不在 3 秒的刷新迴圈裡
 /// `DataStore.refresh()` 每 3 秒跑一次，穩態 62.8 毫秒（規矩 47）。

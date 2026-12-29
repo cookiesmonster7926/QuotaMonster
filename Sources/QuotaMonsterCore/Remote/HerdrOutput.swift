@@ -150,16 +150,43 @@ public enum HerdrOutput {
         }
     }
 
-    /// 給人看的字串：剝掉控制字元（C0、DEL、C1）與頭尾空白，截到 `max` 個字。剝完是空的回 nil。
+    /// 給人看的字串：剝掉控制字元（C0、DEL、C1）、雙向控制與零寬字元、頭尾空白，截到 `max` 個字。
+    /// 剝完是空的回 nil。
     ///
-    /// 遠端的標題與機器名是**別人的機器**給的字串 —— 終端機的跳脫序列、換行都可能在裡面。
+    /// 遠端的標題與機器名是**別人的機器**給的字串 —— 終端機的跳脫序列、換行都可能在裡面；
+    /// 雙向控制能把名字反著畫，零寬字元能讓兩台看起來同名。
+    ///
+    /// ⚠️ U+200D 夾在兩個 emoji 之間時留著（👩‍💻 這種是靠它組起來的），其餘剝掉。
     public static func clean(_ s: String, max: Int) -> String? {
-        let kept = s.unicodeScalars.filter { u in
-            !(u.value < 0x20 || (0x7F...0x9F).contains(u.value))
+        let visible = Array(s.unicodeScalars.filter { !isStripped($0.value) })
+        var kept = String.UnicodeScalarView()
+        for (i, u) in visible.enumerated() {
+            if u == "\u{200D}" {
+                var before = i - 1
+                if before >= 0, visible[before] == "\u{FE0F}" { before -= 1 }   // ❤️‍🔥 中間那個變體選擇符
+                guard before >= 0, isEmoji(visible[before]),
+                      i + 1 < visible.count, isEmoji(visible[i + 1]) else { continue }
+            }
+            kept.append(u)
         }
-        let t = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespaces)
+        let t = String(kept).trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return nil }
         return t.count > max ? String(t.prefix(max)) : t
+    }
+
+    /// U+200D 不在這裡：它要看前後（見 `clean`）。
+    private static func isStripped(_ v: UInt32) -> Bool {
+        switch v {
+        case 0..<0x20, 0x7F...0x9F, 0x200B...0x200C, 0x200E...0x200F, 0x2028...0x202E, 0x2060...0x2069, 0xFEFF:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 數字、`#`、`*` 在 Unicode 裡也算 emoji（鍵帽的底字），這裡不算。
+    private static func isEmoji(_ u: Unicode.Scalar) -> Bool {
+        u.value >= 0x80 && u.properties.isEmoji
     }
 
     /// cwd 的最後一段。`/` 與 `\` 都認（遠端可能是 Windows）；結尾的分隔符不算。

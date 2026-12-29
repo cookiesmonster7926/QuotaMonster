@@ -36,6 +36,10 @@ enum TraceAlerts {
         var witness = ReadingWitness()
 
         var engine = NotificationEngine()
+        // 帳號與 app 同一支組法。沒有報表 —— 這支不執行 `claude`。
+        var accountResolver = SessionAccountResolver()
+        var accounts: [ClaudeAccount] = []
+        var accountsFoundAt = Date.distantPast
         var lastStatuses: [String: String] = [:]
         var lastPresenceLine = ""
         var tick = 0
@@ -53,9 +57,7 @@ enum TraceAlerts {
                 directory: StatusLineCacheReader.defaultDirectory(home: home), now: now)
             let claudeJSON = home.appendingPathComponent(".claude.json")
             let fromJSON = try? usageReader.read(claudeJSON, now: now, expectedAccount: nil)
-            let usage = UsageSourceSelector.pick(claudeJSON: fromJSON, statusLine: payloads,
-                                                 witnessed: witness.observe(payloads),
-                                                 now: now)?.snapshot
+            let witnessed = witness.observe(payloads)
 
             let raw = registry.read(directory: home.appendingPathComponent(".claude/sessions"))
             let sessions = SessionStateResolver().resolve(raw)
@@ -106,7 +108,17 @@ enum TraceAlerts {
                 lastPresenceLine = key
             }
 
-            engine.update(NotificationInput(sessions: sessions, trees: trees, usage: usage,
+            if now.timeIntervalSince(accountsFoundAt) >= UsageReportMonitor.discoveryInterval {
+                accounts = UsageReportMonitor.accounts(home: home)
+                accountsFoundAt = now
+            }
+            let board = DataStore.accountState(
+                accounts: accounts, sessions: sessions, origin: { _ in .unknown },
+                resolver: &accountResolver, statusLine: payloads, witnessed: witnessed,
+                claudeJSON: fromJSON, reports: UsageReportTracker(), nicknames: [:], now: now).board
+
+            engine.update(NotificationInput(sessions: sessions, trees: trees,
+                                            quotas: DataStore.quotaReadings(board),
                                             presence: presence),
                           now: now)
             for e in engine.flush(now: now) {
@@ -152,7 +164,7 @@ enum TraceAlerts {
                 + " · 跑了 \(b.runDuration.map(elapsed) ?? "?")"
                 + " · \(b.audibility)"
         case .quotaTier(let q):
-            return "T3 額度分級 \(q.from) → \(q.to)"
+            return "T3 額度分級 " + (q.account.map { "\($0) · " } ?? "") + "\(q.from) → \(q.to)"
         }
     }
 

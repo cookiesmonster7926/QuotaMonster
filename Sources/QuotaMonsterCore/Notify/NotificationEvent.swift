@@ -29,7 +29,8 @@ public enum NotificationEvent: Equatable, Sendable {
         case .batchDrained(let b):
             return "\(b.sessionId)|drained|\(b.workflowId)"
         case .quotaTier(let q):
-            return "-|quota|\(q.to)"
+            // 帶帳號：兩個帳號在去重窗裡掉到同一級是兩件事。
+            return "-|quota|" + (q.account.map { "\($0)|" } ?? "") + "\(q.to)"
         }
     }
 }
@@ -195,9 +196,14 @@ public struct BatchAlert: Equatable, Sendable {
 public struct QuotaTierAlert: Equatable, Sendable {
     public let from: QuotaTier
     public let to: QuotaTier
+    /// 哪一個帳號。nil ＝ 只有一個帳號。
+    ///
+    /// ⚠️ 不給預設值：漏接要是編譯錯誤。放名稱不放帳號 id —— 去重鍵會被 `--trace-alerts` 印出來。
+    public let account: String?
 
-    public init(from: QuotaTier, to: QuotaTier) {
+    public init(from: QuotaTier, to: QuotaTier, account: String?) {
         self.from = from
         self.to = to
+        self.account = account
     }
 }

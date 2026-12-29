@@ -90,11 +90,13 @@ struct DataStoreNeedsYouTests {
         defer { try? FileManager.default.removeItem(at: h) }
         let made = Made()
         let store = DataStore(home: h)
+        store.makeUsageReportMonitor = { _ in DataStoreAccountsTests.FakeReports() }   // 不執行 claude
         store.makeRexMonitor = { _ in
             let m = FakeMonitor()
             made.monitors.append(m)
             return m
         }
+        store.makeRexHostsMonitor = { RexHostsMonitor(home: $0, find: { _ in nil }) }   // 不執行 rex
         store.start()
         defer { store.stop() }
         let monitor = try #require(made.monitors.first)
@@ -109,6 +111,6 @@ struct DataStoreNeedsYouTests {
         #expect(sections(store).running.isEmpty)
         #expect(needLine(store) == "需要你決定：示範選項")
         #expect(StatusItemController.tooltip(store.glyph, store: store)
-            .contains("1 個回覆在等你看"))
+            .contains("1 個回覆在等你決定"))
     }
 }

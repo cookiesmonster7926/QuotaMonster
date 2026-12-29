@@ -65,6 +65,19 @@ public enum AlertSoundChoice: Equatable, Sendable, Codable {
     case silent
 }
 
+/// 門檻的 ± 鍵一次走到哪：那個方向的下一個 5 的倍數。
+///
+/// ⚠️ 用整數百分比算。拿比例值一路 ±0.05 會累出浮點誤差，按到後來連另一格都被夾動。
+/// 不在格線上的舊值（手改的、舊版存的）按一下就回到格線。
+public enum PercentStep {
+    public static let size = 5
+
+    public static func up(_ percent: Int) -> Int { (percent / size + 1) * size }
+
+    /// `percent` 要大於 0。
+    public static func down(_ percent: Int) -> Int { (percent - 1) / size * size }
+}
+
 /// 使用者直接調過的東西。**沒調過的欄位在磁碟上不存在。**
 ///
 /// ### 為什麼這個檔案存在（套 `NotifyState` 檔頭的三問）
@@ -133,19 +146,30 @@ public struct Preferences: Equatable, Sendable, Codable {
     /// 下拉面板畫哪一種版面。nil ＝ 沒調過，用 `PanelStyle.standard`。
     public var panelStyle: PanelStyle?
 
+    /// 要不要定時向 `claude` 要每個帳號的額度報表。nil ＝ 沒調過。
+    ///
+    /// ⚠️ **同一類：它決定 app 會不會連網**（`claude` 會去問 Anthropic）。
+    public var readsUsageReport: Bool?
+
+    /// 實際要不要問。**預設只定義在這裡**（規矩 2）：沒調過 ＝ 開。
+    public var usageReportOn: Bool { readsUsageReport ?? true }
+
+    /// 帳號的暱稱。鍵是 `AccountUsageName.key(configDir:)`，不用 uuid 或 email。
+    public var accountNicknames: [String: String]?
+
     /// 要不要每隔幾小時去 GitHub 問一次「有沒有新版」。
     ///
-    /// ⚠️ **這一格與其他五格不同：它決定 app 會不會連網。**
+    /// ⚠️ **這一格不是口味：它決定 app 自己的程式碼會不會連網。**
     /// 這個 app 在 0.3.0 之前完全沒有任何網路呼叫，而 README 與 SECURITY.md
     /// 都寫著這件事、還附了讓讀者自己驗證的 `grep`。所以它不是口味，是**性質**。
     ///
     /// 預設**開**，理由是「使用者永遠不知道有新版」本身就是一個問題，
     /// 而這個檢查送出去的東西只有一個 HTTP GET（沒有任何識別碼、沒有遙測）。
-    /// 但它必須關得掉，而且關掉之後 app 一個網路呼叫都不會發出 ——
+    /// 但它必須關得掉，而且關掉之後 app 自己的程式碼一個網路呼叫都不會發出 ——
     /// 那是 SECURITY.md 那個承諾在 0.3.0 之後唯一還能成立的形式。
     public var checksForUpdates: Bool?
 
-    /// 要不要問 herdr 遠端機器上的 session（面板的「遠端 REMOTE」那一區）。
+    /// 要不要問 herdr 遠端機器上的 session（併進面板的清單）。
     ///
     /// ⚠️ **與 `checksForUpdates` 同一類：它決定 app 會不會多啟動一個外部程式。**
     /// 打開之後 app 每台機器每 10 秒左右執行一次 herdr，herdr 再用使用者自己設好的 SSH 連到他自己的機器。
@@ -158,13 +182,23 @@ public struct Preferences: Equatable, Sendable, Codable {
 
     /// 要不要定時問本機的 Rex「每個 pane 裡的 Claude 在做什麼」。
     ///
-    /// ⚠️ **同一類：它決定 app 會不會多啟動一個外部程式**（`rex`，只讀，不連網）。
-    /// 與遠端那一格相反，**預設開**（nil ＝ 開）：讀回來的東西沒有離開這台機器，
-    /// 沒裝 Rex 的人一次都不會執行到。關掉之後 app 不再執行任何 `rex`。
+    /// ⚠️ **同一類：它決定 app 會不會多啟動一個外部程式**（`rex`，只讀；本機掃描不連網）。
+    /// 與遠端那一格相反，**預設開**（nil ＝ 開）：只開這一格的話，只問本機的 Rex；別台電腦要另外勾。
+    /// 沒裝 Rex 的人一次都不會執行到。關掉之後 app 不再執行任何 `rex`（勾過的電腦也一起停）。
     public var readsRexStatus: Bool?
 
     /// 實際要不要問 Rex。**預設只定義在這裡**（規矩 2）：沒調過 ＝ 開。
     public var rexStatusOn: Bool { readsRexStatus ?? true }
+
+    /// 「顯示哪幾台」：使用者明確勾過或取消過的那幾台（key 見 `MachineCatalog`，讀法見同一個檔的 extension）。
+    ///
+    /// nil／沒有那個 key ＝ 沒調過：這台顯示；其他機器只有「開過遠端、而且 herdr 看得到」的顯示
+    /// —— 那是加這一格之前就看得到的，不可以因為升級而默默消失。
+    public var shownMachines: [String: Bool]?
+
+    /// 勾或取消時那台叫什麼（key 同 `shownMachines`）。
+    /// ⚠️ **只拿來顯示**（清單裡沒有那台時），不參與任何判斷。
+    public var machineNames: [String: String]?
 
     public init(alertSound: AlertSoundChoice? = nil, morningHour: Int? = nil,
                 contextYellow: Int? = nil, contextRed: Int? = nil,
@@ -175,6 +209,48 @@ public struct Preferences: Equatable, Sendable, Codable {
         self.contextRed = contextRed
         self.quotaCritical = quotaCritical
         self.quotaTight = quotaTight
+    }
+
+    /// 一格一格解：解不開的那一格當沒調過，其他照留。
+    ///
+    /// ⚠️ 整份一起解的話，一個認不得的值（例如未來版本的 `panelStyle`）就讓使用者
+    /// 關掉的連網開關全部變回開。⚠️ 加欄位要在這裡加一行（`DamagedPreferencesTests` 守著）。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func field<T: Decodable>(_ key: CodingKeys) -> T? {
+            (try? c.decodeIfPresent(T.self, forKey: key)) ?? nil
+        }
+        alertSound = field(.alertSound)
+        morningHour = field(.morningHour)
+        contextYellow = field(.contextYellow)
+        contextRed = field(.contextRed)
+        quotaCritical = field(.quotaCritical)
+        quotaTight = field(.quotaTight)
+        chartStyle = field(.chartStyle)
+        panelStyle = field(.panelStyle)
+        readsUsageReport = field(.readsUsageReport)
+        accountNicknames = field(.accountNicknames)
+        checksForUpdates = field(.checksForUpdates)
+        showsRemoteSessions = field(.showsRemoteSessions)
+        readsRexStatus = field(.readsRexStatus)
+        // ⚠️ 這一格不可以整格當沒調過：herdr 的機器沒調過就是顯示，取消過的會重新被讀。
+        // 壞的那一筆當沒勾；整格壞掉就不知道他取消過誰，遠端一起當關。
+        let machines: [String: Lenient]? = field(.shownMachines)
+        shownMachines = machines?.mapValues { $0.value ?? false }
+        if machines == nil, c.contains(.shownMachines),
+           (try? c.decodeNil(forKey: .shownMachines)) != true { showsRemoteSessions = false }
+        machineNames = field(.machineNames)
+        tokenUnit = field(.tokenUnit)
+        projectGrouping = field(.projectGrouping)
+        showsPanelUsage = field(.showsPanelUsage)
+    }
+
+    /// 解不開就是 nil 的一個 Bool，不讓整張表跟著丟掉。
+    private struct Lenient: Decodable {
+        let value: Bool?
+        init(from decoder: Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(Bool.self)
+        }
     }
 
     public static let empty = Preferences()
@@ -189,8 +265,14 @@ public struct Preferences: Equatable, Sendable, Codable {
     /// 而一組互相矛盾的門檻比沒有設定更糟。
     public func sanitised() -> Preferences {
         var p = self
-        // chartStyle / panelStyle 不需要夾限：它們是列舉，解不出來的值在 decode 時就是 nil。
+        // chartStyle / panelStyle 不需要夾限：它們是列舉，解不出來的那一格在 `init(from:)` 就是 nil。
         p.morningHour = morningHour.map { min(max($0, 0), 23) }
+        // 空白的暱稱等於沒設；全部清掉就整格不寫。
+        let nicknames = accountNicknames?.compactMapValues { AccountUsageName.nickname($0) }
+        p.accountNicknames = nicknames?.isEmpty == false ? nicknames : nil
+        // 名字是別台機器給的字串，進檔前過一次。
+        let names = machineNames?.compactMapValues { HerdrOutput.clean($0, max: HerdrOutput.maxText) }
+        p.machineNames = names?.isEmpty == false ? names : nil
         let y = contextYellow.map { min(max($0, 1), 99) }
         let r = contextRed.map { min(max($0, 2), 100) }
         if let y, let r, y >= r {
@@ -222,7 +304,7 @@ public struct Preferences: Equatable, Sendable, Codable {
         home.appendingPathComponent(relativePath)
     }
 
-    /// 壞檔、空檔、不存在一律回 nil。**不丟錯。**
+    /// 整份不是 JSON 物件、空檔、不存在一律回 nil。**不丟錯。**
     public static func load(_ url: URL) -> Preferences? {
         guard let data = try? Data(contentsOf: url), !data.isEmpty,
               let p = try? JSONDecoder().decode(Preferences.self, from: data)
@@ -240,7 +322,57 @@ public struct Preferences: Equatable, Sendable, Codable {
         guard let data = try? e.encode(p.sanitised()) else { return false }
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        guard keepAsideIfUnreadable(url) else { return false }
         do { try data.write(to: url, options: .atomic) } catch { return false }
         return true
     }
+
+    /// 原檔整份不是 JSON 物件（手改壞了）的話，蓋掉之前改名成 `<檔名>.bad`，舊的那份蓋掉。
+    /// 空檔沒有東西可留，不動既有的 `.bad`。
+    ///
+    /// - Returns: false ＝ 該留但改名失敗，那就不要寫。
+    private static func keepAsideIfUnreadable(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty,
+              !((try? JSONSerialization.jsonObject(with: data)) is [String: Any])
+        else { return true }
+        // `rename` 會原子地蓋掉舊的那一份，而且不會遞迴刪掉同名的資料夾。
+        return rename(url.path, url.appendingPathExtension("bad").path) == 0
+    }
+
+    // ── 用量 ───────────────────────────────────────────────────
+    // 新欄位附加在這裡。解碼那幾行在 `init(from:)` 最後。
+
+    /// 數量用哪一套單位寫。nil ＝ 沒調過。
+    public var tokenUnit: TokenUnit?
+
+    /// 用量頁的專案怎麼分。nil ＝ 沒調過。
+    public var projectGrouping: ProjectGroupingMode?
+
+    /// 下拉面板要不要畫用量段。nil ＝ 沒調過。
+    public var showsPanelUsage: Bool?
+}
+
+/// 用量頁的「專案」是什麼。
+public enum ProjectGroupingMode: String, Equatable, Sendable, Codable, CaseIterable {
+    /// 同一個 git repo 的子資料夾與工作樹算一個（`ProjectResolver`）。
+    case repository
+    /// 每個工作目錄各算一個。
+    case folder
+
+    public static let standard: ProjectGroupingMode = .repository
+
+    public var label: String {
+        switch self {
+        case .repository: "依 repo"
+        case .folder: "依資料夾"
+        }
+    }
+}
+
+extension Preferences {
+    /// 實際用哪一套。**預設只定義在各自的 `standard`。**
+    public var tokenUnitChoice: TokenUnit { tokenUnit ?? .standard }
+    public var projectGroupingChoice: ProjectGroupingMode { projectGrouping ?? .standard }
+    /// 沒調過 ＝ 開。
+    public var panelUsageOn: Bool { showsPanelUsage ?? true }
 }

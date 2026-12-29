@@ -1,11 +1,92 @@
 import Foundation
 
+/// 一個帳號這一拍的額度讀數。門檻通知每個帳號各自一份狀態。
+public struct QuotaReading: Equatable, Sendable {
+    /// 狀態用它分開記。只活在記憶體裡，不印、不落地。
+    public let key: String
+    /// 通知要帶的帳號名。nil ＝ 只有一個帳號，不必講是誰。
+    public let accountName: String?
+    public let usage: UsageSnapshot?
+
+    public init(key: String, accountName: String?, usage: UsageSnapshot?) {
+        self.key = key
+        self.accountName = accountName
+        self.usage = usage
+    }
+}
+
+/// 同一個窗口（重置時間相同）裡看過的最高百分比。
+///
+/// 一個窗口裡用量只會增加，所以往回掉的一定是比較舊的讀數 —— 例如某個 session 關掉之後
+/// 退回上一次的報表。歷史把那一格記成不知道，門檻通知不把它再漲回來當成一次新的變差。
+/// ⚠️ 代價：伺服器真的在窗口中途把用量調低時，要到超過原本的最高值才看得出來。
+public struct WindowHighWater: Equatable, Sendable {
+    /// 兩個來源給同一個窗口的重置時間不會逐秒相同（報表帶小數、狀態列是整秒）〔推論〕。
+    public static let sameWindowTolerance: TimeInterval = 60
+
+    private var fiveHour: UsageWindow?
+    private var sevenDay: UsageWindow?
+
+    public init() {}
+
+    /// 歷史要記的那一份：比同一個窗口看過的最高值低的那一格拿掉（不知道）。
+    ///
+    /// - Returns: 沒有任何一格比看過的最高值高、也沒有新窗口開始時是 nil ——
+    ///   舊讀數不可以寫出一串只剩空格的點。
+    public func advanced(_ usage: UsageSnapshot) -> UsageSnapshot? {
+        var grew = false
+        func kept(_ new: UsageWindow?, _ mark: UsageWindow?) -> UsageWindow? {
+            guard let new else { return nil }
+            guard let mark, Self.sameWindow(new, mark) else { grew = true; return new }
+            if new.percent > mark.percent { grew = true }
+            return new.percent < mark.percent ? nil : new
+        }
+        let five = kept(usage.fiveHour, fiveHour)
+        let seven = kept(usage.sevenDay, sevenDay)
+        guard grew else { return nil }
+        return UsageSnapshot(fiveHour: five, sevenDay: seven, perModel: usage.perModel,
+                             freshness: usage.freshness, fetchedAt: usage.fetchedAt,
+                             hasNoFiveHourWindow: usage.hasNoFiveHourWindow)
+    }
+
+    public mutating func record(_ usage: UsageSnapshot) {
+        fiveHour = Self.merged(fiveHour, usage.fiveHour)
+        sevenDay = Self.merged(sevenDay, usage.sevenDay)
+    }
+
+    /// 每個窗口墊到看過的最高值；這筆缺了、但那個窗口還沒重置的也算上。
+    public func floored(_ usage: UsageSnapshot, now: Date) -> [Int] {
+        [(usage.fiveHour, fiveHour), (usage.sevenDay, sevenDay)].compactMap { new, mark in
+            guard let new else {
+                return mark.flatMap { ($0.resetsAt.map { $0 > now } ?? false) ? $0.percent : nil }
+            }
+            guard let mark, Self.sameWindow(new, mark) else { return new.percent }
+            return max(new.percent, mark.percent)
+        }
+    }
+
+    /// 沒有重置時間就分不出是不是同一個窗口。
+    private static func sameWindow(_ a: UsageWindow, _ b: UsageWindow) -> Bool {
+        guard let x = a.resetsAt, let y = b.resetsAt else { return false }
+        return abs(x.timeIntervalSince(y)) < sameWindowTolerance
+    }
+
+    private static func merged(_ mark: UsageWindow?, _ new: UsageWindow?) -> UsageWindow? {
+        guard let new else { return mark }
+        guard let mark else { return new }
+        // 沒有重置時間的讀數不可以把記著的窗口洗掉。
+        if new.resetsAt == nil, mark.resetsAt != nil { return mark }
+        return sameWindow(new, mark) && mark.percent > new.percent ? mark : new
+    }
+}
+
 /// 餵給引擎的一拍。做成 struct 而不是六個參數，之後多一個欄位才不會是每個
 /// 測試都要改的簽章變更。
 public struct NotificationInput: Equatable, Sendable {
     public let sessions: [LiveSession]
     public let trees: [String: AgentTree]
-    public let usage: UsageSnapshot?
+    /// 每個帳號一份，順序固定。
+    public let quotas: [QuotaReading]
     /// 這一拍「人在不在」。**原始三訊號，不是算好的 Bool** —— 判斷留在 Core
     /// 才測得到。見 `Presence`。
     public let presence: Presence
@@ -14,11 +95,19 @@ public struct NotificationInput: Equatable, Sendable {
     /// `TraceAlerts` 各一，五個單行測試 helper），而不給預設值買到的是：
     /// 漏接線時是編譯錯誤，不是一個沒有人會發現的行為決定。
     public init(sessions: [LiveSession], trees: [String: AgentTree],
-                usage: UsageSnapshot?, presence: Presence) {
+                quotas: [QuotaReading], presence: Presence) {
         self.sessions = sessions
         self.trees = trees
-        self.usage = usage
+        self.quotas = quotas
         self.presence = presence
+    }
+
+    /// 只有一個帳號時的寫法。app 走 `quotas:`。
+    public init(sessions: [LiveSession], trees: [String: AgentTree],
+                usage: UsageSnapshot?, presence: Presence) {
+        self.init(sessions: sessions, trees: trees,
+                  quotas: [QuotaReading(key: "", accountName: nil, usage: usage)],
+                  presence: presence)
     }
 }
 
@@ -66,7 +155,8 @@ public struct NotificationEngine: Equatable, Sendable {
 
     private var waits: [String: WaitState] = [:]
     private var batches: [String: BatchState] = [:]
-    private var lastTier: QuotaTier?
+    /// 帳號 → 它的額度狀態。帳號消失也不清：設定檔一時讀不到之後回來，不可以當成第一次。
+    private var quotas: [String: QuotaState] = [:]
     private var pending: [PendingEvent] = []
     /// 合併視窗的錨點 —— 第一則事件進到空的待發區時開始計時。
     ///
@@ -100,12 +190,25 @@ public struct NotificationEngine: Equatable, Sendable {
 
     /// 額度分級的邊界。T3 是在分級**變了的那一刻**發的，所以它跟著使用者調。
     ///
-    /// ⚠️ 走建構子注入而不是 `NotificationInput` —— 門檻不該有「哪一拍的值算數」
-    /// 這個問題（`lastPresence` 那一段的 ⚠️ 講的就是那個危險）。
-    private let quotaThresholds: QuotaThresholds
+    /// ⚠️ 走建構子與 `setQuotaThresholds` 而不是 `NotificationInput` —— 門檻不該有
+    /// 「哪一拍的值算數」這個問題（`lastPresence` 那一段的 ⚠️ 講的就是那個危險）。
+    private var quotaThresholds: QuotaThresholds
 
     public init(quotaThresholds: QuotaThresholds = .standard) {
         self.quotaThresholds = quotaThresholds
+    }
+
+    /// 使用者改了門檻（或啟動時把存著的接上）。
+    ///
+    /// ⚠️ 改門檻本身不發通知：每個帳號用新門檻重算最後看到的那個數字，當成新的底。
+    /// 不重算的話，下一拍同一個數字會被當成「剛剛變差」。
+    public mutating func setQuotaThresholds(_ thresholds: QuotaThresholds) {
+        quotaThresholds = thresholds
+        for (key, state) in quotas {
+            quotas[key]?.lastTier = state.lastUsed.map {
+                QuotaTier.forUsed(percent: $0, thresholds: thresholds)
+            }
+        }
     }
 
     // ── 內部狀態型別 ───────────────────────────────────────────
@@ -135,6 +238,13 @@ public struct NotificationEngine: Equatable, Sendable {
         var lastSeen: Date
         var missedTicks: Int
         var notified: Bool
+    }
+
+    struct QuotaState: Equatable, Sendable {
+        var lastTier: QuotaTier?
+        /// `lastTier` 是從哪個百分比算的。改門檻時拿它重算。
+        var lastUsed: Int?
+        var water = WindowHighWater()
     }
 
     struct PendingEvent: Equatable, Sendable {
@@ -203,7 +313,7 @@ public struct NotificationEngine: Equatable, Sendable {
         lastPresence = input.presence
         observeWaiting(input.sessions, now: now)
         observeBatches(input.trees, now: now)
-        observeQuota(input.usage, now: now)
+        for reading in input.quotas { observeQuota(reading, now: now) }
         return []
     }
 
@@ -532,23 +642,28 @@ public struct NotificationEngine: Equatable, Sendable {
 
     // ── T3 ────────────────────────────────────────────────────
 
-    private mutating func observeQuota(_ usage: UsageSnapshot?, now: Date) {
+    private mutating func observeQuota(_ reading: QuotaReading, now: Date) {
         // 過期或沒有讀數 → 什麼都不發，也**不要**把 lastTier 清掉。
         // 清掉的話，讀數回來的那一刻會被當成「第一次看到」而錯過真正的降級。
-        guard let usage, usage.freshness != .expired else { return }
+        guard let usage = reading.usage, usage.freshness != .expired else { return }
 
-        let remaining = [usage.fiveHour, usage.sevenDay]
-            .compactMap { $0.map { 1.0 - Double($0.percent) / 100.0 } }
-            .min()
-        guard let remaining else { return }
-        let tier = QuotaTier.forRemaining(remaining, thresholds: quotaThresholds)
+        var state = quotas[reading.key] ?? QuotaState()
+        // 墊到同一個窗口看過的最高值：舊讀數讓數字往回掉再上來，不可以算成一次新的變差。
+        let percents = state.water.floored(usage, now: now)
+        state.water.record(usage)
+        guard let used = percents.max() else { return }
+        let tier = QuotaTier.forUsed(percent: used, thresholds: quotaThresholds)
 
-        defer { lastTier = tier }
-        guard let previous = lastTier, previous != tier else { return }
+        let previous = state.lastTier
+        state.lastTier = tier
+        state.lastUsed = used
+        quotas[reading.key] = state
+        guard let previous, previous != tier else { return }
         // 變好不發 —— 好消息不需要打斷你。
         guard Self.severity(tier) > Self.severity(previous) else { return }
 
-        let event = NotificationEvent.quotaTier(QuotaTierAlert(from: previous, to: tier))
+        let event = NotificationEvent.quotaTier(QuotaTierAlert(from: previous, to: tier,
+                                                               account: reading.accountName))
         guard !pending.contains(where: { $0.event == event }) else { return }
         enqueue(event, now: now)
     }

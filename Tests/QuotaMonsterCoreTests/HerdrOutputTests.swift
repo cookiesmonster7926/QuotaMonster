@@ -114,6 +114,54 @@ struct HerdrOutputTests {
         #expect(HerdrOutput.clean(" \u{1b}\t ", max: 200) == nil)
     }
 
+    /// 比 scalar，不比 `String`：看不見的字元在不在要看得出來。
+    private func scalars(_ s: String) -> [UInt32]? {
+        HerdrOutput.clean(s, max: 200)?.unicodeScalars.map(\.value)
+    }
+
+    @Test("雙向控制與零寬字元一併剝掉")
+    func cleanStripsInvisibles() {
+        let ranges: [ClosedRange<UInt32>] = [0x200B...0x200F, 0x2028...0x202E, 0x2060...0x2069, 0xFEFF...0xFEFF]
+        for range in ranges {
+            for value in range {
+                let u = String(UnicodeScalar(value)!)
+                #expect(scalars("a\(u)b") == [97, 98], "U+\(String(value, radix: 16))")
+                #expect(scalars("\(u)a\(u)") == [97], "U+\(String(value, radix: 16))")
+            }
+        }
+        #expect(scalars("\u{202E}\u{200B}\u{FEFF}") == nil)
+        // 範圍外的鄰居不動
+        for value: UInt32 in [0x200A, 0x2010, 0x2027, 0x202F, 0x205F, 0x206A] {
+            #expect(scalars("a\(String(UnicodeScalar(value)!))b")?.count == 3, "U+\(String(value, radix: 16))")
+        }
+    }
+
+    @Test("U+200D 夾在兩個 emoji 之間時留著（組合的 emoji 不可以拆開）")
+    func cleanKeepsEmojiSequences() {
+        for emoji in ["👨\u{200D}👩\u{200D}👧", "🏳\u{FE0F}\u{200D}🌈", "👩\u{1F3FD}\u{200D}💻",
+                      "❤\u{FE0F}\u{200D}🔥", "🏴\u{200D}☠\u{FE0F}", "🧑\u{200D}⚕\u{FE0F}"] {
+            #expect(scalars("a \(emoji) b") == "a \(emoji) b".unicodeScalars.map(\.value), "\(emoji)")
+        }
+    }
+
+    @Test("其他位置的 U+200D 剝掉：頭尾、只有一邊是 emoji、數字之間、連兩個")
+    func cleanStripsStrayJoiners() {
+        func expect(_ input: String, _ output: String) {
+            #expect(scalars(input) == output.unicodeScalars.map(\.value), "\(input.debugDescription)")
+        }
+        expect("\u{200D}😀", "😀")
+        expect("😀\u{200D}", "😀")
+        expect("😀\u{200D}a", "😀a")
+        expect("a\u{200D}😀", "a😀")
+        expect("1\u{200D}2", "12")
+        expect("#\u{200D}*", "#*")
+        expect("中\u{200D}文", "中文")
+        expect("\u{FE0F}\u{200D}😀", "\u{FE0F}😀")
+        expect("😀\u{200D}\u{200D}😀", "😀😀")
+        // 中間墊一個別的零寬字元：那個剝掉之後仍是兩個 emoji 相鄰
+        expect("👨\u{200B}\u{200D}👩", "👨\u{200D}👩")
+    }
+
     @Test("專案名：cwd 的最後一段，/ 與 \\ 都認；結尾的分隔符不算；根目錄回 nil")
     func project() {
         #expect(HerdrOutput.project(cwd: "/home/u/proj/") == "proj")

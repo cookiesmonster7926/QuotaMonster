@@ -33,33 +33,55 @@ final class AlertPanelController {
     static let fadeDuration: TimeInterval = 0.25
 
     private var panel: NSPanel?
-    private var hosting: FirstMouseHostingView<AlertView>?
+    private(set) var hosting: FirstMouseHostingView<AlertView>?
     private var dismissTimer: Timer?
     private var tickTimer: Timer?
-    private var content: AlertContent?
+    private(set) var content: AlertContent?
     private var tracking: AlertTrackingProxy?
-    /// 每次 show() 加一。淡出的 completion 靠它確認自己關的是同一扇窗。
-    private var showGeneration = 0
+    /// 每次 show() 與立即拆掉加一。淡出的 completion 靠它確認自己關的是同一扇窗。
+    private(set) var showGeneration = 0
     private let anchor: () -> NSRect?
-    private let onJump: (WaitingSession) -> Void
+    private let onJump: (WaitingSession) -> Bool
 
-    /// - Parameter anchor: 選單列圖示在螢幕座標裡的位置。拿不到就置中。
-    init(anchor: @escaping () -> NSRect?, onJump: @escaping (WaitingSession) -> Void) {
+    /// - Parameters:
+    ///   - anchor: 選單列圖示在螢幕座標裡的位置。拿不到就置中。
+    ///   - onJump: 回傳有沒有叫到任何 app。
+    init(anchor: @escaping () -> NSRect?, onJump: @escaping (WaitingSession) -> Bool) {
         self.anchor = anchor
         self.onJump = onJump
     }
 
     // ── 顯示 ───────────────────────────────────────────────────
 
-    func show(_ content: AlertContent) {
+    /// 按了「跳過去」。叫不到任何 app 就留著卡片、多寫一行原因。
+    func jump(_ session: WaitingSession) {
+        guard !onJump(session) else { return dismissImmediately() }
+        content?.jumpFailed = true
+        guard let panel else { return }
+        render()
+        fit(panel)
+    }
+
+    /// 建好、排好版、擺好位置，但不放上螢幕。
+    @discardableResult
+    func prepare(_ content: AlertContent) -> NSPanel {
         showGeneration += 1
         self.content = content
         let panel = self.panel ?? makePanel()
         self.panel = panel
 
         render()
+        fit(panel)
+        return panel
+    }
+
+    private func fit(_ panel: NSPanel) {
         panel.setContentSize(panel.contentView?.fittingSize ?? NSSize(width: 320, height: 123))
         position(panel)
+    }
+
+    func show(_ content: AlertContent) {
+        let panel = prepare(content)
 
         // ⚠️ **用零秒動畫覆蓋掉正在跑的淡出，不能只寫 `alphaValue = 1`。**
         // 直接指派不會取消已經在飛的那個隱式動畫，它會繼續把 alpha 拉到 0 ——
@@ -168,10 +190,7 @@ final class AlertPanelController {
     private func render() {
         guard let content, let panel else { return }
         let view = AlertView(content: content,
-                             onJump: { [weak self] s in
-                                 self?.onJump(s)
-                                 self?.dismissImmediately()
-                             },
+                             onJump: { [weak self] s in self?.jump(s) },
                              onDismiss: { [weak self] in self?.dismiss() })
         if let hosting {
             hosting.rootView = view
@@ -223,8 +242,7 @@ final class AlertPanelController {
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, var c = self.content else { return }
-                c = AlertContent(primary: c.primary, others: c.others,
-                                 coalesced: c.coalesced, context: c.context, now: Date())
+                c.now = Date()
                 self.content = c
                 self.render()
             }

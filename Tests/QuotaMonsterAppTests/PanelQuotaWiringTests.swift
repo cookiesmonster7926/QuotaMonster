@@ -75,7 +75,8 @@ struct PanelQuotaWiringTests {
     /// 整張比的話，讀數寫死兩格也看得出「不一樣」。標記佔 16 + 132 pt，欄距 16pt。
     func readouts(_ usage: UsageSnapshot) throws -> Data {
         let body = SimplePanelBody(store: store(usage, style: .simple), onDark: true,
-                                   counts: PanelSections([]))
+                                   counts: PanelSections([]), listState: PanelListState(),
+                                   select: { _ in })
             .frame(width: 380, height: 260, alignment: .top)
         return try pixels(body, crop: CGRect(x: 164, y: 0, width: 216, height: 180))
     }
@@ -175,7 +176,8 @@ struct PanelQuotaWiringTests {
         let outlook = try #require(store.fiveHourOutlook)
         // 投射的分母停在量到那個百分比的時刻：窗口 t-3h 開始、讀數在 t-25 分。
         // 接成 `lastRefresh` 的話這裡是整整 3 小時。
-        #expect(abs(outlook.projection.elapsed - TimeInterval(3 * 3600 - 25 * 60)) < 5)
+        let expected: TimeInterval = 9300  // 3 小時減 25 分
+        #expect(abs(outlook.projection.elapsed - expected) < 5)
         guard case .refused(.staleTail(let staleness)) = outlook.burn else {
             Issue.record("應該是 staleTail，實際是 \(outlook.burn)")
             return

@@ -24,7 +24,7 @@ final class RexMonitor: RexPolling {
 
     /// 找執行檔與掃一次。測試換成替身 —— 才不會真的執行 `rex`。
     typealias Find = @Sendable (URL) -> URL?
-    typealias Scan = @Sendable (URL, URL, RunningProcesses) -> RexScanOutcome
+    typealias Scan = @Sendable (URL, URL, ProcessHandle) -> RexScanOutcome
 
     private let home: URL
     private let interval: TimeInterval
@@ -49,24 +49,26 @@ final class RexMonitor: RexPolling {
     func start() {
         guard timer == nil else { return }
         Self.sweepScratch(home: home, olderThan: 60)
-        poll()
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
         // .common：選單追蹤（面板開著）時也要走。
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        poll()
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
-        running.terminateAll()
+        running.cancelAll()
         schedule = RexSchedule()
         generation += 1
     }
 
-    private func poll() {
+    func poll() {
+        // `timer` nil：`stop()` 之後才輪到的那一拍。
+        guard timer != nil else { return }
         let home = home
         switch schedule.next(now: Date(), find: { find(home) }) {
         case .busy:
@@ -77,8 +79,10 @@ final class RexMonitor: RexPolling {
             let gen = generation
             let running = running
             let scanOnce = scanOnce
+            let handle = running.begin()
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                let outcome = scanOnce(exe, home, running)
+                let outcome = scanOnce(exe, home, handle)
+                running.end(handle)
                 Task { @MainActor in
                     guard let self, gen == self.generation else { return }
                     self.schedule.finished()
@@ -95,7 +99,7 @@ final class RexMonitor: RexPolling {
     ///   - keepStderr: 只有 `--probe-rex` 打開（它印 stderr 的長度，不印內容）。
     ///   - observe: 解讀之前看一眼原始的執行結果（exit code、bytes 數）。
     nonisolated static func scan(_ exe: URL, home: URL,
-                                 running: RunningProcesses? = nil,
+                                 running: ProcessHandle? = nil,
                                  keepStderr: Bool = false,
                                  observe: (HerdrRun) -> Void = { _ in }) -> RexScanOutcome {
         let run = runBlocking(exe, RexCommand.scanArguments, home: home, running: running,
@@ -137,7 +141,7 @@ final class RexMonitor: RexPolling {
     /// `keepStderr` 時寫進同一個暫存資料夾（一起刪）。
     nonisolated static func runBlocking(_ exe: URL, _ args: [String], home: URL,
                                         environment: [String: String] = ProcessInfo.processInfo.environment,
-                                        running: RunningProcesses? = nil,
+                                        running: ProcessHandle? = nil,
                                         keepStderr: Bool = false,
                                         timeout: TimeInterval) -> HerdrRun {
         let launchFailed = HerdrRun(exitCode: nil, stdout: Data(), stderr: Data(),
@@ -170,9 +174,11 @@ final class RexMonitor: RexPolling {
         p.standardError = err
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
+        // 派出來到這裡之間被取消：不啟動。
+        if running?.isCancelled == true { return launchFailed }
         do { try p.run() } catch { return launchFailed }
-        running?.add(p)
-        defer { running?.remove(p) }
+        running?.attach(p)
+        defer { running?.detach() }
         var timedOut = false
         if done.wait(timeout: .now() + timeout) == .timedOut {
             timedOut = true

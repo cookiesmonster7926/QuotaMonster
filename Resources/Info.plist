@@ -9,12 +9,19 @@
     <key>CFBundleDisplayName</key>           <string>QuotaMonster</string>
     <key>CFBundleExecutable</key>            <string>QuotaMonsterApp</string>
     <key>CFBundlePackageType</key>           <string>APPL</string>
-    <key>CFBundleShortVersionString</key>    <string>0.4.0</string>
-    <key>CFBundleVersion</key>               <string>4</string>
+    <key>CFBundleShortVersionString</key>    <string>0.5.0</string>
+    <key>CFBundleVersion</key>               <string>5</string>
     <key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
     <key>LSMinimumSystemVersion</key>        <string>14.0</string>
     <!-- menu bar only：不出現在 Dock，也不出現在 Cmd-Tab -->
     <key>LSUIElement</key>                   <true/>
+    <!-- 配置器放掉大區塊之後會留著當快取，照樣算在這個 app 的記憶體上。
+         〔實測，真資料離屏〕關掉之後：主視窗關上 30 秒後 41–85 MB → 34–40 MB，
+         每拍 refresh() 的耗時沒有差別。從終端機直接跑執行檔不會套用。 -->
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MallocLargeCache</key>          <string>0</string>
+    </dict>
     <!-- app icon。⚠️ CFBundleIconFile 指的是 Contents/Resources/ 底下的檔名
          （副檔名可省）。**不要**加 CFBundleIconName —— 那個鍵指的是 asset
          catalog 裡的 entry，而這個 bundle 沒有 Assets.car，設了會指向不存在的東西。

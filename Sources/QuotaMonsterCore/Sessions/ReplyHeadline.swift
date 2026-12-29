@@ -46,6 +46,7 @@ public struct ReplyHeadline: Equatable, Sendable {
         }
         messageId = id
         headline = TurnHeadline.parse(text)
+        headline?.messageId = id
         // 〔實測，唯讀掃最近 60 份 transcript、499 則含文字的訊息〕同一則訊息的
         // 各行 `stop_reason` 一致（tool_use 295、end_turn 204），所以看這一行就夠。
         if message["stop_reason"] as? String == "end_turn" { headline?.turn = .ended }

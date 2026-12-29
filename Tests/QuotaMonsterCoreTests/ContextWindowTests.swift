@@ -85,7 +85,8 @@ struct ContextWindowTests {
     @Test("token 0 或負數是「沒有讀數」，不是零")
     func zeroTokens() {
         for t in [0, -5] {
-            let g = gauge(0, tokens: t)
+            let g = gauge(1, tokens: t)
+            #expect(g != nil)
             #expect(g?.usedTokens == nil)
             #expect(g?.tokenLabel == nil)
             #expect(g?.isPastCostLine == nil)

@@ -34,6 +34,12 @@ echo "▸ assembling bundle"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp "$BUILD" "$STAGE/Contents/MacOS/$BIN_NAME"
+# 除錯資訊裡有建置者的家目錄路徑，不可以跟著下載檔出去。要在簽章之前做。
+strip -S "$STAGE/Contents/MacOS/$BIN_NAME" 2>/dev/null
+if LC_ALL=C grep -a -F -c -- "$HOME/" "$STAGE/Contents/MacOS/$BIN_NAME" >/dev/null; then
+  echo "✗ 執行檔裡還有家目錄路徑" >&2
+  exit 1
+fi
 cp "$ROOT/Resources/Info.plist" "$STAGE/Contents/Info.plist"
 
 # ── app icon ─────────────────────────────────────────────────────

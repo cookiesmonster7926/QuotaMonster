@@ -7,14 +7,15 @@ import Foundation
 /// 尤其是「叫一個已經裝好 tee 的人再去裝一次」這種謊。
 /// 放在這裡，「tee 有在寫就不准說沒裝」是一個 `#expect`，不是一句承諾。
 ///
-/// ### ⚠️ `~/.claude.json` 這個來源已經死了
-/// 〔實測 2026-09-21，單一機器〕那個檔案還在被 Claude Code 持續重寫
-/// （mtime 是當下），但 `cachedUsageUtilization.fetchedAtMs` **凍在 3.9 天前**。
-/// repo 舊文件寫「實測可以整整 16 小時不更新」—— 現在是根本不再更新。
-/// 把 statusline 快取目錄移開實跑 `--dump`：兩個窗口都變成「沒有讀數」。
+/// ### ⚠️ `~/.claude.json` 不會自己更新
+/// 〔實測，單一機器〕那個檔案一直被 Claude Code 重寫（mtime 是當下），但
+/// `cachedUsageUtilization.fetchedAtMs` 可以凍好幾天，整個欄位也可以不在。
+/// 執行過 `/usage` 之後它又出現，`fetchedAtMs` 就是執行的時間 ——
+/// 〔推論，時間吻合〕是 `/usage` 寫的。
 ///
-/// 後果：**沒有 statusline tee 就完全沒有額度數字**，所以文案不可以把 tee
-/// 講成「可選的加強」。它是唯一的來源。
+/// 後果：不能指望它。現在的來源是兩個：每個帳號的額度報表
+/// （偏好可關）與 statusline tee。文案不可以把 tee 講成「可選的加強」，
+/// 也不可以說它是唯一的來源。
 ///
 /// ### 為什麼拆成兩個函式
 /// 角落那行註腳右對齊、10pt，塞得下的預算很小（見 `OutlookCaption` 檔頭那段
@@ -58,8 +59,12 @@ public enum UsageSourceCaption {
 
     /// 額度欄位底下的空狀態提示。**只有在使用者真的該動手時才回非 nil。**
     ///
-    /// 「該動手」＝沒有任何活的讀數，而且快取目錄裡一個 payload 都沒有。
+    /// 「該動手」＝快取目錄裡一個 payload 都沒有，而且沒有東西可看：
+    /// 額度報表開著時是「一個數字都沒有」（報表舊了會自己再問，不是安裝問題）；
+    /// 關著時是「沒有任何活的讀數」。
     /// 只要 tee 有在寫，就一律回 nil —— 那時候問題不在安裝，叫他重裝只會更糟。
+    /// - Parameter usageReportOn: 偏好裡「每個帳號的額度報表」。
+    /// - Parameter hasRowReading: 任何帳號的任何一列有數字（分模型列不在 `usage` 裡）。
     /// - Parameter installCommand: 要印給使用者照做的那一行。
     ///
     ///   ⚠️ **由呼叫端給，Core 不可以自己編。**〔code review 2026-09-22〕
@@ -71,11 +76,13 @@ public enum UsageSourceCaption {
     ///   Core 不知道 bundle 是什麼，所以那個字串只能從外面進來。
     public static func setupHint(usage: UsageSnapshot?, source: UsageSource?,
                                  statusLinePayloadCount: Int,
-                                 installCommand: String) -> String? {
+                                 installCommand: String,
+                                 usageReportOn: Bool, hasRowReading: Bool) -> String? {
         guard statusLinePayloadCount == 0 else { return nil }
+        if usageReportOn, usage != nil || hasRowReading { return nil }
         let hasLiveReading = usage != nil && usage?.freshness != .expired
         guard !hasLiveReading else { return nil }
-        return "額度數字的唯一來源是 statusline tee（~/.claude.json 已經不再更新）。"
-             + "安裝：\(installCommand)"
+        return "額度數字有兩個來源：偏好裡的「每個帳號的額度報表」與 statusline tee"
+             + "。安裝 tee：\(installCommand)"
     }
 }

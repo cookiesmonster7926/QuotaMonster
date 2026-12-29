@@ -127,6 +127,21 @@ struct SessionOriginTrackerTests {
         tracker.placements(for: [live(90001)], gather: blind)["s90001"]
     }
 
+    @Test("跳不過去的：鏈上沒有 app 也不是 Rex；離開清單就忘掉")
+    func unreachable() {
+        var t = SessionOriginTracker()
+        #expect(t.unreachable == [])
+        let chains: [Int32: (RexHosting, Bool)] = [
+            1: (.herdr, false), 2: (.herdr, true), 3: (.rex, false), 4: (.other, false), 5: (.other, true)]
+        let gather: (ClaudeSession) -> HostEvidence = {
+            HostEvidence(entrypoint: "cli", hosting: chains[$0.pid]!.0, hasOwningApp: chains[$0.pid]!.1)
+        }
+        _ = t.placements(for: (1...5).map { live($0) }, gather: gather)
+        #expect(t.unreachable == [1, 4])
+        _ = t.placements(for: [live(4)], gather: gather)
+        #expect(t.unreachable == [4])
+    }
+
     @Test("掃到了 → Rex，帶 pane 的狀態與三個 id，不是舊資料")
     func matched() {
         var t = SessionOriginTracker()

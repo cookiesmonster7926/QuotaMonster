@@ -26,9 +26,10 @@ struct RexMonitorPollTests {
             .appendingPathComponent("qm-rexpoll-\(UUID().uuidString)")
     }
 
-    private func waitUntil(_ limit: TimeInterval = 20, _ done: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(limit)
-        while !done() && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    /// 上限見 `Patience`。
+    private func waitUntil(_ limit: TimeInterval = 60,_ done: () -> Bool) async throws {
+        var patience = Patience(limit)
+        while !done() && patience.left() { try await Task.sleep(for: .milliseconds(10)) }
     }
 
     private func monitor(_ home: URL, scans: Counter) -> RexMonitor {
@@ -68,7 +69,7 @@ struct RexMonitorPollTests {
         let got = Box()
         let m = RexMonitor(home: h, find: { _ in Self.fakeExe }, scan: { _, _, _ in
             entered.bump()
-            _ = release.wait(timeout: .now() + 30)
+            _ = release.wait(timeout: gateLimit())
             returned.bump()
             return .missed(.timedOut)
         })
@@ -99,6 +100,8 @@ struct RexMonitorPollTests {
         let m = monitor(h, scans: scans)
         let store = DataStore(home: h)
         store.makeRexMonitor = { _ in m }
+        store.makeRexHostsMonitor = { RexHostsMonitor(home: $0, find: { _ in nil }) }   // 不執行 rex
+        store.makeUsageReportMonitor = { _ in DataStoreAccountsTests.FakeReports() }   // 不執行 claude
         store.start()
         defer { store.stop(); m.stop() }
         try await waitUntil { scans.value >= 2 }

@@ -109,7 +109,7 @@ struct DataStorePanelRowTests {
         #expect(item.context?.contextUsedPercent == 42)
         #expect(item.shape.hasContextLine)
         #expect(section().isEmpty)
-        let needsYou = PanelSections(store.sessionListItems.map(\.summary)).needsYou
-        #expect(needsYou.map(\.id).contains(Self.idle))
+        let look = PanelSections(store.sessionListItems.map(\.summary)).look
+        #expect(look.map(\.id).contains(Self.idle))
     }
 }

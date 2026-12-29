@@ -11,17 +11,47 @@ import Foundation
 ///    註冊新的 pid。依 sessionId 去重，保留 `startedAt` 最新的那筆。
 public struct SessionRegistryReader: Sendable {
 
-    public init() {}
+    /// app 自己問額度時，`claude` 的工作目錄。
+    private let ownWorkingDirectory: URL
+
+    /// - Parameter home: app 的家目錄，用來認出它自己問額度的那個 session。
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        ownWorkingDirectory = UsageReportCommand.workingDirectory(home: home)
+    }
+
+    /// 註冊表讀到的一次。
+    public struct Snapshot: Sendable {
+        public let sessions: [ClaudeSession]
+        /// 這一次讀到空檔或解不開的檔（檔名是 pid）—— 那幾個行程還在不在是「不知道」。
+        public let unreadable: Set<Int32>
+    }
 
     public func read(directory: URL) -> [ClaudeSession] {
+        snapshot(directory: directory)?.sessions ?? []
+    }
+
+    /// nil ＝ 目錄列不出來（不知道），跟「讀到了、裡面沒有」不同。
+    public func snapshot(directory: URL) -> Snapshot? {
         let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return [] }
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return nil }
 
-        let parsed = names
-            .filter { $0.hasSuffix(".json") }
-            .compactMap { Self.parse(directory.appendingPathComponent($0)) }
+        // 〔實測，Claude Code 2.1.358〕`claude -p /usage` 執行的幾秒間也在註冊表裡登記自己。
+        // ⚠️ 只認工作目錄：它的 `entrypoint`（`sdk-cli`）與使用者自己跑的 `claude -p` 一樣。
+        let own = ownWorkingDirectory.resolvingSymlinksInPath().path
+        var parsed: [ClaudeSession] = []
+        var unreadable: Set<Int32> = []
+        for name in names where name.hasSuffix(".json") {
+            if let session = Self.parse(directory.appendingPathComponent(name)) {
+                parsed.append(session)
+            } else if let pid = Int32(name.dropLast(5)) {
+                unreadable.insert(pid)
+            }
+        }
+        let others = parsed.filter {
+            URL(fileURLWithPath: $0.cwd).resolvingSymlinksInPath().path != own
+        }
 
-        return Self.deduplicated(parsed)
+        return Snapshot(sessions: Self.deduplicated(others), unreadable: unreadable)
     }
 
     /// 一個 session 同時有兩筆記錄時，Claude Code 自己的作法是保留最晚啟動的那筆。

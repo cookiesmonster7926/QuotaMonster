@@ -18,14 +18,25 @@ struct SessionRow: View {
     /// 回覆第一行的標記。nil ＝ 不知道。
     var headline: TurnHeadline? = nil
     var origin: SessionOrigin = .unknown
+    /// 帳號短標。nil ＝ 只有一個帳號，或判不出來 —— 不畫。
+    var account: String? = nil
+    /// 電腦短標。nil ＝ 清單上只有一台 —— 不畫。
+    var machine: String? = nil
+    /// 工單進度。nil ＝ 那一行不畫。高度估算看的是同一個值（`SessionListItem.shape`）。
+    var tickets: RowTicketProgress? = nil
     /// ⚠️ 從外面注入，**不在這裡呼叫 `Date()`** —— 同一次繪製裡的所有時間
     /// 要來自同一個時刻，否則鮮度線與「N 分前完成」會各自對著不同的現在。
     let now: Date
     /// context 壓力的兩個門檻。預設值與偏好的解析都在 Core 的 `ContextThresholds`，
     /// 由 `DataStore.contextThresholds` 解析一次傳進來。
     let contextThresholds: ContextThresholds
+    /// 圖釘與「先放著」。
+    let pinning: RowPinning
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.forcedHoverRow) private var forcedHover
+    @Environment(\.omitsRowPins) private var omitsPin
+    @State private var hovering = false
 
     /// header 那一行的高度。⚠️ **釘死它**，因為面板高度是**同步估算**的
     /// （`PanelListLayout`；量的要等下一輪 runloop，第一次展開會縮一半）——
@@ -39,13 +50,20 @@ struct SessionRow: View {
             if let line = PanelCaption.needLine(session: session, finish: finish,
                                                 headline: headline,
                                                 stalledAgents: tree?.runningAgentCount ?? 0) {
-                Text(line)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(height: PanelListLayout.needLineHeight)
+                HStack(spacing: 6) {
+                    Text(line)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .lineLimit(1).truncationMode(.tail)
+                    if let summary = pinning.setAside {
+                        Spacer(minLength: 0)
+                        SetAsideButton(title: title) { pinning.act(.setAside(summary)) }
+                    }
+                }
+                .frame(height: PanelListLayout.needLineHeight)
             }
             contextRow
+            if let tickets { ticketRow(tickets) }
             if let tree {
                 // 只顯示還在跑的。已完成的 workflow 收合成一行 ——
                 // 八個 10/10 的綠色 pip 沒有告訴你任何需要知道的事，
@@ -107,6 +125,10 @@ struct SessionRow: View {
         }
         .padding(9)
         .background(RoundedRectangle(cornerRadius: 7).fill(.quaternary.opacity(0.35)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .modifier(RowJumpArea(pid: session.session.pid, rowID: session.session.sessionId,
+                              corner: 7))
     }
 
     private var header: some View {
@@ -115,13 +137,13 @@ struct SessionRow: View {
             // 一輪講完的那一刻整列的名字會往右跳一下。
             ZStack {
                 switch status {
-                case .finished:
+                case .finished where !awaitsDecision:
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(SignalPalette.color(glow, onDark: scheme == .dark))
-                case .busy, .idle:
+                case .finished, .busy, .idle:
                     Circle()
-                        .fill(session.needsHuman ? Color.orange
+                        .fill(session.needsHuman || awaitsDecision ? Color.orange
                               : status == .busy ? Color.accentColor
                                                 : Color.secondary.opacity(0.5))
                         .frame(width: 6, height: 6)
@@ -134,15 +156,16 @@ struct SessionRow: View {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1).truncationMode(.tail).layoutPriority(2)
-            Text(session.project)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle).layoutPriority(0)
+            RowProject(name: session.project, size: 10, droppable: account != nil || machine != nil)
             OriginBadge(origin: origin)
+            if let machine { MachineBadge(name: machine) }
+            if let account { AccountBadge(name: account) }
             Spacer(minLength: 4)
             // 狀態與時間永遠不被擠掉 —— 它們比完整路徑重要。
             HStack(spacing: 6) {
-                if case .finished(let finish) = status {
+                if awaitsDecision {
+                    badge(PanelCaption.needsYou, AnyShapeStyle(.orange))
+                } else if case .finished(let finish) = status {
                     Text(FinishCaption.label(finishedAt: finish.finishedAt, now: now))
                         .font(.system(size: 10))
                         .foregroundStyle(SignalPalette.color(glow, onDark: scheme == .dark))
@@ -150,36 +173,59 @@ struct SessionRow: View {
                     // 量到的數字，而〔代理量測 2026-10-19〕約四分之一的完成算不出來
                     // （幾乎全是被背景通知叫醒、不是人開的那一輪；第三節第 33 條）。
                     if let ran = FinishCaption.ranFor(finish.ranFor) {
-                        Text(ran)
-                            .font(.system(size: 10, design: .monospaced)).monospacedDigit()
-                            .foregroundStyle(.tertiary)
+                        TimeUnderPin(time: Text(ran)
+                            .font(.system(size: 10, design: .monospaced)).monospacedDigit(),
+                                     pin: pin())
                     }
-                } else if let badge = PanelCaption.badge(status,
-                                                         needsHuman: session.needsHuman) {
-                    Text(badge)
-                        .font(.system(size: 8.5, weight: .semibold)).tracking(0.5)
-                        .foregroundStyle(session.needsHuman
-                                         ? AnyShapeStyle(.orange)
-                                         : status == .busy
-                                         ? AnyShapeStyle(Color.accentColor)
-                                         : AnyShapeStyle(.tertiary))
-                    Text(SessionElapsed.label(startedAt: session.session.startedAt, now: now))
-                        .font(.system(size: 10, design: .monospaced)).monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                } else if let word = PanelCaption.badge(status, needsHuman: session.needsHuman) {
+                    badge(word, session.needsHuman ? AnyShapeStyle(.orange)
+                                : status == .busy ? AnyShapeStyle(Color.accentColor)
+                                                  : AnyShapeStyle(.tertiary))
                 }
             }
             .fixedSize()
             .layoutPriority(3)
+            .overlay(alignment: .trailing) {
+                // 做完了但不知道跑多久：沒有時間可蓋，圖釘塞進卡片右邊 9pt 的內距，
+                // 才不壓到狀態字。
+                if case .finished(let finish) = status, !awaitsDecision,
+                   FinishCaption.ranFor(finish.ranFor) == nil, !omitsPin {
+                    pin(width: 9).offset(x: 9)
+                }
+            }
         }
         // ⚠️ 高度釘死 —— 見 `headerHeight`。
         .frame(height: Self.headerHeight)
         .overlay(alignment: .topLeading) { freshnessLine }
     }
 
+    /// 狀態字，後面接開了多久（圖釘蓋在時間上）。
+    @ViewBuilder private func badge(_ word: String, _ tint: AnyShapeStyle) -> some View {
+        Text(word)
+            .font(.system(size: 8.5, weight: .semibold)).tracking(0.5)
+            .foregroundStyle(tint)
+        TimeUnderPin(time: Text(SessionElapsed.label(startedAt: session.session.startedAt, now: now))
+            .font(.system(size: 10, design: .monospaced)).monospacedDigit(),
+                     pin: pin())
+    }
+
+    private func pin(width: CGFloat = PinButton.slot) -> PinButton {
+        PinButton(title: title, pinned: false, width: width,
+                  visible: hovering || forcedHover == session.session.sessionId) {
+            pinning.act(.pin(pinning.session))
+        }
+    }
+
     /// 勾／BUSY／IDLE。判斷在 Core 的 `SessionRowStatus`（完成標記壓過註冊表的 status）；
     /// 這裡只畫它。
     private var status: SessionRowStatus {
         SessionRowStatus(session: session, finish: finish)
+    }
+
+    /// 回覆要你決定（不含等權限那種）。點、徽章、鮮度線都問這一個。
+    private var awaitsDecision: Bool {
+        PanelCaption.awaitsDecision(PanelRowSummary(session, finish: finish, headline: headline,
+                                                    idleSeconds: nil))
     }
 
     /// 這個 session 現在該用哪一格丁香紫。
@@ -189,7 +235,7 @@ struct SessionRow: View {
 
     /// 坐在卡片上緣、10 分鐘內排空的鮮度線。**高度成本 0pt**（它是 overlay）。
     @ViewBuilder private var freshnessLine: some View {
-        if case .finished(let finish) = status {
+        if case .finished(let finish) = status, !awaitsDecision {
             GeometryReader { geo in
                 Rectangle()
                     .fill(SignalPalette.color(glow, onDark: scheme == .dark))
@@ -279,11 +325,7 @@ struct SessionRow: View {
     /// ⚠️ 規矩 24（黃／琥珀只代表「要你輸入」）**唯一授權的例外就是這裡**，
     /// 理由是它抄使用者自己狀態列腳本的色階 —— 見 `ContextThresholds` 的檔頭。
     private func colour(_ pressure: ContextPressure) -> Color {
-        switch pressure {
-        case .critical: return .red
-        case .warning:  return .yellow
-        case .calm:     return .green
-        }
+        pressure.barColour
     }
 
     /// 扇出先給「形狀」再給名字：一排 pip 讓你在讀到任何文字之前就知道進度。
@@ -295,6 +337,18 @@ struct SessionRow: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 3).padding(.vertical, 0.5)
             .background(RoundedRectangle(cornerRadius: 2.5).fill(colour))
+    }
+
+    private func ticketRow(_ tickets: RowTicketProgress) -> some View {
+        HStack(spacing: 6) {
+            Rectangle().fill(.quaternary).frame(width: 1).padding(.leading, 2)
+            kindBadge("單", Color(red: 0.42, green: 0.36, blue: 0.84))
+            Text(PanelCaption.tickets(tickets))
+                .font(.system(size: 10.5, weight: .medium)).monospacedDigit().lineLimit(1)
+            Spacer(minLength: 4)
+        }
+        // 與其他子列同高，高度估算（`PanelListLayout.detailLine`）才對得上。
+        .frame(height: PanelListLayout.detailLine - 5)
     }
 
     private func workflowRow(_ wf: WorkflowGroup) -> some View {

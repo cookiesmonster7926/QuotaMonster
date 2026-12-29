@@ -63,26 +63,26 @@ struct PanelOpenCloseTests {
         defer { NotificationCenter.default.removeObserver(token) }
 
         state.open(with: DemoSections.items("mixed", now: now)!)
-        state.idleExpanded = true
+        state.expanded = .idle
         let calm = DemoSections.items("calm", now: now)!     // demo-1 這次是執行中
         #expect(state.sections(for: calm).needsYou.count == 1)
 
         NotificationCenter.default.post(name: NSPopover.didCloseNotification, object: popover)
-        #expect(state.idleExpanded == false)
+        #expect(state.expanded == .nothing)
         #expect(state.sections(for: calm).needsYou.isEmpty)
         #expect(state.sections(for: calm).running.count == 1)
     }
 
     @Test("展開／收合閒置區會叫注入端重算高度")
     func toggleIdleNotifies() {
-        final class Seen { var expanded: [Bool] = [] }
+        final class Seen { var expanded: [PanelListLayout.Expansion] = [] }
         let seen = Seen()
         let state = PanelListState()
         var view = PanelView(store: DataStore(home: tempHome()), listState: state)
-        view.onPanelStyleChange = { seen.expanded.append(state.idleExpanded) }
-        view.toggleIdle()
-        view.toggleIdle()
+        view.onPanelStyleChange = { seen.expanded.append(state.expanded) }
+        view.toggle(.idle)
+        view.toggle(.idle)
         // 通知的當下看到的已經是新的狀態。
-        #expect(seen.expanded == [true, false])
+        #expect(seen.expanded == [.idle, .nothing])
     }
 }

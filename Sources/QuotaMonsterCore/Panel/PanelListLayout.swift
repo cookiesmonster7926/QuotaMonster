@@ -6,8 +6,9 @@ import Foundation
 /// 拿 `fittingSize` 去設 `popover.contentSize`。這裡的數字要對得上 App 層畫出來的東西 ——
 /// `PanelListHeightTests` 拿真的 view 量來對。
 ///
-/// 清單有三塊，各自捲動：需要你、執行中、閒置（展開時）。需要你與執行中的區標釘在各自的
-/// 捲動區上面，列被收掉時「還有幾個」那一行字接在那一區下面。
+/// 由上而下：釘選（不捲動）、需要你、執行中、「可以看 · 閒置」那一行、展開的精簡列。
+/// 需要你、執行中、精簡列各自捲動；前兩區的區標釘在捲動區上面，列被收掉時「還有幾個」
+/// 那一行字接在那一區下面。
 public enum PanelListLayout {
 
     /// 一列裡每一行的高度（含與上一行的間距）。
@@ -24,7 +25,17 @@ public enum PanelListLayout {
     public static let spacing: CGFloat = 8           // 區標與列、列與列、區與區之間
     public static let bottomPadding: CGFloat = 10
 
-    public static let idleSummary: CGFloat = 30      // 「閒置 N …… 展開 ▸」
+    /// 「可以看 N · 閒置 N」合成的那一行。
+    public static let combinedLine: CGFloat = 26
+    /// 執行中縮成的一行「執行中 N　展開 ▸」。
+    public static let runningLine: CGFloat = 14
+
+    /// 釘選區：區標（`sectionHeader`）、到列的間距、每一列、列間分隔、下方留白。
+    public static let pinHeaderSpacing: CGFloat = 4
+    public static let pinRow: CGFloat = 34
+    public static let pinSeparator: CGFloat = 0.5
+    public static let pinBottom: CGFloat = 6
+
     public static let compactRow: CGFloat = 20       // 閒置展開後一列一行
     public static let compactSpacing: CGFloat = 2
     public static let moreLine: CGFloat = 16         // 「還有 N 個在下面 ▾」
@@ -36,8 +47,8 @@ public enum PanelListLayout {
     public static let visibleRunningRows = 3
     /// 閒置展開後不捲動看得到的精簡列數。
     public static let visibleIdleRows = 6
-    /// 閒置展開時，上半再高也要留給它的列數。
-    public static let idleFloorRows = 2
+    /// 展開的那一區至少露的列數。
+    public static let expandedFloorRows = 2
 
     /// 下一列放不下時，剩下的高度至少這麼多才露出它的一截：一張一般的卡（有「需要你」那行
     /// 與 ctx）加上它上面的間距。比這少就收到整列 —— 只露一條邊看起來像分隔線。
@@ -52,11 +63,54 @@ public enum PanelListLayout {
         public let hasNeedLine: Bool
         public let hasContextLine: Bool
         public let detailLines: Int
+        /// 工單進度那一行（`PanelRowSummary.tickets` 不是 nil 才有）。
+        public let hasTicketLine: Bool
 
-        public init(hasNeedLine: Bool = false, hasContextLine: Bool = false, detailLines: Int = 0) {
+        public init(hasNeedLine: Bool = false, hasContextLine: Bool = false, detailLines: Int = 0,
+                    hasTicketLine: Bool = false) {
             self.hasNeedLine = hasNeedLine
             self.hasContextLine = hasContextLine
             self.detailLines = detailLines
+            self.hasTicketLine = hasTicketLine
+        }
+    }
+
+    /// 目前展開哪一區；同時最多一區。
+    public enum Expansion: Equatable, Sendable, CaseIterable {
+        case nothing, running, look, idle
+
+        /// 按了 `area` 的展開／收合之後展開哪一區。
+        public func toggled(_ area: Expansion) -> Expansion { self == area ? .nothing : area }
+    }
+
+    /// 釘選區：露幾列、收掉幾個。不捲動。
+    public struct PinFit: Equatable, Sendable {
+        public let rows: Int
+        /// 收掉的（後面那幾個）。大於 0 就接「還有 N 個釘選」那一行。
+        public let hidden: Int
+
+        public init(rows: Int, hidden: Int) {
+            self.rows = rows
+            self.hidden = hidden
+        }
+
+        public var hasMoreLine: Bool { hidden > 0 }
+
+        /// 沒有任何釘選就是 0。分隔線的半點往上取整 —— 半點的高度會讓底下各區
+        /// 靠 `slack` 多拿到半點，總高就超過可用高度。畫面把這一塊的框定在這個值。
+        public var height: CGFloat {
+            guard rows + hidden > 0 else { return 0 }
+            return (sectionHeader + pinHeaderSpacing + CGFloat(rows) * pinRow
+                    + CGFloat(max(0, rows - 1)) * pinSeparator
+                    + (hasMoreLine ? moreLine : 0) + pinBottom).rounded(.up)
+        }
+
+        /// `room` 放得下的最多列數；一列都放不下也留區標與那一行。
+        public static func fitting(_ count: Int, into room: CGFloat) -> PinFit {
+            let fits = stride(from: count, through: 0, by: -1).lazy
+                .map { PinFit(rows: $0, hidden: count - $0) }
+                .first { $0.height <= room }
+            return fits ?? PinFit(rows: 0, hidden: count)
         }
     }
 
@@ -139,14 +193,18 @@ public enum PanelListLayout {
         public var total: CGFloat { header + scroll + (hasMoreLine ? moreLine : 0) }
     }
 
-    /// 整份清單：兩區、閒置摘要列、展開的閒置列。
+    /// 整份清單：釘選、兩區、摘要列、展開的精簡列。
     public struct Lists: Equatable, Sendable {
+        /// 釘選的個數（每列一樣高，所以不需要形狀）。
+        public let pinned: Int
         public let needsYou: Block
         public let running: Block
-        /// 收合時是 `.none`。
-        public let idle: Block
-        /// 摘要列高；沒有閒置的就是 0。
+        /// 展開的精簡列（可以看或閒置，看 `expanded`）；沒有展開就是 `.none`。
+        public let list: Block
+        /// 摘要列高；那一列沒有東西可寫就是 0。
         public let summary: CGFloat
+        /// 目前展開哪一區。指到空的那一區時已經改成 `.nothing`。
+        public let expanded: Expansion
 
         /// 需要你與執行中之間的間距。
         public var gap: CGFloat {
@@ -161,69 +219,152 @@ public enum PanelListLayout {
         /// 上半不受限時佔多高。
         public var mainViewport: CGFloat { needsYou.natural + gap + running.natural }
 
-        public var natural: CGFloat { mainViewport + summary + idle.natural }
+        public var natural: CGFloat {
+            PinFit(rows: pinned, hidden: 0).height + mainViewport + summary + list.natural
+        }
 
         /// 版面給了整份清單 `available` 這麼高時，每一區多高。
         ///
-        /// 先後順序：摘要列、各區的區標與「還有 N 個」→ 「需要你」的第一列 → 「執行中」的第一列 →
-        /// 閒置的保底（`idleFloorRows` 列）→ 「需要你」剩下的 → 「執行中」剩下的 → 剩下的全給閒置。
-        /// **閒置是最不重要的一區**：上面有哪一區一列都沒露出時，它只有那一行「還有 N 個」。
+        /// 高度不夠時由先讓到後讓：展開的精簡列（6 → 2 列）→ 執行中（3 → 1 列）→ 「需要你」
+        /// （到第一張完整卡片）→ 執行中縮成一行 → 釘選（從後面收）→ 「需要你」的第一張卡片
+        /// （區標與「還有 N 個」永遠在）。
         ///
-        /// 「執行中」的保底是它的第一列：沒有保底的話，「需要你」一多，那一區的捲動區高度
-        /// 是 0，整區看不到也捲不到。第一列放不下整列就退到一截：高到放不下的（agent 很多）
-        /// 保底 `minPeek`，剩得更少就只露到名稱（`namePeek`）。不為它收掉「需要你」的第一列。
+        /// 第一張卡片比一般的高（agent 很多）時，它不擠掉釘選：釘選只讓到它露得出 `minPeek`
+        /// 那一截（可以捲），不要求整張完整。
+        ///
+        /// 例外：使用者展開的那一區至少露 `expandedFloorRows` 列，不夠的先向「需要你」拿
+        /// （它可以退到區標加「還有 N 個」），再不夠才收釘選。
+        ///
+        /// 第一列放不下整列就退到一截：高到放不下的（agent 很多）保底 `minPeek`，剩得更少就
+        /// 只露到名稱（`namePeek`）。執行中連名稱都露不出來就縮成一行，不留捲不到的列。
         public func fitted(into available: CGFloat) -> Plan {
-            let lists = available - summary - gap
-            // 閒置展開時，它那一行「還有 N 個」先扣掉。
-            let runRoom = lists - needsYou.showing(1) - idle.minimum
-            let firstRow = running.showing(1)
-            let runFloor = firstRow <= runRoom + slack ? firstRow
-                : running.header + minPeek + moreLine
+            // 有釘選時只用整點：半點的可用高度會讓高卡片靠 `slack` 整列收進去，總高多半點、
+            // 剛好又放得下多一列釘選，拿總高再分一次就不是同一個結果。
+            let height = pinned > 0 ? (available + 0.001).rounded(.down) : available
+            let room = height - summary - gap
+            // 執行中最矮是一行。
+            let line = running.rowBottoms.isEmpty ? 0 : runningLine
+            let openRunning = expanded == .running
+            // 展開那一區要留的高度；沒展開的是 0。
+            let runOpen = openRunning ? running.showing(expandedFloorRows) : 0
+            let listOpen = list.showing(expandedFloorRows)
+            // 釘選拿走「需要你」與執行中要先保的之外的。「需要你」保第一張卡片，最多保到一張
+            // 一般卡片的高度；有展開時只保到區標。
+            let firstCard = min(needsYou.showing(1), needsYou.header + Self.peekedCard)
+            let needsKept = expanded == .nothing ? firstCard : needsYou.minimum
+            let pins = PinFit.fitting(pinned,
+                                      into: room - needsKept - max(line, runOpen) - listOpen)
+            let lists = room - pins.height
+
+            // 展開的精簡列放不下兩列就拿剩得出的，至少是它那一行「還有 N 個」。
+            let listKept = max(list.minimum, min(listOpen, lists - needsYou.minimum - line))
+            let runFloor: CGFloat
+            if openRunning {
+                runFloor = min(runOpen, lists - needsYou.minimum)
+            } else {
+                let runRoom = lists - needsYou.showing(1) - listKept
+                let firstRow = running.showing(1)
+                runFloor = min(firstRow <= runRoom + slack ? firstRow
+                               : running.header + minPeek + moreLine, runRoom)
+            }
             // 用收過的高度去扣：保底收不出東西的時候，那段高度還給「需要你」。
-            let kept = running.fitted(into: min(runFloor, runRoom))
-            let floor = min(idle.showing(idleFloorRows), lists - needsYou.showing(1) - kept.total)
-            let reserved = running.showsNothing(kept) ? idle.minimum : max(idle.minimum, floor)
-            let upper = lists - reserved
-            let needs = needsYou.fitted(into: upper - kept.total)
-            let run = running.fitted(into: upper - needs.total)
-            let starved = needsYou.showsNothing(needs) || running.showsNothing(run)
-            let idleFit = idle.fitted(into: starved ? idle.minimum
+            let kept = runningFit(into: runFloor)
+
+            let upper = lists - listKept
+
+            var needsRoom = upper - kept.total
+            // 執行中已經是一行，代表「需要你」早就收到第一張了：縮出來的那一點不讓它長回兩張。
+            if kept == Self.runningAsLine { needsRoom = min(needsRoom, needsYou.showing(1)) }
+            let needs = needsYou.fitted(into: needsRoom)
+            let run = runningFit(into: upper - needs.total)
+            let isLine = run == Self.runningAsLine
+            // 上面有哪一區一列都沒露出時，精簡列只拿它保住的那些。
+            let starved = needsYou.showsNothing(needs) || running.showsNothing(run) || isLine
+            let listFit = list.fitted(into: starved ? listKept
                                       : lists - needs.total - run.total)
-            return Plan(needsYou: needs, running: run, idle: idleFit, gap: gap, summary: summary)
+            return Plan(pins: pins, needsYou: needs, running: run, runningIsLine: isLine,
+                        expanded: expanded, list: listFit, gap: gap, summary: summary)
+        }
+
+        /// 一張一般卡片露出來的高度，加下面那一行「還有 N 個」。
+        private static let peekedCard = minPeek + moreLine
+
+        /// 縮成一行的執行中。有列的 `Fit` 捲動區一定大於 0，不會跟它相等。
+        private static let runningAsLine = Fit(header: runningLine, scroll: 0, hasMoreLine: false)
+
+        /// 執行中分到 `height`：一列都露不出來就縮成一行。
+        private func runningFit(into height: CGFloat) -> Fit {
+            let fit = running.fitted(into: height)
+            return running.showsNothing(fit) ? Self.runningAsLine : fit
         }
     }
 
     /// `Lists.fitted` 的結果。
     public struct Plan: Equatable, Sendable {
+        public let pins: PinFit
         public let needsYou: Fit
         public let running: Fit
-        public let idle: Fit
+        /// 執行中畫成一行「執行中 N　展開 ▸」（`running` 只有那一行的高，沒有捲動區）。
+        public let runningIsLine: Bool
+        /// 展開的是哪一區。
+        public let expanded: Expansion
+        /// 展開的精簡列（不含摘要列）；`expanded` 不是可以看或閒置時是 0。
+        public let list: Fit
         public let gap: CGFloat
         public let summary: CGFloat
 
         public var total: CGFloat {
-            needsYou.total + gap + running.total + summary + idle.total
+            pins.height + needsYou.total + gap + running.total + summary + list.total
         }
+    }
+
+    /// 釘選列第二行扣掉右邊固定留的那一樣（ctx 百分比，寬 `reserved`；0 ＝ 不知道、不留）
+    /// 之後，其他幾樣可以用的寬度。
+    public static func pinDetailRoom(reserved: CGFloat, gap: CGFloat,
+                                     into available: CGFloat) -> CGFloat {
+        max(0, available - (reserved > 0 ? reserved + gap : 0))
+    }
+
+    /// 釘選列第二行放得下前幾樣（`widths` 照保留的先後，後面的先丟）。第一樣一定留，
+    /// 放不下由它自己截尾。
+    public static func pinDetailKept(_ widths: [CGFloat], gap: CGFloat,
+                                     into available: CGFloat) -> Int {
+        var used: CGFloat = 0
+        var kept = 0
+        for width in widths {
+            used += width + (kept > 0 ? gap : 0)
+            if kept > 0, used > available + slack { break }
+            kept += 1
+        }
+        return kept
     }
 
     public static func rowHeight(_ row: RowShape) -> CGFloat {
         rowPadding + rowHeader
             + (row.hasNeedLine ? needLine : 0)
             + (row.hasContextLine ? contextLine : 0)
-            + CGFloat(row.detailLines) * detailLine
+            + CGFloat(row.detailLines + (row.hasTicketLine ? 1 : 0)) * detailLine
     }
 
     /// 「需要你」的列全部露出（它取代了原本釘住的橫幅），執行中露出前三列，其餘捲動。
     /// 螢幕裝不下時的分配在 `Lists.fitted`。
-    public static func lists(needsYou: [RowShape], running: [RowShape],
-                             idleCount: Int, idleExpanded: Bool) -> Lists {
+    public static func lists(pinned: Int, needsYou: [RowShape], running: [RowShape],
+                             lookCount: Int, idleCount: Int, expanded: Expansion) -> Lists {
+        let listRows = switch expanded {
+        case .look:              lookCount
+        case .idle:              idleCount
+        case .nothing, .running: 0
+        }
+        let open = (expanded == .running ? !running.isEmpty : listRows > 0) ? expanded : .nothing
         // 上半最下面的那一區才留底部間距。
-        Lists(needsYou: section(needsYou, shown: needsYou.count,
-                                padding: running.isEmpty ? bottomPadding : 0),
-              running: section(running, shown: min(running.count, visibleRunningRows),
-                               padding: bottomPadding),
-              idle: idleExpanded ? idleList(rows: idleCount) : .none,
-              summary: idleCount > 0 ? idleSummary : 0)
+        return Lists(pinned: pinned,
+                     needsYou: section(needsYou, shown: needsYou.count,
+                                       padding: running.isEmpty ? bottomPadding : 0),
+                     running: section(running, shown: min(running.count, visibleRunningRows),
+                                      padding: bottomPadding),
+                     list: idleList(rows: listRows),
+                     summary: lookCount + idleCount > 0 ? combinedLine : 0,
+                     expanded: open)
     }
 
     private static func section(_ rows: [RowShape], shown: Int, padding: CGFloat) -> Block {
@@ -239,8 +380,8 @@ public enum PanelListLayout {
     /// 閒置展開後的精簡列（不含摘要列）。
     public static func idleList(rows: Int) -> Block {
         guard rows > 0 else { return .none }
-        let bottoms = (0..<rows).map {
-            CGFloat($0 + 1) * compactRow + CGFloat($0) * compactSpacing
+        let bottoms = (0..<rows).map { (i: Int) -> CGFloat in
+            CGFloat(i + 1) * compactRow + CGFloat(i) * compactSpacing
         }
         return Block(header: 0, rowBottoms: bottoms, padding: bottomPadding,
                      shown: min(rows, visibleIdleRows))

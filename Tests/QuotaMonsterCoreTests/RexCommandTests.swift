@@ -15,6 +15,9 @@ struct RexCommandTests {
         "com.superlogical.terminal.program_status",
     ]
 
+    /// 別台機器那支多讀一個終端機標題，其他一樣。**這個方法不可以出現在本機那支。**
+    private static let allowedRemote = allowed.union(["com.superlogical.terminal.title"])
+
     private func matches(_ pattern: String, in text: String) throws -> [String] {
         let re = try NSRegularExpression(pattern: pattern)
         return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
@@ -23,13 +26,13 @@ struct RexCommandTests {
     }
 
     /// 一段腳本違反了哪些規定。空的 ＝ 只有讀取。
-    private func violations(_ script: String) throws -> [String] {
+    private func violations(_ script: String, allowing allowed: Set<String> = Self.allowed) throws -> [String] {
         var out: [String] = []
         // `rex` 只能以 `rex.call("…"` 的樣子出現：不可以有 rex.session／rex.exec／rex.block／local r = rex
         let uses = try matches(#"\brex\b"#, in: script).count
         let literal = try matches(#"\brex\.call\(\s*"([^"]*)""#, in: script)
         if uses != literal.count { out.append("rex 有別的用法") }
-        out += literal.filter { !Self.allowed.contains($0) }.map { "方法 \($0)" }
+        out += literal.filter { !allowed.contains($0) }.map { "方法 \($0)" }
         out += try matches(#"\b(io|os|require|load|loadstring|loadfile|dofile|package|_G)\b"#, in: script)
             .map { "Lua \($0)" }
         return out
@@ -40,6 +43,22 @@ struct RexCommandTests {
         #expect(try violations(RexCommand.scanScript) == [])
         let called = try matches(#"rex\.call\(\s*"([^"]*)""#, in: RexCommand.scanScript)
         #expect(Set(called) == Self.allowed)
+    }
+
+    @Test("遠端那支也只呼叫讀取方法")
+    func remoteScriptIsReadOnly() throws {
+        #expect(try violations(RexCommand.remoteScanScript, allowing: Self.allowedRemote) == [])
+        let called = try matches(#"rex\.call\(\s*"([^"]*)""#, in: RexCommand.remoteScanScript)
+        #expect(Set(called) == Self.allowedRemote)
+    }
+
+    /// 標題是使用者的內容：本機那支不帶（本機的標題 app 已經有）；`msg` 兩支都不帶。
+    @Test("本機那支不帶標題，遠端那支帶；兩支都不帶 msg")
+    func whoCarriesTitles() {
+        #expect(!RexCommand.scanScript.contains("title"))
+        #expect(RexCommand.remoteScanScript.contains("title = r.title"))
+        #expect(!RexCommand.scanScript.contains("msg"))
+        #expect(!RexCommand.remoteScanScript.contains("msg"))
     }
 
     @Test("守門本身認得出各種寫法的違規")

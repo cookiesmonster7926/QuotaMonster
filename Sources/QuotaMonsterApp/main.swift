@@ -216,8 +216,74 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-icon") {
 if let i = CommandLine.arguments.firstIndex(of: "--render-prefs") {
     let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./prefs.png"
     _ = NSApplication.shared
+    // `--demo-accounts <1|2|3>`：合成帳號的偏好視窗（暱稱欄要兩個以上帳號才出現）。
+    // `--demo-machines <情境>`：合成的電腦清單；沒指定帳號數就用 3 個。
+    // `--visible-height <n>`：假裝螢幕可用高度是 n（預設 923，內建螢幕）。
+    func value(after flag: String) -> String? {
+        guard let j = CommandLine.arguments.firstIndex(of: flag) else { return nil }
+        return CommandLine.arguments.count > j + 1 ? CommandLine.arguments[j + 1] : ""
+    }
+    let accounts = value(after: "--demo-accounts")
+    let machines = value(after: "--demo-machines")
+    if accounts != nil || machines != nil {
+        let n = accounts.map { Int($0) ?? 0 } ?? 3
+        guard MainActor.assumeIsolated({ DemoAccounts.counts.contains(n) }) else {
+            print("--demo-accounts 要接 1、2 或 3")
+            exit(2)
+        }
+        if let machines, !MainActor.assumeIsolated({ DemoMachines.states.contains(machines) }) {
+            print("--demo-machines 認得的情境：two|offline|loading|off|long")
+            exit(2)
+        }
+        let dark = CommandLine.arguments.contains("--dark")
+        let visible = value(after: "--visible-height").flatMap(Double.init) ?? 923
+        MainActor.assumeIsolated {
+            DemoAccounts.renderPreferences(path: path, count: n, dark: dark,
+                                           machines: machines, visibleHeight: visible)
+        }
+        exit(0)
+    }
     MainActor.assumeIsolated { RenderPreferences.run(path: path) }
     exit(0)
+}
+
+// `--render-settings <png>`：設定頁（走視窗取圖，一律深色）。搭 `--demo-accounts <1|2|3>`、
+// `--demo-machines <情境>`；`--size <寬>x<高>` 預設是視窗的預設尺寸。
+if let i = CommandLine.arguments.firstIndex(of: "--render-settings") {
+    let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./settings.png"
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { RenderPreferences.settings(path: path) }
+    exit(0)
+}
+
+// `--render-usage <png> [情境] [--size 寬x高]`：用量頁，合成資料。情境見 `UsageDemo.scenarios`。
+if CommandLine.arguments.contains("--render-usage") {
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { RenderUsage.run(arguments: CommandLine.arguments) }
+    exit(0)
+}
+
+// `--render-panel-usage <png> [情境]`：面板的用量段，合成資料。情境見 `RenderPanelUsage.scenarios`。
+if CommandLine.arguments.contains("--render-panel-usage") {
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { RenderPanelUsage.run(arguments: CommandLine.arguments) }
+    exit(0)
+}
+
+// `--render-tickets <png>`：工單頁（合成資料）。`--scenario <情境>`、`--size <寬>x<高>`。
+if let i = CommandLine.arguments.firstIndex(of: "--render-tickets") {
+    let path = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : "./tickets.png"
+    _ = NSApplication.shared
+    MainActor.assumeIsolated { TicketsRender.run(path: path) }
+    exit(0)
+}
+
+// `--render-window <png> --tab usage|tickets|settings`：整扇主視窗（走出貨的接線，視窗不上螢幕）。
+if CommandLine.arguments.contains("--render-window") {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in exit(await RenderWindow.run(arguments: CommandLine.arguments)) }
+    app.run()
 }
 
 if CommandLine.arguments.contains("--probe-login") {
@@ -263,6 +329,10 @@ if CommandLine.arguments.contains("--dump") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--dump-tokens") {
+    DumpTokens.run(arguments: CommandLine.arguments)
+}
+
 if CommandLine.arguments.contains("--probe-panel-switch") {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -290,6 +360,6 @@ if CommandLine.arguments.contains("--probe-popover") {
 let app = NSApplication.shared
 // LSUIElement 的程式碼等價物：不出現在 Dock，也不出現在 Cmd-Tab。
 app.setActivationPolicy(.accessory)
-let controller = MainActor.assumeIsolated { AppController() }
+let controller = MainActor.assumeIsolated { AppController.shipping() }
 app.delegate = controller
 app.run()

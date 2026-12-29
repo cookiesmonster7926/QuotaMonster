@@ -9,7 +9,7 @@ import QuotaMonsterCore
 @MainActor
 final class NotificationPresenter: NotificationPresenting {
 
-    private let panel: AlertPanelController
+    let panel: AlertPanelController
     private let reader = WaitingContextReader()
     private let resolver = SessionDirectoryResolver()
     private let home = FileManager.default.homeDirectoryForCurrentUser
@@ -37,6 +37,7 @@ final class NotificationPresenter: NotificationPresenting {
     private var deferred: WaitingAlert?
 
     init(anchor: @escaping () -> NSRect?) {
+        // 回傳值決定卡片收不收。
         panel = AlertPanelController(anchor: anchor) { session in
             SessionActivator.activate(pid: session.pid)
         }

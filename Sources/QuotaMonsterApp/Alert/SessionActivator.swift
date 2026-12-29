@@ -10,32 +10,51 @@ import QuotaMonsterCore
 /// 面板上同時顯示 session 自己的名字（`usage-c9`），讓使用者知道該找哪個分頁。
 ///
 /// Rex 的 session 是例外做法：它的父行程鏈上沒有任何 GUI app，所以照來源直接啟用 Rex
-/// （`SessionOrigin.activationBundleId`）。一樣只到 app，不切分頁。
+/// （`SessionOrigin.activationBundleId`），再由 `RexJumper` 在背景切到它的分頁。
 @MainActor
 enum SessionActivator {
+
+    /// 整個 app 共用一個：「後按的為準」要靠它記得前一次。只有接線測試換掉它。
+    static var jumper = RexJumper.system(
+        home: FileManager.default.homeDirectoryForCurrentUser,
+        find: { RexMonitor.executable(home: $0) },
+        bringForward: {
+            bringToFront(pid: $0, evidence: { hostEvidence(pid: $0, entrypoint: nil) },
+                         raise: raise)
+        })
+
+    /// 「跳過去」。提醒卡呼叫它；面板的列也要呼叫這一支。
+    ///
+    /// - Returns: 有沒有把 app 叫到前面。切分頁在背景做，成不成不影響這個值。
+    @discardableResult
+    static func activate(pid: Int32) -> Bool {
+        jumper.press(pid: pid).activated
+    }
 
     /// ⚠️ **在按下去的當下才解析，不要在建面板時就算好。**
     /// 擁有者是從活的行程樹推出來的，快取起來會過期，然後把一個被回收的 pid
     /// 叫到前面 —— 那不只是沒反應，是叫錯 app。
-    @discardableResult
-    static func activate(pid: Int32) -> Bool {
+    static func bringToFront(pid: Int32, evidence: (Int32) -> HostEvidence,
+                             raise: (ActivationPlan, Int32) -> Bool) -> RexJumper.Front {
         // 來源也在按下去的當下判。這裡只看行程鏈就夠：要啟用別的 app 的只有 Rex，
         // 而 Rex 的 pane 底下的行程鏈一定走得到它的 server。
-        let evidence = hostEvidence(pid: pid, entrypoint: nil)
-
         // 做哪一件事由 Core 決定（`ActivationPlan`，有測試）；這裡只照做。
-        switch ActivationPlan.decide(evidence: evidence) {
+        let plan = ActivationPlan.decide(evidence: evidence(pid))
+        return RexJumper.Front(activated: raise(plan, pid), isRex: RexJump.applies(to: plan))
+    }
+
+    /// 照 `plan` 把 app 叫到前面。測試不呼叫它：會真的啟用別的 app。
+    private static func raise(_ plan: ActivationPlan, pid: Int32) -> Bool {
+        let app: NSRunningApplication?
+        switch plan {
         case .bundle(let bundleId):
-            guard let app = NSRunningApplication
-                .runningApplications(withBundleIdentifier: bundleId).first else { return false }
-            return bringForward(app)
+            app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first
         case .ancestorApp:
-            guard let owner = resolver.owningPid(of: pid),
-                  let app = NSRunningApplication(processIdentifier: owner) else { return false }
-            return bringForward(app)
+            app = resolver.owningPid(of: pid).flatMap { NSRunningApplication(processIdentifier: $0) }
         case .nothing:
-            return false
+            app = nil
         }
+        return app.map(bringForward) ?? false
     }
 
     private static func bringForward(_ app: NSRunningApplication) -> Bool {

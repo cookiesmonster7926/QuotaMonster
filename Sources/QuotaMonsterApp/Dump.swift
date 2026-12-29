@@ -59,20 +59,66 @@ enum Dump {
             }
         }
 
+        // ── 帳號與 session 歸屬 ─────────────────────────────────
+        // 活著的 session 與來源在這裡就要知道：狀態列的數字歸給哪個帳號靠它們。
+        let dir = home.appendingPathComponent(".claude/sessions")
+        let raw = SessionRegistryReader().read(directory: dir)
+        let live = SessionStateResolver().resolve(raw)
+        // 來源：與 app 同一條 —— `RexMonitor.scan` → `SessionOriginTracker` → 行程鏈證據。
+        // 畫的是使用者的偏好：關掉的話跟 app 一樣一次都不執行 rex。
+        let preferences = Preferences.load(Preferences.defaultURL(home: home)) ?? .empty
+        let rex = rexOutcome(preferences: preferences) {
+            RexMonitor.executable(home: home).map { RexMonitor.scan($0, home: home) }
+                ?? .missed(.notInstalled)
+        }
+        var origins = SessionOriginTracker()
+        if let rex { origins.scanned(rex, pids: live.map(\.session.pid)) }
+        let placements = origins.placements(for: live) {
+            SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
+        }
+        // ── 電腦 ───────────────────────────────────────────────
+        // 遠端的狀態與計數只有執行中的 app 有：這裡不連任何一台。
+        let hosts = hostList(preferences: preferences) {
+            RexMonitor.executable(home: home).flatMap {
+                try? RexHosts.read(RexMonitor.runBlocking($0, RexCommand.hostsArguments, home: home,
+                                                          timeout: RexCommand.timeout)).get()
+            }
+        }
+        print(String(repeating: "·", count: 58))
+        print("電腦    顯示哪幾台（遠端不連，狀態與計數以執行中的 app 為準）")
+        for line in machineLines(preferences: preferences, hosts: hosts,
+                                 local: MachineCounts(SessionSummary(live))) {
+            print("        \(line)")
+        }
+        if preferences.rexStatusOn, hosts == nil { print("        （讀不到 Rex 的主機清單）") }
+
+        // 與 app 同一支。⚠️ 沒有報表：問報表要執行 `claude`，診斷不執行。
+        var accountResolver = SessionAccountResolver()
+        let (board, sessionAccounts) = DataStore.accountState(
+            accounts: UsageReportMonitor.accounts(home: home), sessions: live,
+            origin: { placements[$0.sessionId]?.origin ?? .unknown }, resolver: &accountResolver,
+            statusLine: payloads, witnessed: [:], claudeJSON: fromClaudeJSON,
+            reports: UsageReportTracker(), nicknames: preferences.accountNicknames ?? [:], now: now)
+
         // ── 最後採用哪一個 ──────────────────────────────────────
         print(String(repeating: "·", count: 58))
-        let pickedUsage = UsageSourceSelector.pick(claudeJSON: fromClaudeJSON,
-                                                  statusLine: payloads, witnessed: [:], now: now)
-        if let picked = pickedUsage {
-            let label = picked.source == .statusLine ? "statusline tee（來源 B）"
-                                                     : "~/.claude.json（來源 A）"
-            let age = Int(now.timeIntervalSince(picked.snapshot.fetchedAt))
+        print("帳號    \(board.accounts.count) 個（額度報表只有執行中的 app 會問，"
+              + "所以這裡沒有分模型列）")
+        for line in accountLines(board, now: now) { print("        \(line)") }
+        print(String(repeating: "·", count: 58))
+        // 歷史、每日圖、預測記的那一個（預設帳號）。
+        let history = board.historyAccount
+        let historyUsage = history?.snapshot
+        if let history, let picked = historyUsage {
+            let label = history.snapshotSource == .claudeJSON ? "~/.claude.json（來源 A）"
+                                                              : "statusline tee（來源 B）"
+            let age = Int(now.timeIntervalSince(picked.fetchedAt))
             // 不可以無條件寫「因為它比較新」。statusline 的 payload 存在但都沒帶
             // 額度窗口時，選中的是 16 小時前的 ~/.claude.json —— 那句話會變成
             // 在一份「1 秒前」的 payload 底下宣稱 57600 秒前的東西比較新。
             let usable = payloads.filter(\.hasAnyWindow).count
             let reason: String
-            if picked.source == .statusLine {
+            if history.snapshotSource == .statusLine {
                 reason = "它比較新（\(age) 秒前）"
             } else if payloads.isEmpty {
                 reason = "沒有 statusline 快取可用"
@@ -81,18 +127,18 @@ enum Dump {
             } else {
                 reason = "它比較新（\(age) 秒前）"
             }
-            print("採用    \(label)，因為\(reason)")
-            let noFiveHour = picked.snapshot.hasNoFiveHourWindow
+            print("採用    \(history.name) 的 \(label)，因為\(reason)")
+            let noFiveHour = picked.hasNoFiveHourWindow
             print("        5 小時  " + (noFiveHour
                   ? "—（看起來這個帳號沒有 5 小時窗口：有新讀數的 session 都沒有它）"
-                  : describe(picked.snapshot.fiveHour, now: now)))
-            print("        7 天    \(describe(picked.snapshot.sevenDay, now: now))")
-            print("        新鮮度  \(describe(picked.snapshot.freshness))")
+                  : describe(picked.fiveHour, now: now)))
+            print("        7 天    \(describe(picked.sevenDay, now: now))")
+            print("        新鮮度  \(describe(picked.freshness))")
             // 依據的條件本身在 `UsageSourceSelector`（Core），這裡只是照著講。
             print("        hasNoFiveHourWindow = \(noFiveHour)  ← "
                   + (noFiveHour
                      ? "挑中的讀數有錨點或見證且沒過期，剩下的 payload 與 ~/.claude.json 都沒提過 five_hour"
-                     : picked.snapshot.fiveHour != nil
+                     : picked.fiveHour != nil
                        ? "有 5 小時的讀數"
                        : "沒有 5 小時讀數，但條件不齊，不能斷定沒有這個窗口"))
             print("        （這是一次性的讀取，沒有「看到數字在變」的證據，新鮮度可能比 app 裡保守）")
@@ -100,11 +146,13 @@ enum Dump {
             print(noFiveHour
                   ? "        ↑ 7 天這個數字必須與你狀態列上的 7d 相同。不同就是有 bug。"
                   : "        ↑ 這兩個數字必須與你狀態列上的 5h/7d 相同。不同就是有 bug。")
+        } else if history == nil {
+            print("採用    沒有預設帳號 —— 不記歷史、不畫用量圖、不預測")
         } else {
             print("採用    兩個來源都沒有可用讀數 —— 面板會顯示「—」而不是 0%")
         }
 
-        // ── 分模型（只有 ~/.claude.json 有）──────────────────────
+        // ── 分模型（面板用額度報表的；這裡不執行 claude，只看得到舊快取）──
         print(String(repeating: "·", count: 58))
         if let b = try? ClaudeJSONUsageReader().readScoped(claudeJSON, now: now), !b.scoped.isEmpty {
             let age = Int(b.age(now: now))
@@ -112,7 +160,7 @@ enum Dump {
             for e in b.scoped.sorted(by: { $0.percent > $1.percent }) {
                 print("        \(e.modelName.padded(12)) \(describe(UsageWindow(percent: e.percent, resetsAt: e.resetsAt), now: now))")
             }
-            print("        ↑ 這一欄與上面那兩個數字**不是同一個來源**，面板上會標出年齡。")
+            print("        ↑ 面板不用這一份：它的分模型列來自額度報表，--dump 不執行 claude 所以沒有。")
         } else {
             print("分模型  ~/.claude.json 沒有 limits 項目")
         }
@@ -142,7 +190,7 @@ enum Dump {
         // 這一段存在的理由跟拒絕要具名是同一個：面板上「沒有箭頭」
         // 與「沒有投射」看起來都是一片安靜，只有這裡說得出為什麼。
         print(String(repeating: "·", count: 58))
-        if let u = pickedUsage?.snapshot {
+        if let u = historyUsage {
             let five = UsageOutlook.fiveHour(u.fiveHour, freshness: u.freshness,
                                              measuredAt: u.fetchedAt, now: now,
                                              samples: samples)
@@ -162,9 +210,6 @@ enum Dump {
 
         // ── session ────────────────────────────────────────────
         print(String(repeating: "─", count: 58))
-        let dir = home.appendingPathComponent(".claude/sessions")
-        let raw = SessionRegistryReader().read(directory: dir)
-        let live = SessionStateResolver().resolve(raw)
         let summary = SessionSummary(live)
         print("Session  註冊表 \(raw.count) 筆 → 存活 \(summary.total) 筆"
               + "（\(raw.count - summary.total) 筆是殭屍，已被 pid+啟動時間比對濾掉）")
@@ -191,19 +236,6 @@ enum Dump {
         })
         func shownName(_ session: ClaudeSession) -> String {
             shown[session.sessionId] ?? rawTitle(session)
-        }
-
-        // 來源：與 app 同一條 —— `RexMonitor.scan` → `SessionOriginTracker` → 行程鏈證據。
-        // 畫的是使用者的偏好：關掉的話跟 app 一樣一次都不執行 rex。
-        let preferences = Preferences.load(Preferences.defaultURL(home: home)) ?? .empty
-        let rex = rexOutcome(preferences: preferences) {
-            RexMonitor.executable(home: home).map { RexMonitor.scan($0, home: home) }
-                ?? .missed(.notInstalled)
-        }
-        var origins = SessionOriginTracker()
-        if let rex { origins.scanned(rex, pids: live.map(\.session.pid)) }
-        let placements = origins.placements(for: live) {
-            SessionActivator.hostEvidence(pid: $0.pid, entrypoint: $0.entrypoint)
         }
 
         // 回覆第一行的標記：與 app 同一支（`TranscriptLedger` → `ReplyHeadline`）。
@@ -234,11 +266,14 @@ enum Dump {
             if isHidden { hidden += 1 }
             print("  \(mark) \(name.padded(14)) \(s.project.padded(22)) "
                   + "pid \(s.session.pid)  [\(describe(placement?.origin ?? .unknown))\(pane)]"
+                  + "  帳號 \(accountLabel(sessionId: s.session.sessionId, board: board, sessionAccounts: sessionAccounts))"
                   + "  標題 \(kind)\(isHidden ? "（忙碌中，不畫）" : "")\(reason)")
         }
         print("標題     " + ["decide", "look", "noNeed", "—"].map {
             "\($0) \(headlineCounts[$0, default: 0])"
         }.joined(separator: " · ") + "（其中 \(hidden) 個忙碌中、不畫）")
+        // 分區與面板同一支。⚠️ 這裡沒有完成標記，所以「可以看」只含寫了標記的那幾列。
+        print("分區     " + sectionsLine(live, headlines: headlines, home: home))
         switch rex {
         case nil:
             print("Rex      Rex 掃描已在偏好設定關閉（沒有 pane 狀態；標成 Rex 的只靠父行程鏈）")
@@ -259,7 +294,7 @@ enum Dump {
         // ⚠️ 面板上那七根看起來一樣的「很矮」與「不知道」差很多，
         // 而圖上分不出一根 3% 與一根 0%。這裡印出數字。
         print(String(repeating: "─", count: 58))
-        let barsOrNil = pickedUsage?.snapshot.sevenDay?.resetsAt.map {
+        let barsOrNil = historyUsage?.sevenDay?.resetsAt.map {
             DailyUsage.bars(samples: UsageHistory().read(UsageHistory.defaultURL(home: home), now: now),
                             marks: WatchLog().read(WatchLog.defaultURL(home: home)),
                             resetsAt: $0, now: now)
@@ -344,6 +379,59 @@ enum Dump {
         print(String(repeating: "─", count: 58))
     }
 
+    /// 「分區」那一行，釘選與先放著照存下來的套。
+    static func sectionsLine(_ live: [LiveSession], headlines: [String: TurnHeadline],
+                             home: URL) -> String {
+        let stored = PinStore.load(PinStore.defaultURL(home: home))
+        // 沒存過不必講；有檔卻用不上要講。
+        let note = switch stored {
+        case .unreadable:        "（pins.json 讀不到，沒套用先放著）"
+        case .damaged:           "（pins.json 讀不懂，沒套用先放著）"
+        case .missing, .loaded:  ""
+        }
+        let rows = live.map {
+            PanelRowSummary($0, finish: nil, headline: headlines[$0.session.sessionId],
+                            idleSeconds: nil)
+        }
+        return PanelCaption.totals(PanelSections(stored.board.apply(to: rows))) + note
+    }
+
+    /// 主機清單是本機指令（`rex hosts`，不連任何機器）。Rex 偏好關掉就一次都不執行。
+    static func hostList(preferences: Preferences, read: () -> RexHosts?) -> RexHosts? {
+        preferences.rexStatusOn ? read() : nil
+    }
+
+    /// 每台電腦一行。⚠️ 不連任何遠端、不印標題。
+    static func machineLines(preferences: Preferences, hosts: RexHosts?,
+                             local: MachineCounts) -> [String] {
+        var tracker = RexHostsTracker()
+        tracker.select(preferences.tickedMachineKeys)
+        if let hosts {
+            tracker.listStarted(now: Date())
+            tracker.listRead(.success(hosts), now: Date())
+        }
+        let board = MachineBoard(preferences: preferences, rex: tracker, herdr: nil,
+                                 local: local, now: Date())
+        var lines = board.choices.map { c -> String in
+            if c.isThisMac {
+                let head = "這台 Mac\(c.name.map { "（\($0)）" } ?? "")  "
+                guard let n = c.counts else { return head + "沒勾 · 不列、不計數" }
+                return head + "顯示 · \(n.sessions) 個：\(n.needsYou) 等你、\(n.running) 執行、\(n.idle) 閒置"
+            }
+            let head = "\(c.name ?? c.id)  "
+            switch c.state {
+            case .unsupported(let why): return head + "不支援：\(why)"
+            case .off:                  return head + "沒勾"
+            default:                    return head + "勾了 · 沒有連（--dump 不連任何機器）· 計數 —"
+            }
+        }
+        // 這裡沒有讀 herdr，所以 `missing` 只有 Rex 的；herdr 勾的另外說。
+        lines += board.missing.map { "\($0.name ?? $0.id)  勾了 · 這次的清單裡沒有" }
+        lines += preferences.tickedMachineKeys.filter { $0.hasPrefix(MachineCatalog.herdrPrefix) }
+            .sorted().map { "\(preferences.machineNames?[$0] ?? $0)  勾了 · --dump 不讀 herdr" }
+        return lines
+    }
+
     /// 這次要不要掃 Rex。nil ＝ 使用者在偏好設定關掉了（**不是**掃不到）。
     static func rexOutcome(preferences: Preferences,
                            scan: () -> RexScanOutcome) -> RexScanOutcome? {
@@ -401,6 +489,45 @@ enum Dump {
         }
     }
 
+    /// 每個帳號的列、來源、年齡。⚠️ 只印名稱與數字 —— 帳號 id 裡有 uuid。
+    static func accountLines(_ board: AccountBoard, now: Date) -> [String] {
+        board.accounts.flatMap { account -> [String] in
+            var lines = [account.name]
+            if let failure = account.failure {
+                lines.append("    \(AccountUsageCaption.text(for: failure))")
+            }
+            for row in account.rows {
+                let label: String
+                switch row.kind {
+                case .fiveHour:          label = "5 小時"
+                case .sevenDay:          label = "7 天"
+                case .scoped(let name):  label = name ?? "分模型"
+                case .unknown(let kind): label = "不認得的 \(kind)"
+                }
+                guard let measured = row.measuredAt else {
+                    lines.append("    \(label)  —（沒有讀數）")
+                    continue
+                }
+                let source: String
+                switch row.source {
+                case .report:     source = "報表"
+                case .statusLine: source = "狀態列"
+                case .claudeJSON: source = "~/.claude.json"
+                case nil:         source = "來源不明"
+                }
+                let used = row.percent.map { "已用 \($0)%" } ?? "—"
+                lines.append("    \(label)  \(used)（\(source)，\(Int(now.timeIntervalSince(measured))) 秒前）")
+            }
+            return lines
+        }
+    }
+
+    static func accountLabel(sessionId: String, board: AccountBoard,
+                             sessionAccounts: [String: String]) -> String {
+        sessionAccounts[sessionId]
+            .flatMap { id in board.accounts.first { $0.id == id }?.name } ?? "不知道"
+    }
+
     /// 讀到的真實下場。⚠️ 沒有這一格代表**沒讀到**，不是「順利結束」。
     static func describe(_ o: AgentOutcome.Kind) -> String {
         switch o {
@@ -419,13 +546,14 @@ enum Dump {
     }
 
     static func describeContext(_ p: StatusLinePayload) -> String {
-        guard let used = p.contextUsedPercent else { return "context —（尚無讀數）" }
         // 與面板同一支（`ContextGauge`），不是第二份寫法（規矩 48）。
         // 門檻只影響顏色，這裡只拿文字。
-        let gauge = ContextGauge(p, thresholds: .standard)
-        let size = gauge?.windowLabel ?? "?"
-        let tokens = gauge?.tokenLabel.map { " · \($0) tokens" } ?? ""
-        return "context \(used)% of \(size)\(tokens)"
+        guard let gauge = ContextGauge(p, thresholds: .standard) else {
+            return "context —（尚無讀數）"
+        }
+        let size = gauge.windowLabel ?? "?"
+        let tokens = gauge.tokenLabel.map { " · \($0) tokens" } ?? ""
+        return "context \(gauge.percent)% of \(size)\(tokens)"
     }
 
     static func describe(_ w: UsageWindow?, now: Date) -> String {

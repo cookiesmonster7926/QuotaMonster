@@ -40,10 +40,14 @@ public struct AgentMeta: Equatable, Sendable {
 public struct AgentMetaReader: Sendable {
     public init() {}
 
+    static func isMetaFileName(_ name: String) -> Bool {
+        name.hasPrefix("agent-") && name.hasSuffix(".meta.json")
+    }
+
     /// - Returns: 檔名不是 `agent-*.meta.json`、或內容缺少必要欄位時回傳 nil。
     public func read(_ url: URL) -> AgentMeta? {
         let name = url.lastPathComponent
-        guard name.hasPrefix("agent-"), name.hasSuffix(".meta.json") else { return nil }
+        guard Self.isMetaFileName(name) else { return nil }
         let agentId = String(name.dropFirst("agent-".count).dropLast(".meta.json".count))
         guard !agentId.isEmpty,
               let data = try? Data(contentsOf: url), !data.isEmpty,
@@ -63,5 +67,79 @@ public struct AgentMetaReader: Sendable {
             parentAgentId: d["parentAgentId"] as? String,
             requestShape: d["requestShape"] as? String
         )
+    }
+}
+
+/// 一個檔案或目錄「有沒有變過」的指紋。
+///
+/// `changed`（ctime）不能省：原地改寫之後把 mtime 設回去，只有它看得出來。
+struct FileStamp: Equatable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+    let size: Int64
+    let modified: Int64, modifiedNanos: Int
+    let changed: Int64, changedNanos: Int
+    let isDirectory: Bool
+
+    /// 跟著符號連結走：讀內容與列目錄的人看到的是指到的那一個。
+    init?(path: String) {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        device = UInt64(truncatingIfNeeded: info.st_dev)
+        inode = UInt64(info.st_ino)
+        size = Int64(info.st_size)
+        modified = Int64(info.st_mtimespec.tv_sec)
+        modifiedNanos = info.st_mtimespec.tv_nsec
+        changed = Int64(info.st_ctimespec.tv_sec)
+        changedNanos = info.st_ctimespec.tv_nsec
+        isDirectory = info.st_mode & S_IFMT == S_IFDIR
+    }
+}
+
+/// `AgentMetaReader` 加上「檔案沒變就不重讀」。
+///
+/// meta 寫一次就不太會再動，而建樹每 3 秒把每一份重讀、重解析一次。
+/// ⚠️ 只記**讀成功**的：讀不到或寫到一半的下一拍要再試（開檔失敗不會改指紋）。
+final class AgentMetaCache: @unchecked Sendable {
+    /// 這麼久沒人問就放掉 —— session 結束後沒有人會通知這裡。
+    static let keep: TimeInterval = 60
+
+    private struct Entry {
+        let stamp: FileStamp
+        let meta: AgentMeta
+        var usedAt: Date
+    }
+
+    private let reader = AgentMetaReader()
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+    private var purgedAt: Date?
+    private var readCount = 0
+
+    /// 真的開檔解析過幾次。只給測試用。
+    var reads: Int { lock.withLock { readCount } }
+    var count: Int { lock.withLock { entries.count } }
+
+    func read(_ url: URL, now: Date) -> AgentMeta? {
+        lock.lock()
+        defer { lock.unlock() }
+        if abs(now.timeIntervalSince(purgedAt ?? .distantPast)) >= Self.keep {
+            entries = entries.filter { now.timeIntervalSince($0.value.usedAt) < Self.keep }
+            purgedAt = now
+        }
+        let path = url.path
+        // 指紋在讀之前拿：讀的途中被改掉的，下一拍對不上就會重讀。
+        guard let stamp = FileStamp(path: path) else {
+            entries[path] = nil
+            return nil
+        }
+        if let hit = entries[path], hit.stamp == stamp {
+            entries[path]?.usedAt = now
+            return hit.meta
+        }
+        readCount += 1
+        let meta = reader.read(url)
+        entries[path] = meta.map { Entry(stamp: stamp, meta: $0, usedAt: now) }
+        return meta
     }
 }
